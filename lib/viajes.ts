@@ -353,10 +353,6 @@ export function toneConsumo(porcentaje: number): 'success' | 'warning' | 'danger
     return 'success';
 }
 
-export function generarCodigoViaje(year: number, numero: number): string {
-    return `VJE-${year}-${String(numero).padStart(4, '0')}`;
-}
-
 // ── Valores de referencia (tarifas) y precálculo ───────────────────
 
 export const CONCEPTOS_TARIFA = [

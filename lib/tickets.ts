@@ -308,10 +308,6 @@ export const TICKET_ESTADO_STYLE: Record<TicketEstado, string> = {
 
 // ── Helpers de formato ─────────────────────────────────────────────
 
-export function generarCodigoTicket(year: number, numero: number): string {
-    return `TCK-${year}-${String(numero).padStart(4, '0')}`;
-}
-
 export function resumenContexto(contexto?: TicketContexto | null): string {
     if (!contexto) return 'Sin contexto';
     const partes = [contexto.ruta, contexto.pantalla].filter(Boolean);

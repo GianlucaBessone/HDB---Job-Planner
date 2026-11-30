@@ -1,3 +1,4 @@
+import { siguienteNumero } from '@/lib/numeracion';
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { exigirAcceso } from '@/lib/permisosServer';
@@ -41,19 +42,7 @@ export async function POST(req: NextRequest) {
 
         let codigo = body.codigo;
         if (!codigo) {
-            const year = new Date().getFullYear();
-            const pattern = `RSK-${year}-`;
-            const last = await prisma.riesgo.findFirst({
-                where: { codigo: { startsWith: pattern } },
-                orderBy: { codigo: 'desc' },
-                select: { codigo: true },
-            });
-            let lastNumber = 0;
-            if (last?.codigo) {
-                const parts = last.codigo.split('-');
-                lastNumber = parseInt(parts[parts.length - 1], 10) || 0;
-            }
-            codigo = `RSK-${year}-${String(lastNumber + 1).padStart(4, '0')}`;
+            codigo = (await siguienteNumero('RSK')).codigo;
         }
 
         const riesgo = await prisma.riesgo.create({

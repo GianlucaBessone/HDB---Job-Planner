@@ -1,52 +1,9 @@
+import { siguienteNumero } from '@/lib/numeracion';
 import { prisma } from '@/lib/prisma';
 
-/**
- * Generates a sequential code like PR-2026-0001 or OS-2026-0001.
- * Sequence restarts every year and is guaranteed unique.
- */
+/** Códigos PR-AAAA-0001 y OS-AAAA-0001 con el numerador común (lib/numeracion.ts). */
 async function generateCode(prefix: 'PR' | 'OS'): Promise<string> {
-    const year = new Date().getFullYear();
-    const pattern = `${prefix}-${year}-`;
-    const standardRegex = new RegExp(`^${prefix}-${year}-(\\d+)$`);
-
-    let allCodes: (string | null)[] = [];
-    if (prefix === 'PR') {
-        const records = await prisma.project.findMany({
-            where: { codigoProyecto: { startsWith: pattern } },
-            select: { codigoProyecto: true },
-        });
-        allCodes = records.map(r => r.codigoProyecto);
-    } else {
-        const records = await prisma.ordenServicio.findMany({
-            where: { codigoOS: { startsWith: pattern } },
-            select: { codigoOS: true },
-        });
-        allCodes = records.map(r => r.codigoOS);
-    }
-
-    const existingSet = new Set(allCodes.filter((c): c is string => Boolean(c)));
-    let maxNumber = 0;
-
-    allCodes.forEach(code => {
-        if (!code) return;
-        const match = code.match(standardRegex);
-        if (match) {
-            const num = parseInt(match[1], 10);
-            if (!isNaN(num) && num > maxNumber) {
-                maxNumber = num;
-            }
-        }
-    });
-
-    let nextNumber = maxNumber + 1;
-    let candidate = `${prefix}-${year}-${String(nextNumber).padStart(4, '0')}`;
-
-    while (existingSet.has(candidate)) {
-        nextNumber++;
-        candidate = `${prefix}-${year}-${String(nextNumber).padStart(4, '0')}`;
-    }
-
-    return candidate;
+    return (await siguienteNumero(prefix)).codigo;
 }
 
 export async function generateCodigoProyecto(): Promise<string> {

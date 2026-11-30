@@ -5,6 +5,7 @@
  * Cada cambio después de enviar abre una revisión nueva (v2, v3…); las anteriores no se tocan.
  * Al aceptar se guarda una copia congelada (PresupuestoServicioSnapshot) con hash SHA-256.
  */
+import { siguienteNumero } from '@/lib/numeracion';
 import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { logAudit } from '@/lib/audit';
@@ -185,12 +186,7 @@ async function crearDetalle(tx: Tx, versionId: string, calculo: ResultadoCalculo
 
 async function generarNumero(tx: Tx): Promise<string> {
     const year = Number(hoyArgentina().slice(0, 4));
-    const c = await tx.presupuestoServicioCounter.upsert({
-        where: { year },
-        update: { currentNumber: { increment: 1 } },
-        create: { year, currentNumber: 1 },
-    });
-    return `PS-${year}-${String(c.currentNumber).padStart(6, '0')}`;
+    return (await siguienteNumero('PS', { db: tx, anio: year })).codigo;
 }
 
 // ── Lectura ────────────────────────────────────────────────────────

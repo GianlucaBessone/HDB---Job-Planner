@@ -411,3 +411,14 @@ Sin cambios de base de datos.
 **Confirmaciones.** Los tres componentes (`components/ConfirmDialog.tsx`, `components/ConfirmModal.tsx`, `components/ui/ConfirmModal.tsx`) ya dibujaban el mismo `ConfirmDialogBase`. Quedaban `window.confirm` sueltos: ahora usan `useConfirmar()` (`components/ui/useConfirmar.tsx`, `await confirmar({...})`), en importación de gastos, certificados (Capacitación y tablero de operadores) y almacenes. Los `alert()` (17) pasan a avisos (`showToast`), que ahora respetan saltos de línea.
 
 Sin cambios de base de datos.
+
+### P41 · Numeración común de documentos
+
+El formato ya era casi el mismo (`SERIE-AAAA-N`); lo que no era común era **cómo se numeraba**: nueve tablas de contadores distintas y ocho generadores que contaban filas o tomaban el último código (con dos altas al mismo tiempo podían repetir número; las actas de EPP contaban todas las de la historia, no las del año).
+
+- **Un numerador** (`Numerador`, `lib/numeracion.ts` → `siguienteNumero(serie, { db, anio })`), atómico, para las 24 series: OT, PR, OS, IT, PS, PLG, VTA, REM, COT, REC, ND, NC (nota de crédito), MOV, OPI, CNT, OC, RCP, EPP-ENT, TCK, VJE, CAPA, NC (no conformidad), RSK y OPT. La tabla `SERIES` documenta prefijo, dígitos y dónde se guarda cada una.
+- **Formato** `SERIE-AAAA-NNNN`. Las series comerciales y de inventario conservan sus 6 dígitos para no cortar la continuidad de lo ya emitido.
+- **Recepciones de compra**: pasan a `RCP-…`. Antes salían como `REC-…`, igual que los recibos de cuenta corriente.
+- **Sin saltos al publicar**: la primera vez que se pide un número de una serie en un año, arranca desde el mayor número guardado y el contador anterior. Probado: 6 altas simultáneas sin repetir, continuidad desde documentos y desde contador.
+- Los contadores anteriores (`*Counter`) dejan de usarse; se pueden borrar más adelante (los scripts `scripts/reconcile-inventory.ts` y `scripts/test-cc-y-cotizaciones.ts` todavía los nombran).
+- Migración `20261127_numerador` (aditiva: tabla nueva). **Aplicada en producción el 30/11/2026.**

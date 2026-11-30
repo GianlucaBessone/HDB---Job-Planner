@@ -1,3 +1,4 @@
+import { siguienteNumero } from '@/lib/numeracion';
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 
@@ -60,29 +61,7 @@ export async function POST(req: Request) {
         const date = new Date();
         const year = date.getFullYear();
         
-        const lastReport = await prisma.technicalReport.findFirst({
-            where: {
-                reportNumber: {
-                    startsWith: `IT-${year}-`
-                }
-            },
-            orderBy: {
-                reportNumber: 'desc'
-            }
-        });
-
-        let nextNumber = 1;
-        if (lastReport) {
-            const parts = lastReport.reportNumber.split('-');
-            if (parts.length === 3) {
-                const num = parseInt(parts[2], 10);
-                if (!isNaN(num)) {
-                    nextNumber = num + 1;
-                }
-            }
-        }
-        
-        const reportNumber = `IT-${year}-${String(nextNumber).padStart(4, '0')}`;
+        const { codigo: reportNumber } = await siguienteNumero('IT', { anio: year });
 
         const report = await prisma.technicalReport.create({
             data: {

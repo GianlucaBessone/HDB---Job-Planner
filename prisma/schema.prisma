@@ -2947,6 +2947,16 @@ model ProductoHistorial {
 // MÓDULO ÓRDENES DE TRABAJO (OT) & PORTAL
 // ==========================================
 
+/// Numeración común de documentos (P41, lib/numeracion.ts): un numerador por serie y año.
+model Numerador {
+  serie     String // OT, VTA, PS, RCP… (clave de SERIES)
+  anio      Int
+  ultimo    Int      @default(0)
+  updatedAt DateTime @updatedAt
+
+  @@id([serie, anio])
+}
+
 model OtCounter {
   year          Int @id
   currentNumber Int @default(0)

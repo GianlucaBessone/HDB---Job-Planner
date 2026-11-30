@@ -1,3 +1,4 @@
+import { siguienteNumero } from '@/lib/numeracion';
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { estadoCapaDesdeTarea } from '@/lib/acciones';
@@ -61,19 +62,7 @@ export async function POST(req: NextRequest) {
         // Generate robust code H-001
         let codigoNC = body.codigoNC;
         if (!codigoNC) {
-            const year = new Date().getFullYear();
-            const pattern = `NC-${year}-`;
-            const last = await prisma.noConformidad.findFirst({
-                where: { codigoNC: { startsWith: pattern } },
-                orderBy: { codigoNC: 'desc' },
-                select: { codigoNC: true },
-            });
-            let lastNumber = 0;
-            if (last?.codigoNC) {
-                const parts = last.codigoNC.split('-');
-                lastNumber = parseInt(parts[parts.length - 1], 10) || 0;
-            }
-            codigoNC = `NC-${year}-${String(lastNumber + 1).padStart(4, '0')}`;
+            codigoNC = (await siguienteNumero('NC')).codigo;
         }
 
         const nc = await prisma.noConformidad.create({

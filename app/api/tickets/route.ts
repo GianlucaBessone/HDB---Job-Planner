@@ -1,3 +1,4 @@
+import { siguienteNumero } from '@/lib/numeracion';
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
@@ -5,7 +6,6 @@ import { logAudit } from '@/lib/audit';
 import { exigirAcceso } from '@/lib/permisosServer';
 import {
     computePrioridad,
-    generarCodigoTicket,
     TICKET_ADJUNTOS_MAX,
     TICKET_DESCRIPCION_MIN,
     TICKET_TITULO_MAX,
@@ -152,13 +152,7 @@ export async function POST(req: NextRequest) {
 
         const ticket = await prisma.$transaction(async (tx) => {
             const year = new Date().getFullYear();
-            const counter = await tx.ticketCounter.upsert({
-                where: { year },
-                create: { year, currentNumber: 1 },
-                update: { currentNumber: { increment: 1 } },
-            });
-
-            const codigo = generarCodigoTicket(year, counter.currentNumber);
+            const { codigo } = await siguienteNumero('TCK', { db: tx, anio: year });
 
             // Solo se vinculan adjuntos sueltos que subió este mismo usuario.
             const adjuntoIds = Array.from(new Set((data.adjuntos || []).map(a => a.id)));

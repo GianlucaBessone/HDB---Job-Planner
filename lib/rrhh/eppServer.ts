@@ -7,6 +7,7 @@
  * Las funciones que registran movimientos reciben el usuario de la sesión:
  * actas, kardex, solicitudes y auditoría quedan a su nombre.
  */
+import { siguienteNumero } from '@/lib/numeracion';
 import { prisma } from '@/lib/prisma';
 import { logAudit } from '@/lib/audit';
 import crypto from 'crypto';
@@ -543,9 +544,8 @@ export async function createEppDelivery(usuario: UsuarioEpp, data: {
             }
 
             // 2. Generar código de acta
-            const todayYear = new Date().getFullYear();
-            const countThisYear = await tx.eppDelivery.count();
-            const codigoActa = `EPP-ENT-${todayYear}-${String(countThisYear + 1).padStart(4, '0')}`;
+            // Numerador común (antes contaba todas las actas de la historia, no las del año)
+            const { codigo: codigoActa } = await siguienteNumero('EPP', { db: tx });
 
             const isPresencialSigned = Boolean(data.firmaPresencialBase64);
 

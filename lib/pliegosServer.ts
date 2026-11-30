@@ -1,4 +1,5 @@
 // Análisis de Pliegos: helpers de servidor (API routes). No importar desde componentes cliente.
+import { siguienteNumero } from '@/lib/numeracion';
 import { createHash, randomUUID } from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { Prisma } from '@prisma/client';
@@ -158,11 +159,7 @@ export async function cargarPliego(id: string, version?: number) {
 // ── Alta y subida del PDF ───────────────────────────────────────────
 
 async function siguienteCodigo(tx: Prisma.TransactionClient) {
-    const year = new Date().getFullYear();
-    const prefijo = `PLG-${year}-`;
-    const ultimos = await tx.pliego.findMany({ where: { codigo: { startsWith: prefijo } }, select: { codigo: true } });
-    const max = ultimos.reduce((m, p) => Math.max(m, parseInt(p.codigo.slice(prefijo.length), 10) || 0), 0);
-    return `${prefijo}${String(max + 1).padStart(4, '0')}`;
+    return (await siguienteNumero('PLG', { db: tx })).codigo;
 }
 
 export async function crearPliego(datos: PliegoAlta, actor: PliegoActor) {
