@@ -422,3 +422,13 @@ El formato ya era casi el mismo (`SERIE-AAAA-N`); lo que no era común era **có
 - **Sin saltos al publicar**: la primera vez que se pide un número de una serie en un año, arranca desde el mayor número guardado y el contador anterior. Probado: 6 altas simultáneas sin repetir, continuidad desde documentos y desde contador.
 - Los contadores anteriores (`*Counter`) dejan de usarse; se pueden borrar más adelante (los scripts `scripts/reconcile-inventory.ts` y `scripts/test-cc-y-cotizaciones.ts` todavía los nombran).
 - Migración `20261127_numerador` (aditiva: tabla nueva). **Aplicada en producción el 30/11/2026.**
+
+### P42 · Stock de EPP dentro del Almacén
+
+Antes el EPP tenía su propio stock y kardex, paralelo al Almacén. Ahora un elemento de EPP se puede **vincular a un producto del almacén** (RRHH → EPP → Stock → Editar → "Stock en el almacén"):
+
+- Vinculado, su stock es el del **almacén predeterminado**. Los ingresos, ajustes y conteos se hacen en Almacén; en EPP desaparecen "Ajustar" y "+ Stock" y la fila muestra "En Almacén · SKU".
+- Al vincular, el stock que tenía el EPP entra al almacén (movimiento en el kardex general). Al desvincular, el stock queda en el almacén y el EPP vuelve a llevar el suyo desde 0.
+- Las **entregas** controlan el stock del almacén y lo descuentan con el mismo servicio que las ventas y las entregas a obra (`conciliarStockEntregaEpp`, `lib/inventario/consumos.ts`, origen `EPP`, referencia = número de acta). Lo que el operario marca como no recibido al firmar vuelve al almacén.
+- Matriz, vigencias, actas, solicitudes y enlaces siguen en EPP. Sin vincular, todo funciona como antes.
+- Migración `20261130_epp_en_almacen` (aditiva: una columna opcional). **Aplicada en producción el 30/11/2026.**

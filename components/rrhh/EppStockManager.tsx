@@ -26,6 +26,7 @@ import {
     addEppStock, 
     getEppStockMovements 
 } from '@/lib/rrhh/eppCliente';
+import ProductoAlmacenPicker, { type ProductoAlmacen } from '@/components/rrhh/ProductoAlmacenPicker';
 
 interface EppStockManagerProps {
     items: any[];
@@ -113,6 +114,9 @@ export default function EppStockManager({ items, onRefresh }: EppStockManagerPro
         nuevoStockManual: number | string;
         motivoAjuste: string;
         supervisorAjuste: string;
+        /** P42: producto del almacén vinculado */
+        producto: ProductoAlmacen | null;
+        productoOriginalId: string | null;
     }>({
         nombre: '',
         codigo: '',
@@ -130,7 +134,9 @@ export default function EppStockManager({ items, onRefresh }: EppStockManagerPro
         enableStockAdjustment: false,
         nuevoStockManual: '',
         motivoAjuste: '',
-        supervisorAjuste: 'Supervisor de Pañol'
+        supervisorAjuste: 'Supervisor de Pañol',
+        producto: null,
+        productoOriginalId: null
     });
 
     const categories = [
@@ -288,7 +294,9 @@ export default function EppStockManager({ items, onRefresh }: EppStockManagerPro
             enableStockAdjustment: focusAdjustment,
             nuevoStockManual: item.stockActual ?? 0,
             motivoAjuste: '',
-            supervisorAjuste: supervisorName
+            supervisorAjuste: supervisorName,
+            producto: item.producto ? { id: item.producto.id, sku: item.producto.sku, descripcion: item.producto.descripcion } : null,
+            productoOriginalId: item.productoId || null
         });
         setEditModalOpen(true);
     };
@@ -301,7 +309,7 @@ export default function EppStockManager({ items, onRefresh }: EppStockManagerPro
             return;
         }
 
-        if (editFormData.enableStockAdjustment) {
+        if (editFormData.enableStockAdjustment && !editFormData.producto) {
             const stockManualNum = editFormData.nuevoStockManual === '' ? 0 : Number(editFormData.nuevoStockManual);
             if (stockManualNum < 0) {
                 showToast('La cantidad de stock no puede ser negativa', 'error');
@@ -329,8 +337,12 @@ export default function EppStockManager({ items, onRefresh }: EppStockManagerPro
                 activo: editFormData.activo
             };
 
+            // P42: vincular o desvincular el producto del almacén
+            const productoId = editFormData.producto?.id ?? null;
+            if (productoId !== editFormData.productoOriginalId) payload.productoId = productoId;
+
             const stockManualNum = editFormData.nuevoStockManual === '' ? 0 : Number(editFormData.nuevoStockManual);
-            if (editFormData.enableStockAdjustment && stockManualNum !== editFormData.stockActualOriginal) {
+            if (editFormData.enableStockAdjustment && !editFormData.producto && stockManualNum !== editFormData.stockActualOriginal) {
                 payload.ajusteStock = {
                     nuevoStock: stockManualNum,
                     motivo: editFormData.motivoAjuste.trim()
@@ -497,6 +509,11 @@ export default function EppStockManager({ items, onRefresh }: EppStockManagerPro
                                                             {item.stockActual} u.
                                                             {isLowStock && <AlertTriangle className="w-3 h-3" />}
                                                         </span>
+                                                        {item.stockEnAlmacen && (
+                                                            <span className="block mt-1 text-[11px] text-muted-foreground" title={item.producto ? `${item.producto.sku} · ${item.producto.descripcion}` : undefined}>
+                                                                En Almacén{item.producto ? ` · ${item.producto.sku}` : ''}
+                                                            </span>
+                                                        )}
                                                     </td>
 
                                                     <td className="p-4 text-center text-slate-400 font-medium">
@@ -514,7 +531,8 @@ export default function EppStockManager({ items, onRefresh }: EppStockManagerPro
                                                                 <Edit2 className="w-3.5 h-3.5" />
                                                             </button>
 
-                                                            {/* Botón Ajustar Stock Manual */}
+                                                            {/* Botón Ajustar Stock Manual (vinculado: se gestiona en Almacén) */}
+                                                            {!item.stockEnAlmacen && (<>
                                                             <button
                                                                 onClick={() => handleOpenEdit(item, true)}
                                                                 title="Ajuste manual de stock auditado"
@@ -535,6 +553,7 @@ export default function EppStockManager({ items, onRefresh }: EppStockManagerPro
                                                             >
                                                                 + Stock
                                                             </button>
+                                                            </>)}
                                                         </div>
                                                     </td>
                                                 </tr>
@@ -973,8 +992,14 @@ export default function EppStockManager({ items, onRefresh }: EppStockManagerPro
                                 </div>
                             </div>
 
-                            {/* SECCIÓN ESPECIAL: AJUSTE MANUAL DE STOCK AUDITADO */}
-                            <div className="p-4 bg-amber-50/60 dark:bg-amber-950/30 border-2 border-amber-400/60 dark:border-amber-700/60 rounded-2xl space-y-3">
+                            <ProductoAlmacenPicker
+                                value={editFormData.producto}
+                                onChange={(producto) => setEditFormData({ ...editFormData, producto, enableStockAdjustment: false })}
+                                stockEnEpp={editFormData.productoOriginalId ? 0 : editFormData.stockActualOriginal}
+                            />
+
+                            {/* SECCIÓN ESPECIAL: AJUSTE MANUAL DE STOCK AUDITADO (no aplica si el stock está en Almacén) */}
+                            <div className={`${editFormData.producto ? 'hidden ' : ''}p-4 bg-amber-50/60 dark:bg-amber-950/30 border-2 border-amber-400/60 dark:border-amber-700/60 rounded-2xl space-y-3`}>
                                 <div className="flex items-center justify-between">
                                     <div className="flex items-center gap-2">
                                         <SlidersHorizontal className="w-4 h-4 text-amber-600 dark:text-amber-400" />
@@ -1118,7 +1143,7 @@ export default function EppStockManager({ items, onRefresh }: EppStockManagerPro
                                     className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-100"
                                 >
                                     <option value="">-- Seleccione elemento --</option>
-                                    {localItems.map(it => (
+                                    {localItems.filter(it => !it.stockEnAlmacen).map(it => (
                                         <option key={it.id} value={it.id}>
                                             {it.nombre} (Stock actual: {it.stockActual})
                                         </option>
