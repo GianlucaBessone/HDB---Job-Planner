@@ -1,8 +1,9 @@
+import { siguienteNumero } from '@/lib/numeracion';
 import { NextRequest, NextResponse } from 'next/server';
 import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { logAudit } from '@/lib/audit';
-import { calcularResumen, fromISODate, generarCodigoViaje, redondear, toISODate, VIAJE_ESTADOS } from '@/lib/viajes';
+import { calcularResumen, fromISODate, redondear, toISODate, VIAJE_ESTADOS } from '@/lib/viajes';
 import { viajeConfigSchema } from '@/lib/viajesSchemas';
 import { errorValidacion, getActor, notificarViaje, prohibido, registrarHistorial } from '@/lib/viajesServer';
 
@@ -124,15 +125,11 @@ export async function POST(req: NextRequest) {
 
         const viaje = await prisma.$transaction(async (tx) => {
             const year = Number(d.fechaInicio.slice(0, 4)) || new Date().getFullYear();
-            const counter = await tx.viajeCounter.upsert({
-                where: { year },
-                create: { year, currentNumber: 1 },
-                update: { currentNumber: { increment: 1 } },
-            });
+            const { codigo } = await siguienteNumero('VJE', { db: tx, anio: year });
 
             const creado = await tx.viaje.create({
                 data: {
-                    codigo: generarCodigoViaje(year, counter.currentNumber),
+                    codigo,
                     motivo: d.motivo,
                     descripcion: d.descripcion,
                     origen: d.origen,

@@ -18,7 +18,8 @@ import { productoPorCodigo } from '@/lib/ventas/precioMaterial';
  */
 
 /** COMPRA: recepción de una orden de compra; su objetivo es negativo (entra stock). */
-export type OrigenConsumo = 'VENTA' | 'ENTREGA_OBRA' | 'OT' | 'COMPRA';
+/** EPP: entrega de EPP de un elemento vinculado a un producto (P42), o el paso de su stock al almacén. */
+export type OrigenConsumo = 'VENTA' | 'ENTREGA_OBRA' | 'OT' | 'COMPRA' | 'EPP';
 
 const EPS = 0.0005;
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
@@ -309,5 +310,71 @@ export async function conciliarStockRecepcion(tx: Prisma.TransactionClient, rece
         objetivos,
         motivo: r.anulada ? 'Recepción de compra anulada' : 'Recepción de compra',
         usuario,
+    });
+}
+
+
+// ── EPP (P42) ───────────────────────────────────────────────────────
+
+/** Stock de cada producto en el almacén por defecto (donde vive el stock de EPP vinculado). */
+export async function stockEnAlmacen(tx: Prisma.TransactionClient, productoIds: string[]): Promise<Map<string, number>> {
+    const almacenId = await almacenPorDefecto(tx);
+    if (!almacenId || productoIds.length === 0) return new Map();
+    const filas = await tx.productoStock.findMany({
+        where: { almacenId, productoId: { in: productoIds } },
+        select: { productoId: true, stockActual: true },
+    });
+    return new Map(filas.map(f => [f.productoId, f.stockActual]));
+}
+
+/**
+ * Entrega de EPP: sale del almacén lo entregado de los elementos vinculados a un producto, salvo lo que el
+ * operario marcó como no recibido. Idempotente: se llama al crear el acta y al confirmarla.
+ */
+export async function conciliarStockEntregaEpp(
+    tx: Prisma.TransactionClient,
+    deliveryId: string,
+    opciones: { usuario?: Usuario } = {}
+): Promise<number> {
+    const d = await tx.eppDelivery.findUnique({
+        where: { id: deliveryId },
+        select: { id: true, codigoActa: true, items: { select: { cantidad: true, estado: true, eppItem: { select: { productoId: true } } } } },
+    });
+    if (!d) return 0;
+    const objetivos = new Map<string, number>();
+    for (const it of d.items) {
+        const productoId = it.eppItem.productoId;
+        if (!productoId || it.estado === 'RECHAZADO_NO_RECIBIDO') continue;
+        objetivos.set(productoId, (objetivos.get(productoId) || 0) + it.cantidad);
+    }
+    const almacenId = await almacenPorDefecto(tx);
+    if (!almacenId) return 0;
+    return aplicarObjetivo(tx, {
+        referenciaTipo: 'EPP',
+        referenciaId: d.id,
+        referencia: d.codigoActa,
+        almacenId,
+        objetivos,
+        motivo: `Entrega de EPP según acta ${d.codigoActa}`,
+        usuario: opciones.usuario,
+    });
+}
+
+/** Al vincular un elemento de EPP con un producto, el stock que tenía en EPP entra al almacén. */
+export async function ingresarStockEppAlAlmacen(
+    tx: Prisma.TransactionClient,
+    p: { eppItemId: string; nombre: string; productoId: string; cantidad: number; usuario?: Usuario }
+): Promise<number> {
+    if (p.cantidad <= 0) return 0;
+    const almacenId = await almacenPorDefecto(tx);
+    if (!almacenId) throw new Error('No hay un almacén activo: creá uno antes de vincular el EPP');
+    return aplicarObjetivo(tx, {
+        referenciaTipo: 'EPP',
+        referenciaId: `vinculo:${p.eppItemId}:${Date.now()}`,
+        referencia: `EPP ${p.nombre}`,
+        almacenId,
+        objetivos: new Map([[p.productoId, -p.cantidad]]), // objetivo negativo: entra stock
+        motivo: `Stock de EPP "${p.nombre}" pasa al almacén`,
+        usuario: p.usuario,
     });
 }

@@ -7,7 +7,10 @@
  * Las funciones que registran movimientos reciben el usuario de la sesión:
  * actas, kardex, solicitudes y auditoría quedan a su nombre.
  */
+import { siguienteNumero } from '@/lib/numeracion';
+import { conciliarStockEntregaEpp, ingresarStockEppAlAlmacen, stockEnAlmacen } from '@/lib/inventario/consumos';
 import { prisma } from '@/lib/prisma';
+import type { Prisma } from '@prisma/client';
 import { logAudit } from '@/lib/audit';
 import crypto from 'crypto';
 import type { UsuarioEpp } from '@/lib/rrhh/eppSesion';
@@ -175,11 +178,31 @@ export async function getEppMatrix() {
 // 2. CATÁLOGO Y STOCK DE EPP
 // ==========================================
 
+/**
+ * P42: un elemento vinculado a un producto del almacén muestra el stock del almacén (por defecto); el resto, el
+ * propio. `stockEnAlmacen` le dice a la pantalla dónde se gestiona.
+ */
+export async function conStockDelAlmacen<T extends { productoId: string | null; stockActual: number }>(items: T[]) {
+    const ids = items.map(i => i.productoId).filter((x): x is string => !!x);
+    const stock = ids.length ? await stockEnAlmacen(prisma, ids) : new Map<string, number>();
+    return items.map(i => (i.productoId ? { ...i, stockActual: stock.get(i.productoId) ?? 0, stockEnAlmacen: true } : { ...i, stockEnAlmacen: false }));
+}
+
+/** El producto existe y no está vinculado a otro elemento de EPP. */
+async function validarProductoLibre(tx: Prisma.TransactionClient, productoId: string, eppItemId: string | null) {
+    const prod = await tx.producto.findUnique({ where: { id: productoId }, select: { id: true, eppItem: { select: { id: true, nombre: true } } } });
+    if (!prod) throw new Error('El producto del almacén no existe');
+    if (prod.eppItem && prod.eppItem.id !== eppItemId) throw new Error(`Ese producto ya está vinculado al EPP "${prod.eppItem.nombre}"`);
+}
+
+const PRODUCTO_EPP = { select: { id: true, sku: true, descripcion: true } } as const;
+
 export async function getEppCatalog() {
     try {
         const items = await prisma.eppItem.findMany({
             orderBy: [{ activo: 'desc' }, { nombre: 'asc' }],
             include: {
+                producto: PRODUCTO_EPP,
                 _count: {
                     select: {
                         deliveryItems: true,
@@ -188,13 +211,14 @@ export async function getEppCatalog() {
                 }
             }
         });
-        return { success: true, data: items };
+        return { success: true, data: await conStockDelAlmacen(items) };
     } catch (error: any) {
         console.error('Error al obtener catálogo EPP (reintentando):', error.message);
         try {
             const items = await prisma.eppItem.findMany({
                 orderBy: [{ activo: 'desc' }, { nombre: 'asc' }],
                 include: {
+                    producto: PRODUCTO_EPP,
                     _count: {
                         select: {
                             deliveryItems: true,
@@ -203,7 +227,7 @@ export async function getEppCatalog() {
                     }
                 }
             });
-            return { success: true, data: items };
+            return { success: true, data: await conStockDelAlmacen(items) };
         } catch (retryErr: any) {
             console.error('Error definitivo al obtener catálogo EPP:', retryErr);
             return { success: false, error: retryErr.message };
@@ -223,9 +247,13 @@ export async function createEppItem(usuario: UsuarioEpp, data: {
     talle?: string;
     marca?: string;
     normaCertificacion?: string;
+    /** P42: producto del almacén; su stock pasa a ser el del almacén (el stock inicial se carga allá). */
+    productoId?: string | null;
 }) {
     try {
+        if (data.productoId) data.stockActual = 0;
         const newItem = await prisma.$transaction(async (tx) => {
+            if (data.productoId) await validarProductoLibre(tx, data.productoId, null);
             const item = await tx.eppItem.create({
                 data: {
                     nombre: data.nombre,
@@ -238,7 +266,8 @@ export async function createEppItem(usuario: UsuarioEpp, data: {
                     stockMinimo: Number(data.stockMinimo) || 5,
                     talle: data.talle || null,
                     marca: data.marca || null,
-                    normaCertificacion: data.normaCertificacion || null
+                    normaCertificacion: data.normaCertificacion || null,
+                    productoId: data.productoId || null
                 }
             });
 
@@ -310,6 +339,8 @@ export async function updateEppItem(usuario: UsuarioEpp, id: string, data: {
         nuevoStock: number;
         motivo: string;
     };
+    /** P42: vincular (id) o desvincular (null) un producto del almacén. */
+    productoId?: string | null;
 }) {
     try {
         const result = await prisma.$transaction(async (tx) => {
@@ -318,6 +349,44 @@ export async function updateEppItem(usuario: UsuarioEpp, id: string, data: {
             });
 
             if (!currentItem) throw new Error('Elemento de EPP no encontrado');
+
+            // P42: vincular con un producto del almacén. El stock que tenía en EPP entra al almacén.
+            let productoId = currentItem.productoId;
+            if (data.productoId !== undefined && data.productoId !== currentItem.productoId) {
+                if (data.productoId) {
+                    await validarProductoLibre(tx, data.productoId, id);
+                    if (currentItem.stockActual > 0) {
+                        await ingresarStockEppAlAlmacen(tx, { eppItemId: id, nombre: currentItem.nombre, productoId: data.productoId, cantidad: currentItem.stockActual, usuario: usuario });
+                        await tx.eppStockMovement.create({
+                            data: {
+                                eppItemId: id,
+                                tipo: 'AJUSTE',
+                                cantidad: currentItem.stockActual,
+                                stockAnterior: currentItem.stockActual,
+                                stockPosterior: 0,
+                                motivo: 'El stock pasa al almacén (elemento vinculado a un producto)',
+                                registradoPor: usuario.nombre
+                            }
+                        });
+                        currentItem.stockActual = 0;
+                    }
+                }
+                // Al desvincular, el stock queda en el almacén y el EPP vuelve a llevar el suyo desde 0.
+                productoId = data.productoId || null;
+                await logAudit({
+                    action: 'UPDATE',
+                    entity: 'EPP_ITEM',
+                    entityId: id,
+                    userId: usuario.id,
+                    userName: usuario.nombre,
+                    oldValue: { productoId: currentItem.productoId },
+                    newValue: { productoId },
+                    metadata: { eppNombre: currentItem.nombre, motivo: productoId ? 'Vinculado a un producto del almacén' : 'Desvinculado del almacén' }
+                });
+            }
+            if (productoId && data.ajusteStock) {
+                throw new Error('El stock de este elemento se gestiona en Almacén (está vinculado a un producto)');
+            }
 
             // 1. Manejo de ajuste manual de stock si fue enviado
             let finalStock = currentItem.stockActual;
@@ -376,7 +445,8 @@ export async function updateEppItem(usuario: UsuarioEpp, id: string, data: {
                     talle: data.talle !== undefined ? (data.talle || null) : undefined,
                     marca: data.marca !== undefined ? (data.marca || null) : undefined,
                     normaCertificacion: data.normaCertificacion !== undefined ? (data.normaCertificacion || null) : undefined,
-                    activo: data.activo !== undefined ? Boolean(data.activo) : undefined
+                    activo: data.activo !== undefined ? Boolean(data.activo) : undefined,
+                    productoId
                 }
             });
 
@@ -438,6 +508,7 @@ export async function addEppStock(usuario: UsuarioEpp, data: {
             });
 
             if (!item) throw new Error('Elemento de EPP no encontrado');
+            if (item.productoId) throw new Error('El stock de este elemento se gestiona en Almacén (está vinculado a un producto): registrá el ingreso allá');
 
             // Incremento atómico: dos ingresos simultáneos no se pisan.
             const updatedItem = await tx.eppItem.update({
@@ -534,18 +605,20 @@ export async function createEppDelivery(usuario: UsuarioEpp, data: {
             for (const reqItem of data.items) {
                 pedido.set(reqItem.eppItemId, (pedido.get(reqItem.eppItemId) || 0) + reqItem.cantidad);
             }
+            // P42: los vinculados a un producto se controlan con el stock del almacén
+            const stockAlmacen = await stockEnAlmacen(tx, dbItems.map(i => i.productoId).filter((x): x is string => !!x));
             for (const [eppItemId, cantidad] of Array.from(pedido.entries())) {
                 const dbItem = dbItemMap.get(eppItemId);
                 if (!dbItem) throw new Error(`Elemento no encontrado en catálogo: ${eppItemId}`);
-                if (dbItem.stockActual < cantidad) {
-                    throw new Error(`Stock insuficiente para "${dbItem.nombre}". Disponible: ${dbItem.stockActual}, Solicitado: ${cantidad}`);
+                const disponible = dbItem.productoId ? stockAlmacen.get(dbItem.productoId) ?? 0 : dbItem.stockActual;
+                if (disponible < cantidad) {
+                    throw new Error(`Stock insuficiente para "${dbItem.nombre}"${dbItem.productoId ? ' en el almacén' : ''}. Disponible: ${disponible}, Solicitado: ${cantidad}`);
                 }
             }
 
             // 2. Generar código de acta
-            const todayYear = new Date().getFullYear();
-            const countThisYear = await tx.eppDelivery.count();
-            const codigoActa = `EPP-ENT-${todayYear}-${String(countThisYear + 1).padStart(4, '0')}`;
+            // Numerador común (antes contaba todas las actas de la historia, no las del año)
+            const { codigo: codigoActa } = await siguienteNumero('EPP', { db: tx });
 
             const isPresencialSigned = Boolean(data.firmaPresencialBase64);
 
@@ -584,6 +657,9 @@ export async function createEppDelivery(usuario: UsuarioEpp, data: {
                     }
                 });
 
+                // P42: el vinculado a un producto sale del almacén (abajo, con el kardex general)
+                if (dbItem.productoId) continue;
+
                 // Descontar stock solo si alcanza: si otra entrega simultánea se lo llevó,
                 // falla toda la transacción en vez de dejar el stock en negativo.
                 const descontado = await tx.eppItem.updateMany({
@@ -614,6 +690,7 @@ export async function createEppDelivery(usuario: UsuarioEpp, data: {
                 });
             }
 
+            await conciliarStockEntregaEpp(tx, delivery.id, { usuario });
             return delivery;
         });
 

@@ -59,6 +59,7 @@ export const createEppItem = (data: {
     talle?: string;
     marca?: string;
     normaCertificacion?: string;
+    productoId?: string | null;
 }) => pedir(`${BASE}/catalogo`, json('POST', data));
 
 export const updateEppItem = (id: string, data: {
@@ -74,6 +75,8 @@ export const updateEppItem = (id: string, data: {
     normaCertificacion?: string;
     activo?: boolean;
     ajusteStock?: { nuevoStock: number; motivo: string };
+    /** P42: vincular (id) o desvincular (null) con un producto del almacén. */
+    productoId?: string | null;
 }) => pedir(`${BASE}/catalogo/${encodeURIComponent(id)}`, json('PATCH', data));
 
 export const addEppStock = ({ eppItemId, ...data }: {

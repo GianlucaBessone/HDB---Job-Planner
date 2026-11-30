@@ -1,3 +1,4 @@
+import { siguienteNumero } from '@/lib/numeracion';
 import { prisma } from '@/lib/prisma';
 import { logAudit } from '@/lib/audit';
 
@@ -164,25 +165,8 @@ export async function generarNumeroCC(
   serie: 'REC' | 'ND' | 'NC',
   year?: number
 ): Promise<string> {
-  const currentYear = year || new Date().getFullYear();
-
-  const counter = await tx.cuentaCorrienteCounter.upsert({
-    where: {
-      serie_year: {
-        serie,
-        year: currentYear,
-      },
-    },
-    update: { currentNumber: { increment: 1 } },
-    create: {
-      serie,
-      year: currentYear,
-      currentNumber: 1,
-    },
-  });
-
-  const seq = String(counter.currentNumber).padStart(6, '0');
-  return `${serie}-${currentYear}-${seq}`;
+  // Numerador común (lib/numeracion.ts); la nota de crédito es NCC para no mezclarse con las no conformidades
+  return (await siguienteNumero(serie === 'NC' ? 'NCC' : serie, { db: tx, anio: year || new Date().getFullYear() })).codigo;
 }
 
 /**

@@ -5,6 +5,8 @@
  * funciones quedarían invocables sin pasar por las APIs.
  */
 import { prisma } from '@/lib/prisma';
+import { conciliarStockEntregaEpp } from '@/lib/inventario/consumos';
+import { conStockDelAlmacen } from '@/lib/rrhh/eppServer';
 import { logAudit } from '@/lib/audit';
 import type { UsuarioEpp } from '@/lib/rrhh/eppSesion';
 
@@ -101,7 +103,8 @@ export async function getMyEppData(operador: UsuarioEpp) {
                 esGlobal: true,
                 talle: true,
                 diasValidez: true,
-                stockActual: true
+                stockActual: true,
+                productoId: true
             }
         });
 
@@ -113,7 +116,8 @@ export async function getMyEppData(operador: UsuarioEpp) {
                 assignedItems,
                 signedDeliveries,
                 requests,
-                catalog
+                // P42: los vinculados a un producto muestran el stock del almacén
+                catalog: await conStockDelAlmacen(catalog)
             }
         };
     } catch (error: any) {
@@ -215,6 +219,9 @@ export async function signEppDelivery(operador: UsuarioEpp, data: {
                         }
                     });
 
+                    // P42: si está vinculado a un producto, vuelve al almacén (abajo, con el kardex general)
+                    if (item.eppItem.productoId) continue;
+
                     // Devolver al stock (el kardex usa el valor real después del incremento)
                     const devuelto = await tx.eppItem.update({
                         where: { id: item.eppItemId },
@@ -236,6 +243,7 @@ export async function signEppDelivery(operador: UsuarioEpp, data: {
                 }
             }
 
+            await conciliarStockEntregaEpp(tx, deliveryId, { usuario: operador });
             return updatedDelivery;
         });
 

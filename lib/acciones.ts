@@ -1,3 +1,4 @@
+import { siguienteNumero } from '@/lib/numeracion';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 
@@ -156,13 +157,5 @@ export async function asignarResponsable(db: Db, tareaId: string, operatorId: st
 
 /** Próximo código de acción de mejora: CAPA-AAAA-0001. */
 export async function proximoCodigoCapa(db: Db) {
-    const year = new Date().getFullYear();
-    const prefijo = `CAPA-${year}-`;
-    const ultima = await db.tarea.findFirst({
-        where: { codigo: { startsWith: prefijo } },
-        orderBy: { codigo: 'desc' },
-        select: { codigo: true },
-    });
-    const n = parseInt(ultima?.codigo?.split('-').pop() || '0', 10) || 0;
-    return `${prefijo}${String(n + 1).padStart(4, '0')}`;
+    return (await siguienteNumero('CAPA', { db })).codigo;
 }

@@ -2378,21 +2378,24 @@ model MessageTemplate {
 // ==========================================
 
 model EppItem {
-  id                 String   @id @default(cuid())
-  codigo             String?  @unique // Ej: EPP-CASCO-01
+  id                 String    @id @default(cuid())
+  codigo             String?   @unique // Ej: EPP-CASCO-01
   nombre             String // Ej: Casco de Seguridad con Barbijo
-  descripcion        String?  @db.Text
+  descripcion        String?   @db.Text
   categoria          String // Cabeza, Protección Ocular, Auditivo, Manos, Calzado, Altura, Ropa
-  esGlobal           Boolean  @default(true) // true = entregado a todos los operadores; false = específico
-  diasValidez        Int      @default(365) // Días de vigencia desde la entrega
-  stockActual        Int      @default(0)
-  stockMinimo        Int      @default(5)
+  esGlobal           Boolean   @default(true) // true = entregado a todos los operadores; false = específico
+  diasValidez        Int       @default(365) // Días de vigencia desde la entrega
+  stockActual        Int       @default(0)
+  stockMinimo        Int       @default(5)
   talle              String? // Opcional si aplica
   marca              String?
   normaCertificacion String? // IRAM, ANSI, CE
-  activo             Boolean  @default(true)
-  createdAt          DateTime @default(now())
-  updatedAt          DateTime @updatedAt
+  activo             Boolean   @default(true)
+  // P42: vinculado a un producto del almacén, su stock es el del almacén y las entregas mueven el kardex general
+  productoId         String?   @unique
+  producto           Producto? @relation(fields: [productoId], references: [id], onDelete: SetNull)
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
 
   stockMovements EppStockMovement[]
   deliveryItems  EppDeliveryItem[]
@@ -2677,6 +2680,7 @@ model Producto {
   updatedAt    DateTime      @updatedAt
 
   proveedores                   ProductoProveedorVentas[]
+  eppItem                       EppItem?
   stocks                        ProductoStock[]
   movimientos                   ProductoStockMovimiento[]
   historial                     ProductoHistorial[]
@@ -2946,6 +2950,16 @@ model ProductoHistorial {
 // ==========================================
 // MÓDULO ÓRDENES DE TRABAJO (OT) & PORTAL
 // ==========================================
+
+/// Numeración común de documentos (P41, lib/numeracion.ts): un numerador por serie y año.
+model Numerador {
+  serie     String // OT, VTA, PS, RCP… (clave de SERIES)
+  anio      Int
+  ultimo    Int      @default(0)
+  updatedAt DateTime @updatedAt
+
+  @@id([serie, anio])
+}
 
 model OtCounter {
   year          Int @id

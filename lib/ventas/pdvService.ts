@@ -1,3 +1,4 @@
+import { siguienteNumero } from '@/lib/numeracion';
 import { prisma } from '@/lib/prisma';
 import { conciliarStockVenta } from '@/lib/inventario/consumos';
 import { logAudit } from '@/lib/audit';
@@ -162,16 +163,8 @@ export function calcularTotalesVenta(
  * Genera el siguiente número secuencial de venta de forma atómica (ej: VTA-2026-000001)
  */
 export async function generarNumeroVenta(tx: any, year?: number): Promise<string> {
-  const currentYear = year || new Date().getFullYear();
-
-  const counter = await tx.ventaCounter.upsert({
-    where: { year: currentYear },
-    update: { currentNumber: { increment: 1 } },
-    create: { year: currentYear, currentNumber: 1 },
-  });
-
-  const seq = String(counter.currentNumber).padStart(6, '0');
-  return `VTA-${currentYear}-${seq}`;
+  // Numerador común (lib/numeracion.ts)
+  return (await siguienteNumero('VTA', { db: tx, anio: year || new Date().getFullYear() })).codigo;
 }
 
 /**
@@ -621,16 +614,8 @@ export async function anularVentaPDV(
  * Genera el siguiente número secuencial de remito de entrega (ej: REM-2026-000001)
  */
 export async function generarNumeroRemito(tx: any, year?: number): Promise<string> {
-  const currentYear = year || new Date().getFullYear();
-
-  const counter = await tx.remitoEntregaCounter.upsert({
-    where: { year: currentYear },
-    update: { currentNumber: { increment: 1 } },
-    create: { year: currentYear, currentNumber: 1 },
-  });
-
-  const seq = String(counter.currentNumber).padStart(6, '0');
-  return `REM-${currentYear}-${seq}`;
+  // Numerador común (lib/numeracion.ts)
+  return (await siguienteNumero('REM', { db: tx, anio: year || new Date().getFullYear() })).codigo;
 }
 
 export interface CrearRemitoInput {

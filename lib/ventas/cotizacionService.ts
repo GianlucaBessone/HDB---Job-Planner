@@ -1,3 +1,4 @@
+import { siguienteNumero } from '@/lib/numeracion';
 import { prisma } from '@/lib/prisma';
 import { logAudit } from '@/lib/audit';
 import { calcularTotalesVenta } from '@/lib/ventas/pdvService';
@@ -156,16 +157,8 @@ export interface GuardarCotizacionInput {
 }
 
 export async function generarNumeroCotizacion(tx: any, year?: number): Promise<string> {
-  const currentYear = year || new Date().getFullYear();
-
-  const counter = await tx.cotizacionCounter.upsert({
-    where: { year: currentYear },
-    update: { currentNumber: { increment: 1 } },
-    create: { year: currentYear, currentNumber: 1 },
-  });
-
-  const seq = String(counter.currentNumber).padStart(6, '0');
-  return `COT-${currentYear}-${seq}`;
+  // Numerador común (lib/numeracion.ts)
+  return (await siguienteNumero('COT', { db: tx, anio: year || new Date().getFullYear() })).codigo;
 }
 
 /**

@@ -16,6 +16,8 @@ const editarSchema = z.object({
     talle: z.string().max(60).optional(),
     marca: z.string().max(120).optional(),
     normaCertificacion: z.string().max(200).optional(),
+    // P42: producto del almacén vinculado (null = desvincular)
+    productoId: z.string().min(1).max(60).nullable().optional(),
     activo: z.boolean().optional(),
     ajusteStock: z.object({
         nuevoStock: z.coerce.number().int().min(0, 'La cantidad de stock no puede ser un número negativo'),
