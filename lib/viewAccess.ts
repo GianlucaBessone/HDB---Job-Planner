@@ -85,6 +85,10 @@ export const DEFAULT_VIEWS: ViewConfig[] = [
     { key: '/projects/ficha',    label: 'Ficha del proyecto',   description: 'Resumen, checklist, bitácora, materiales y órdenes', roles: R_PERSONAL, access: 'oculta', section: 'proyectos', iconName: 'LayoutGrid', color: 'bg-indigo-500' },
     { key: '/planning',          label: 'Agenda del equipo',    description: 'Quién trabaja dónde cada día',                 roles: R_GESTION,  access: 'ambos', section: 'proyectos', iconName: 'Calendar',      color: 'bg-violet-600' },
     { key: '/ordenes-servicio',  label: 'Órdenes de servicio',  description: 'Trabajo certificado, firma y cobro',           roles: R_GESTION,  access: 'ambos', section: 'proyectos', iconName: 'FileSignature', color: 'bg-blue-600' },
+    // Ocultas: el responsable del proyecto genera la OS y muestra el QR de firma desde "Mis proyectos"
+    // (TCK-2026-0012). Quién puede guardar cada OS lo decide la API (lib/os/acceso.ts).
+    { key: '/ordenes-servicio/generar', label: 'Generar orden de servicio', description: 'Carga de la OS desde el proyecto', roles: R_PERSONAL, access: 'oculta', section: 'proyectos', iconName: 'FileSignature', color: 'bg-blue-600' },
+    { key: '/ordenes-servicio/qr', label: 'Firma de la orden de servicio', description: 'QR para que el cliente firme la OS', roles: R_PERSONAL, access: 'oculta', section: 'proyectos', iconName: 'FileSignature', color: 'bg-blue-600' },
     { key: '/ordenes-trabajo',   label: 'Órdenes de trabajo',   description: 'Órdenes por ciclos con firma en el portal',    roles: R_TODOS,    access: 'ambos', section: 'proyectos', iconName: 'FileText',      color: 'bg-blue-700' },
     { key: '/informes-tecnicos', label: 'Informes técnicos',    description: 'Relevamientos y diagnósticos',                 roles: R_PERSONAL, access: 'ambos', section: 'proyectos', iconName: 'FileText',      color: 'bg-indigo-600' },
     // Oculta del menú (P27/P28): las demoras se cargan y se ven en la bitácora de la ficha del proyecto
