@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { ErrorLegajo, type DatosDocumento } from '@/lib/legajo';
-import { TIPOS_DOCUMENTO } from '@/lib/legajoTipos';
+import { CAMPOS_PROPIOS_LEGAJO, TIPOS_DOCUMENTO } from '@/lib/legajoTipos';
 
 /** Validaciones comunes de las rutas del legajo. */
 
@@ -33,6 +33,21 @@ export const datosLegajoSchema = z
         observaciones: texto(4000),
     })
     .refine((d) => !d.fechaIngreso || !d.fechaEgreso || d.fechaEgreso >= d.fechaIngreso, { message: 'El egreso no puede ser anterior al ingreso' });
+
+/** Mi legajo: solo los campos que la persona puede cambiar de sí misma; cualquier otro se rechaza. */
+export const datosPropiosSchema = z
+    .object({
+        telefono: texto(40),
+        email: z.string().trim().email('Email inválido').max(120).nullable().optional().or(z.literal('').transform(() => null)),
+        domicilio: texto(200),
+        localidad: texto(100),
+        obraSocial: texto(100),
+        grupoSanguineo: texto(10),
+        contactoEmergenciaNombre: texto(120),
+        contactoEmergenciaTelefono: texto(40),
+        contactoEmergenciaRelacion: texto(60),
+    } satisfies Record<(typeof CAMPOS_PROPIOS_LEGAJO)[number], z.ZodTypeAny>)
+    .strict();
 
 const documentoBase = z.object({
     tipo: z.enum(TIPOS_DOCUMENTO),

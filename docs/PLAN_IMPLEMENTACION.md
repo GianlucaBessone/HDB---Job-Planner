@@ -292,7 +292,7 @@ Personas → **Legajo del personal** (`/rrhh/legajo`, también desde Recursos hu
 - **Documentos** (`DocumentoPersonal`): apto médico, licencia de conducir, ART, habilitación, seguro u otro, con número, emisión, vencimiento y archivo adjunto opcional (PDF o imagen, hasta 8 MB, se valida la firma del archivo) en el almacenamiento de archivos; se abre con URL prefirmada. Vencido / por vencer (30 días) / vigente.
 - Los documentos del personal activo aparecen en **Vencimientos**.
 - Permisos nuevos: `rrhh.legajo_ver` (admin, supervisor, qa) y `rrhh.legajo_gestionar` (admin, supervisor). Las respuestas no se guardan en caché y la auditoría registra qué campos cambiaron, sin los valores.
-- Pendiente si hace falta: que cada persona vea su propio legajo ("Mi legajo").
+- **Mi legajo** (en Mi ficha → Legajo): la persona ve su legajo y actualiza su teléfono, email, domicilio, localidad, obra social, grupo sanguíneo y contacto de emergencia (`PATCH /api/rrhh/legajos/[id]`, solo sobre sí misma; cualquier otro campo se rechaza con 403). Los datos laborales, de identidad y los documentos los sigue cargando RRHH. La auditoría marca el cambio como hecho por la persona. Sus documentos vencidos o por vencer (30 días) aparecen en Inicio.
 - Migración `20261126_legajo_personal` (aditiva: dos tablas nuevas). **Aplicada en producción el 26/11/2026.**
 
 ### Portal del cliente completo
