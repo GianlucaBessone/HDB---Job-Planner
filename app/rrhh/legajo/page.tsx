@@ -2,11 +2,13 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { IdCard } from 'lucide-react';
+import { useRouter } from 'next/navigation';
+import { Eye, IdCard, Pencil } from 'lucide-react';
 import ModuleHeader from '@/components/ModuleHeader';
 import { Badge, EmptyState, ErrorState, LoadingState, Panel, SegmentedControl } from '@/components/ui';
 import { api } from '@/components/presupuestosServicio/cliente';
 import { antiguedad, type ResumenLegajo } from '@/lib/legajoTipos';
+import { useAcceso } from '@/lib/store/useAccessStore';
 
 /**
  * Legajo del personal (auditoría, faltante): cada persona con su ingreso, contacto de emergencia y documentos con
@@ -23,6 +25,10 @@ export default function LegajosPage() {
     const [q, setQ] = useState('');
     const [personas, setPersonas] = useState<ResumenLegajo[] | null>(null);
     const [error, setError] = useState(false);
+    const router = useRouter();
+    // El legajo se edita en la ficha de la persona: la fila y el botón llevan ahí
+    const { puede } = useAcceso();
+    const gestiona = puede('rrhh.legajo_gestionar');
 
     useEffect(() => {
         setPersonas(null);
@@ -97,11 +103,12 @@ export default function LegajosPage() {
                                             <th className="text-left font-medium px-4 py-2">Contacto de emergencia</th>
                                             <th className="text-left font-medium px-4 py-2">Documentos</th>
                                             <th className="text-left font-medium px-4 py-2">Próximo vencimiento</th>
+                                            <th className="px-4 py-2"><span className="sr-only">Acciones</span></th>
                                         </tr>
                                     </thead>
                                     <tbody className="divide-y divide-border">
                                         {lista.map((p) => (
-                                            <tr key={p.id} className="hover:bg-surface-sunken transition-colors">
+                                            <tr key={p.id} onClick={() => router.push(`/personas/${p.id}?tab=legajo`)} className="cursor-pointer hover:bg-surface-sunken transition-colors">
                                                 <td className="px-4 py-2.5">
                                                     <Link href={`/personas/${p.id}?tab=legajo`} className="font-medium text-foreground hover:underline">
                                                         {p.nombreCompleto}
@@ -131,6 +138,12 @@ export default function LegajosPage() {
                                                     </span>
                                                 </td>
                                                 <td className="px-4 py-2.5 tabular-nums">{fechaCorta(p.proximoVencimiento)}</td>
+                                                <td className="px-4 py-2.5 text-right">
+                                                    <Link href={`/personas/${p.id}?tab=legajo`} onClick={(e) => e.stopPropagation()} className="btn btn-ghost btn-sm">
+                                                        {gestiona ? <Pencil className="w-4 h-4" aria-hidden="true" /> : <Eye className="w-4 h-4" aria-hidden="true" />}
+                                                        {gestiona ? 'Editar' : 'Ver'}
+                                                    </Link>
+                                                </td>
                                             </tr>
                                         ))}
                                     </tbody>
