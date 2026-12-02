@@ -4,6 +4,12 @@ import { logAudit } from '@/lib/audit';
 import { performOCR } from '@/lib/ai';
 import { exigirAcceso } from '@/lib/permisosServer';
 
+/** Fecha YYYY-MM-DD válida o null. */
+function fechaValida(v: unknown): string | null {
+    if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return null;
+    return Number.isNaN(new Date(`${v}T12:00:00Z`).getTime()) ? null : v;
+}
+
 export const dynamic = 'force-dynamic';
 
 export async function GET(req: Request) {
@@ -54,6 +60,11 @@ const CERTIFICATE_RESPONSE_SCHEMA = {
         fechaEmision: {
             type: 'STRING',
             description: 'Fecha de emisión en formato YYYY-MM-DD (null si no figura)',
+            nullable: true
+        },
+        fechaVencimiento: {
+            type: 'STRING',
+            description: 'Fecha hasta la que vale el certificado en formato YYYY-MM-DD (null si no figura o no vence)',
             nullable: true
         },
         descripcion: {
@@ -118,6 +129,8 @@ export async function POST(req: Request) {
         let extractedDescripcion = descripcion || '';
         let extractedHoras = null;
         let extractedFechaEmision = null;
+        // Vencimientos: el que se cargue a mano gana sobre el que lea la IA
+        let extractedFechaVencimiento: string | null = fechaValida(data.fechaVencimiento);
         let aiData = null;
 
         if (runAiAnalysis && archivoUrl && fileType) {
@@ -152,6 +165,7 @@ export async function POST(req: Request) {
                     if (!isNaN(parsed)) extractedHoras = parsed;
                 }
                 if (aiRes.data.fechaEmision) extractedFechaEmision = aiRes.data.fechaEmision;
+                if (!extractedFechaVencimiento) extractedFechaVencimiento = fechaValida(aiRes.data.fechaVencimiento);
             }
         }
 
@@ -174,6 +188,7 @@ export async function POST(req: Request) {
                 descripcion: extractedDescripcion,
                 horas: extractedHoras ? Number(extractedHoras) : null,
                 fechaEmision: extractedFechaEmision,
+                fechaVencimiento: extractedFechaVencimiento,
                 archivoUrl: archivoUrl || null,
                 aiData: aiData as any,
                 estado: 'pendiente' // default to pendiente
@@ -221,7 +236,10 @@ export async function PUT(req: Request) {
         if (acceso instanceof NextResponse) return acceso;
 
         const data = await req.json();
-        const { id, estado, horas, fechaEmision, nombreCurso, institucion, descripcion, aiData } = data;
+        const { id, estado, horas, fechaEmision, fechaVencimiento, nombreCurso, institucion, descripcion, aiData } = data;
+        if (fechaVencimiento !== undefined && fechaVencimiento !== null && fechaVencimiento !== '' && !fechaValida(fechaVencimiento)) {
+            return NextResponse.json({ error: 'La fecha de vencimiento no es válida.' }, { status: 400 });
+        }
         const userId = acceso.userId;
         const userName = acceso.nombre;
 
@@ -254,6 +272,7 @@ export async function PUT(req: Request) {
                 estado,
                 horas: horas !== undefined ? (horas !== null ? Number(horas) : null) : certificate.horas,
                 fechaEmision: fechaEmision !== undefined ? fechaEmision : certificate.fechaEmision,
+                fechaVencimiento: fechaVencimiento !== undefined ? fechaValida(fechaVencimiento) : certificate.fechaVencimiento,
                 nombreCurso: nombreCurso !== undefined ? nombreCurso : certificate.nombreCurso,
                 institucion: institucion !== undefined ? institucion : certificate.institucion,
                 descripcion: descripcion !== undefined ? descripcion : certificate.descripcion,

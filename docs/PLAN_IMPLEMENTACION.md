@@ -268,7 +268,9 @@ Comercial → **Presupuestos** reemplaza a "Cotizaciones" y "Presupuestos de ser
 Mi trabajo → **Vencimientos** (`/vencimientos`): EPP entregado y vigente, competencias del personal, documentos a revisar, presupuestos de servicio enviados y presupuestos de productos vigentes, en una sola lista por fecha, con pestañas **Vencidos / Próximos 30 días / Próximos 90 días** y filtro por tipo. Cada ítem abre su módulo.
 
 - `GET /api/vencimientos?desde=&hasta=` (`lib/vencimientos.ts`, Zod): cada tipo solo si la persona puede abrir su vista. Del EPP cuenta el elemento vigente (el reemplazado deja de estar `VIGENTE`) y no las actas rechazadas. Sin cambios de base de datos.
-- Pendiente: herramientas (no tienen fecha de verificación en el modelo), crédito de clientes y certificados externos.
+- **Control de herramientas** (vista Herramientas): las que tienen control activo, con el próximo control = último control (o alta) + período. El enlace abre la lista filtrada por esa herramienta.
+- **Cobranzas de clientes** (vista Cuentas corrientes): cargos con saldo pendiente y fecha de vencimiento, con el saldo y el concepto; abre la cuenta del cliente.
+- **Certificados externos** (vista Formación y competencias): los no rechazados con fecha de vencimiento. La fecha es nueva (`ExternalCertificate.fechaVencimiento`): se carga al editar el certificado (Mi formación y el tablero de operadores) o la lee la IA al analizarlo. Migración `20261202_certificado_vencimiento` (aditiva). **Aplicada en producción el 02/12/2026.**
 - También muestra las entregas de compras pendientes (fecha esperada de las órdenes enviadas o recibidas en parte).
 
 ### Compras y recepción

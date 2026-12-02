@@ -1300,6 +1300,8 @@ model ExternalCertificate {
   descripcion  String?  @db.Text
   horas        Float?
   fechaEmision String? // YYYY-MM-DD
+  /// Hasta cuándo vale (YYYY-MM-DD; null = no vence). Aparece en Vencimientos.
+  fechaVencimiento String?
   estado       String   @default("pendiente") // pendiente | aprobado | rechazado
   archivoUrl   String?  @db.Text
   aiData       Json? // To store AI extraction details like hours, dates, entities

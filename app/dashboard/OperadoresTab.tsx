@@ -310,6 +310,7 @@ export default function OperadoresTab() {
                     institucion: editCertData.institucion,
                     horas: editCertData.horas ? parseFloat(editCertData.horas) : null,
                     fechaEmision: editCertData.fechaEmision ? new Date(editCertData.fechaEmision).toISOString() : null,
+                    fechaVencimiento: editCertData.fechaVencimiento || null,
                     descripcion: editCertData.descripcion,
                     aiData: {
                         ...previewCert.aiData,
@@ -1104,6 +1105,7 @@ export default function OperadoresTab() {
                                                                     institucion: cert.institucion || '',
                                                                     horas: cert.horas || '',
                                                                     fechaEmision: cert.fechaEmision ? cert.fechaEmision.split('T')[0] : '',
+                                                                    fechaVencimiento: cert.fechaVencimiento || '',
                                                                     descripcion: cert.descripcion || '',
                                                                     habilidadesRelevantes: cert.aiData?.habilidadesRelevantes?.join(', ') || '',
                                                                     otrasHabilidades: cert.aiData?.otrasHabilidades?.join(', ') || ''
@@ -1240,6 +1242,10 @@ export default function OperadoresTab() {
                                                 <div className="space-y-1">
                                                     <label className="text-[11px] font-bold text-slate-500">Fecha Emisión</label>
                                                     <input type="date" value={editCertData.fechaEmision} onChange={(e) => setEditCertData({...editCertData, fechaEmision: e.target.value})} className="w-full px-3 py-2 bg-card text-foreground border border-slate-200 dark:border-slate-700 rounded-lg text-xs text-slate-765 dark:text-slate-250 focus:outline-none focus:border-indigo-500" />
+                                                </div>
+                                                <div className="space-y-1">
+                                                    <label className="text-[11px] font-bold text-slate-500" htmlFor="cert-vence-op">Vence (si corresponde)</label>
+                                                    <input id="cert-vence-op" type="date" value={editCertData.fechaVencimiento || ''} onChange={(e) => setEditCertData({...editCertData, fechaVencimiento: e.target.value})} className="input" />
                                                 </div>
                                             </div>
                                             <div className="space-y-1">

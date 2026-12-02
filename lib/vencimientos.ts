@@ -1,4 +1,5 @@
 import { prisma } from '@/lib/prisma';
+import { formatARS } from '@/lib/formatCurrency';
 import type { AccesoSesion } from '@/lib/permisosServer';
 import { canOpenView, getViewConfig, type ViewConfig } from '@/lib/viewAccess';
 import type { TipoVencimiento, Vencimiento } from '@/lib/vencimientosTipos';
@@ -152,6 +153,72 @@ export async function vencimientos(acceso: AccesoSesion, desdeDias = -90, hastaD
                     r.map((o) =>
                         item('compra', o.id, o.fechaEsperada!, `${o.numero} · ${o.proveedor.razonSocial}`, o.estado === 'parcial' ? 'Entrega pendiente (recibida en parte)' : 'Entrega pendiente', `/compras?orden=${o.id}`)
                     )
+                )
+        );
+    }
+
+    // Herramientas con control activo: próximo control = último control (o alta) + período
+    if (ve('/herramientas')) {
+        fuentes.push(
+            prisma.tool
+                .findMany({
+                    where: { activo: true, controlActivo: true },
+                    select: { id: true, nombre: true, marca: true, periodoControl: true, ultimoControlFecha: true, createdAt: true, estadoHerramienta: true },
+                    take: 2000,
+                })
+                .then((r) =>
+                    r
+                        .map((t) => ({ t, proximo: new Date((t.ultimoControlFecha ?? t.createdAt).getTime() + (t.periodoControl || 60) * DIA) }))
+                        .filter(({ proximo }) => proximo >= desde && proximo <= hasta)
+                        .map(({ t, proximo }) =>
+                            item(
+                                'herramienta',
+                                t.id,
+                                proximo,
+                                [t.nombre, t.marca].filter(Boolean).join(' · '),
+                                t.ultimoControlFecha ? `Control cada ${t.periodoControl} días${t.estadoHerramienta === 'RECHAZADA' ? ' · último control rechazado' : ''}` : 'Sin controles registrados',
+                                `/herramientas?id=${t.id}`
+                            )
+                        )
+                )
+        );
+    }
+
+    // Crédito de clientes: cargos de cuenta corriente con saldo que vencen o vencieron
+    if (ve('/ventas/cuentas-corrientes')) {
+        fuentes.push(
+            prisma.cuentaCorrienteMovimiento
+                .findMany({
+                    where: { estado: 'CONFIRMADO', saldoPendienteCargo: { gt: 0.005 }, fechaVencimiento: entre },
+                    select: { id: true, numero: true, concepto: true, saldoPendienteCargo: true, fechaVencimiento: true, clienteId: true, cliente: { select: { nombre: true } } },
+                    take: 1000,
+                })
+                .then((r) =>
+                    r.map((m) =>
+                        item(
+                            'cobranza',
+                            m.id,
+                            m.fechaVencimiento!,
+                            `${m.cliente.nombre} · ${m.numero}`,
+                            `Saldo ${formatARS(m.saldoPendienteCargo)} · ${m.concepto}`,
+                            `/ventas/cuentas-corrientes?cliente=${m.clienteId}`
+                        )
+                    )
+                )
+        );
+    }
+
+    // Certificados externos del personal (fecha de vencimiento cargada o leída por la IA)
+    if (ve('/calidad/formacion')) {
+        fuentes.push(
+            prisma.externalCertificate
+                .findMany({
+                    where: { estado: { not: 'rechazado' }, fechaVencimiento: { gte: iso(desde), lte: iso(hasta) }, operator: { activo: true } },
+                    select: { id: true, nombreCurso: true, institucion: true, fechaVencimiento: true, operatorId: true, operator: { select: { nombreCompleto: true } } },
+                    take: 500,
+                })
+                .then((r) =>
+                    r.map((c) => item('certificado', c.id, c.fechaVencimiento!, `${c.nombreCurso} · ${c.institucion}`, c.operator.nombreCompleto, `/personas/${c.operatorId}?tab=formacion`))
                 )
         );
     }

@@ -349,6 +349,7 @@ export default function CapacitacionPage() {
           descripcion: editCertData.descripcion,
           horas: editCertData.horas ? Number(editCertData.horas) : null,
           fechaEmision: editCertData.fechaEmision || null,
+          fechaVencimiento: editCertData.fechaVencimiento || null,
         }),
       });
       if (res.ok) {
@@ -957,6 +958,11 @@ export default function CapacitacionPage() {
                           {`${String(new Date(cert.fechaEmision).getUTCDate()).padStart(2, "0")}/${String(new Date(cert.fechaEmision).getUTCMonth() + 1).padStart(2, "0")}/${new Date(cert.fechaEmision).getUTCFullYear()}`}
                         </span>
                       )}
+                      {cert.fechaVencimiento && (
+                        <span className={`flex items-center gap-1 ${cert.fechaVencimiento < new Date().toLocaleDateString("en-CA") ? "text-danger-600 dark:text-danger-400 font-semibold" : ""}`}>
+                          Vence {cert.fechaVencimiento.split("-").reverse().join("/")}
+                        </span>
+                      )}
                     </div>
                     <div className="flex gap-2">
                       <button
@@ -980,6 +986,7 @@ export default function CapacitacionPage() {
                                     .toISOString()
                                     .split("T")[0]
                                 : "",
+                              fechaVencimiento: cert.fechaVencimiento || "",
                             });
                             setIsEditingCert(false);
                           }}
@@ -1119,6 +1126,23 @@ export default function CapacitacionPage() {
                             setEditCertData({
                               ...editCertData,
                               fechaEmision: e.target.value,
+                            })
+                          }
+                          className="w-full px-3 py-2 bg-card border border-slate-200 dark:border-slate-700 rounded-lg text-xs text-slate-700 dark:text-slate-200 focus:outline-none focus:border-indigo-500"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-[11px] font-bold text-slate-500" htmlFor="cert-vence">
+                          Vence (si corresponde)
+                        </label>
+                        <input
+                          id="cert-vence"
+                          type="date"
+                          value={editCertData.fechaVencimiento || ""}
+                          onChange={(e) =>
+                            setEditCertData({
+                              ...editCertData,
+                              fechaVencimiento: e.target.value,
                             })
                           }
                           className="w-full px-3 py-2 bg-card border border-slate-200 dark:border-slate-700 rounded-lg text-xs text-slate-700 dark:text-slate-200 focus:outline-none focus:border-indigo-500"

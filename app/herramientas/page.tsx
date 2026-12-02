@@ -101,6 +101,9 @@ function HerramientasPage() {
     const [currentUser, setCurrentUser] = useState<any>(null);
     const [filters, setFilters] = useViewState('herramientas-filters', { activeTab: initialTab });
     const { activeTab } = filters;
+    // Enlace a una herramienta (?id=, desde Vencimientos): abre la pestaña Herramientas una vez
+    const idEnlace = searchParams.get('id');
+    const enlaceAplicado = useRef(false);
     const setActiveTab = (val: TabId) => setFilters({ activeTab: val });
 
     useEffect(() => {
@@ -126,6 +129,16 @@ function HerramientasPage() {
 
     // eslint-disable-next-line react-hooks/exhaustive-deps
     const allowedTabs = useMemo(() => tabs.filter(t => !t.funcion || puede(t.funcion)), [puede]);
+
+    // Cuando ya se saben las pestañas permitidas, el enlace abre Herramientas (una sola vez)
+    useEffect(() => {
+        if (enlaceAplicado.current || !idEnlace || searchParams.get('tab')) return;
+        if (allowedTabs.some(t => t.id === 'herramientas')) {
+            enlaceAplicado.current = true;
+            setFilters({ activeTab: 'herramientas' });
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [idEnlace, allowedTabs]);
 
     // Default to first allowed tab if current isn't allowed
     useEffect(() => {
@@ -209,7 +222,8 @@ function HerramientasTab({ user }: { user: any }) {
     const [isLoading, setIsLoading] = useState(true);
     const [showForm, setShowForm] = useState(false);
     const [editingTool, setEditingTool] = useState<Tool | null>(null);
-    const [searchQuery, setSearchQuery] = useState('');
+    // ?id=<herramienta> (enlace desde Vencimientos) abre la lista filtrada por esa herramienta
+    const [searchQuery, setSearchQuery] = useState(() => (typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('id') || '' : ''));
     const [filterTipo, setFilterTipo] = useState('');
     const [deletingTool, setDeletingTool] = useState<Tool | null>(null);
     const [qrTool, setQrTool] = useState<Tool | null>(null);
