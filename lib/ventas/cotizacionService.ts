@@ -14,14 +14,7 @@ export async function ensureCotizacionTables(): Promise<void> {
   if (!cotizacionTablesPromise) {
     cotizacionTablesPromise = (async () => {
       try {
-        await prisma.$executeRawUnsafe(`
-          CREATE TABLE IF NOT EXISTS "CotizacionCounter" (
-            "year" INTEGER NOT NULL,
-            "currentNumber" INTEGER NOT NULL DEFAULT 0,
-            CONSTRAINT "CotizacionCounter_pkey" PRIMARY KEY ("year")
-          );
-        `);
-
+        // El contador propio se reemplazó por el numerador común (lib/numeracion.ts, P41)
         await prisma.$executeRawUnsafe(`
           CREATE TABLE IF NOT EXISTS "Cotizacion" (
             "id" TEXT NOT NULL,

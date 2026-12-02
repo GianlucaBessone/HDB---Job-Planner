@@ -422,7 +422,7 @@ El formato ya era casi el mismo (`SERIE-AAAA-N`); lo que no era común era **có
 - **Formato** `SERIE-AAAA-NNNN`. Las series comerciales y de inventario conservan sus 6 dígitos para no cortar la continuidad de lo ya emitido.
 - **Recepciones de compra**: pasan a `RCP-…`. Antes salían como `REC-…`, igual que los recibos de cuenta corriente.
 - **Sin saltos al publicar**: la primera vez que se pide un número de una serie en un año, arranca desde el mayor número guardado y el contador anterior. Probado: 6 altas simultáneas sin repetir, continuidad desde documentos y desde contador.
-- Los contadores anteriores (`*Counter`) dejan de usarse; se pueden borrar más adelante (los scripts `scripts/reconcile-inventory.ts` y `scripts/test-cc-y-cotizaciones.ts` todavía los nombran).
+- Los contadores anteriores (`*Counter`) se borraron después (migración `20261202_borrar_contadores`: primero pasan su valor al numerador). Los scripts `scripts/reconcile-inventory.ts` y `scripts/test-cc-y-cotizaciones.ts` usan el numerador.
 - Migración `20261127_numerador` (aditiva: tabla nueva). **Aplicada en producción el 30/11/2026.**
 
 ### P42 · Stock de EPP dentro del Almacén

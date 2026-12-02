@@ -19,15 +19,7 @@ export async function ensureCuentaCorrienteTables(): Promise<void> {
   if (!tablesInitializedPromise) {
     tablesInitializedPromise = (async () => {
       try {
-        await prisma.$executeRawUnsafe(`
-          CREATE TABLE IF NOT EXISTS "CuentaCorrienteCounter" (
-            "serie" TEXT NOT NULL,
-            "year" INTEGER NOT NULL,
-            "currentNumber" INTEGER NOT NULL DEFAULT 0,
-            CONSTRAINT "CuentaCorrienteCounter_pkey" PRIMARY KEY ("serie", "year")
-          );
-        `);
-
+        // El contador propio se reemplazó por el numerador común (lib/numeracion.ts, P41)
         await prisma.$executeRawUnsafe(`
           CREATE TABLE IF NOT EXISTS "CuentaCorrienteConfig" (
             "id" TEXT NOT NULL,

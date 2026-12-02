@@ -10,8 +10,8 @@ import { prisma } from '@/lib/prisma';
  * lo que podía repetir un número con dos altas al mismo tiempo (y en las actas de EPP contaba todas las de la historia).
  *
  * La primera vez que una serie se usa en un año, el numerador arranca desde lo ya emitido: el mayor número de los
- * documentos de esa serie y año, y el valor del contador anterior si existía. Así sigue la secuencia sin saltos ni
- * choques, también el día que se publica este cambio.
+ * documentos de esa serie y año. Los contadores anteriores se pasaron al numerador y se borraron
+ * (migración 20261202_borrar_contadores).
  */
 
 type Db = Prisma.TransactionClient | PrismaClient;
@@ -23,32 +23,30 @@ interface DefinicionSerie {
     /** Tabla y columna donde se guarda el código (para continuar desde lo emitido). */
     tabla: string;
     columna: string;
-    /** Contador anterior a P41: tabla, y serie si la tabla tenía varias. */
-    legado?: { tabla: string; serie?: string };
 }
 
 export const SERIES = {
-    OT: { prefijo: 'OT', digitos: 4, tabla: 'OrdenTrabajo', columna: 'numeroOT', legado: { tabla: 'OtCounter' } },
+    OT: { prefijo: 'OT', digitos: 4, tabla: 'OrdenTrabajo', columna: 'numeroOT' },
     PR: { prefijo: 'PR', digitos: 4, tabla: 'Project', columna: 'codigoProyecto' },
     OS: { prefijo: 'OS', digitos: 4, tabla: 'OrdenServicio', columna: 'codigoOS' },
     IT: { prefijo: 'IT', digitos: 4, tabla: 'TechnicalReport', columna: 'reportNumber' },
-    PS: { prefijo: 'PS', digitos: 6, tabla: 'PresupuestoServicio', columna: 'numero', legado: { tabla: 'PresupuestoServicioCounter' } },
+    PS: { prefijo: 'PS', digitos: 6, tabla: 'PresupuestoServicio', columna: 'numero' },
     PLG: { prefijo: 'PLG', digitos: 4, tabla: 'Pliego', columna: 'codigo' },
-    VTA: { prefijo: 'VTA', digitos: 6, tabla: 'Venta', columna: 'numero', legado: { tabla: 'VentaCounter' } },
-    REM: { prefijo: 'REM', digitos: 6, tabla: 'RemitoEntrega', columna: 'numero', legado: { tabla: 'RemitoEntregaCounter' } },
-    COT: { prefijo: 'COT', digitos: 6, tabla: 'Cotizacion', columna: 'numero', legado: { tabla: 'CotizacionCounter' } },
-    REC: { prefijo: 'REC', digitos: 6, tabla: 'CuentaCorrienteMovimiento', columna: 'numero', legado: { tabla: 'CuentaCorrienteCounter', serie: 'REC' } },
-    ND: { prefijo: 'ND', digitos: 6, tabla: 'CuentaCorrienteMovimiento', columna: 'numero', legado: { tabla: 'CuentaCorrienteCounter', serie: 'ND' } },
-    NCC: { prefijo: 'NC', digitos: 6, tabla: 'CuentaCorrienteMovimiento', columna: 'numero', legado: { tabla: 'CuentaCorrienteCounter', serie: 'NC' } },
-    MOV: { prefijo: 'MOV', digitos: 6, tabla: 'ProductoStockMovimiento', columna: 'numero', legado: { tabla: 'InventarioCounter', serie: 'MOV' } },
-    OPI: { prefijo: 'OPI', digitos: 6, tabla: 'StockOperacion', columna: 'numero', legado: { tabla: 'InventarioCounter', serie: 'OPI' } },
-    CNT: { prefijo: 'CNT', digitos: 6, tabla: 'ConteoInventario', columna: 'numero', legado: { tabla: 'InventarioCounter', serie: 'CNT' } },
-    OC: { prefijo: 'OC', digitos: 6, tabla: 'OrdenCompra', columna: 'numero', legado: { tabla: 'InventarioCounter', serie: 'OC' } },
+    VTA: { prefijo: 'VTA', digitos: 6, tabla: 'Venta', columna: 'numero' },
+    REM: { prefijo: 'REM', digitos: 6, tabla: 'RemitoEntrega', columna: 'numero' },
+    COT: { prefijo: 'COT', digitos: 6, tabla: 'Cotizacion', columna: 'numero' },
+    REC: { prefijo: 'REC', digitos: 6, tabla: 'CuentaCorrienteMovimiento', columna: 'numero' },
+    ND: { prefijo: 'ND', digitos: 6, tabla: 'CuentaCorrienteMovimiento', columna: 'numero' },
+    NCC: { prefijo: 'NC', digitos: 6, tabla: 'CuentaCorrienteMovimiento', columna: 'numero' },
+    MOV: { prefijo: 'MOV', digitos: 6, tabla: 'ProductoStockMovimiento', columna: 'numero' },
+    OPI: { prefijo: 'OPI', digitos: 6, tabla: 'StockOperacion', columna: 'numero' },
+    CNT: { prefijo: 'CNT', digitos: 6, tabla: 'ConteoInventario', columna: 'numero' },
+    OC: { prefijo: 'OC', digitos: 6, tabla: 'OrdenCompra', columna: 'numero' },
     // Antes las recepciones salían como REC-…, igual que los recibos de cuenta corriente: ahora tienen su prefijo.
     RCP: { prefijo: 'RCP', digitos: 6, tabla: 'RecepcionCompra', columna: 'numero' },
     EPP: { prefijo: 'EPP-ENT', digitos: 4, tabla: 'EppDelivery', columna: 'codigoActa' },
-    TCK: { prefijo: 'TCK', digitos: 4, tabla: 'Ticket', columna: 'codigo', legado: { tabla: 'TicketCounter' } },
-    VJE: { prefijo: 'VJE', digitos: 4, tabla: 'Viaje', columna: 'codigo', legado: { tabla: 'ViajeCounter' } },
+    TCK: { prefijo: 'TCK', digitos: 4, tabla: 'Ticket', columna: 'codigo' },
+    VJE: { prefijo: 'VJE', digitos: 4, tabla: 'Viaje', columna: 'codigo' },
     CAPA: { prefijo: 'CAPA', digitos: 4, tabla: 'Tarea', columna: 'codigo' },
     NC: { prefijo: 'NC', digitos: 4, tabla: 'NoConformidad', columna: 'codigoNC' },
     RSK: { prefijo: 'RSK', digitos: 4, tabla: 'Riesgo', columna: 'codigo' },
@@ -63,7 +61,7 @@ export function formatoNumero(serie: Serie, anio: number, numero: number): strin
     return `${d.prefijo}-${anio}-${String(numero).padStart(d.digitos, '0')}`;
 }
 
-/** Lo ya emitido en esa serie y año: el mayor número guardado y el contador anterior. */
+/** Lo ya emitido en esa serie y año: el mayor número guardado en sus documentos. */
 async function emitidos(db: Db, serie: Serie, anio: number): Promise<number> {
     const d: DefinicionSerie = SERIES[serie];
     // Tabla y columna salen de SERIES (constantes), nunca de datos de entrada.
@@ -74,14 +72,7 @@ async function emitidos(db: Db, serie: Serie, anio: number): Promise<number> {
         patron,
         regex
     );
-    let base = Number(filas[0]?.max ?? 0);
-    if (d.legado) {
-        const leg = d.legado.serie
-            ? await db.$queryRawUnsafe<{ n: number }[]>(`SELECT "currentNumber" AS n FROM "${d.legado.tabla}" WHERE "year" = $1 AND "serie" = $2`, anio, d.legado.serie)
-            : await db.$queryRawUnsafe<{ n: number }[]>(`SELECT "currentNumber" AS n FROM "${d.legado.tabla}" WHERE "year" = $1`, anio);
-        base = Math.max(base, Number(leg[0]?.n ?? 0));
-    }
-    return base;
+    return Number(filas[0]?.max ?? 0);
 }
 
 /**
