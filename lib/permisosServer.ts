@@ -17,7 +17,7 @@ import { NextResponse } from 'next/server';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { getSessionFromRequest } from '@/lib/auth';
-import { EfectoPermiso, FuncionId, PermisoEspecial, normalizarRol, puedeFuncion } from '@/lib/permisos';
+import { AjusteRolFuncion, EfectoPermiso, FuncionId, PermisoEspecial, aplicarFuncionesPorRol, normalizarRol, puedeFuncion } from '@/lib/permisos';
 
 /**
  * La tabla OperatorPermiso todavía no existe en la base (falta `prisma db push`).
@@ -47,6 +47,41 @@ export async function getPermisosEspeciales(operatorId: string | null | undefine
     } catch (e) {
         if (esTablaPermisosFaltante(e)) return [];
         throw e;
+    }
+}
+
+// ── Funciones por rol (P18) ───────────────────────────────────────
+
+const TTL_AJUSTES_MS = 30_000;
+let ajustesLeidos = 0;
+let ajustesVigentes: AjusteRolFuncion[] = [];
+let lecturaEnCurso: Promise<AjusteRolFuncion[]> | null = null;
+
+/**
+ * Ajustes de Ajustes → Accesos (tabla RolFuncion), aplicados al catálogo. Se releen cada 30 segundos (o al instante
+ * con `forzar`, después de guardar): un cambio rige en todas las instancias en ese plazo.
+ */
+export async function cargarFuncionesPorRol(forzar = false): Promise<AjusteRolFuncion[]> {
+    if (!forzar && Date.now() - ajustesLeidos < TTL_AJUSTES_MS) return ajustesVigentes;
+    if (!forzar && lecturaEnCurso) return lecturaEnCurso;
+    lecturaEnCurso = (async () => {
+        try {
+            const filas = await prisma.rolFuncion.findMany({ select: { rol: true, funcionId: true, permitido: true } });
+            ajustesVigentes = filas;
+        } catch (e) {
+            // Sin la tabla (migración no aplicada) rigen los roles del código
+            if (!esTablaPermisosFaltante(e)) console.error('[ACCESOS] no se pudieron leer las funciones por rol', e);
+            if (!esTablaPermisosFaltante(e) && ajustesLeidos > 0) return ajustesVigentes; // se conserva lo último leído
+            ajustesVigentes = [];
+        }
+        ajustesLeidos = Date.now();
+        aplicarFuncionesPorRol(ajustesVigentes);
+        return ajustesVigentes;
+    })();
+    try {
+        return await lecturaEnCurso;
+    } finally {
+        lecturaEnCurso = null;
     }
 }
 
@@ -81,6 +116,7 @@ export async function getAccesoDeUsuario(userId: string | null | undefined): Pro
             select: { id: true, role: true, activo: true, nombreCompleto: true },
         }),
         getPermisosEspeciales(userId),
+        cargarFuncionesPorRol(),
     ]);
     if (!operador || !operador.activo) return sinAcceso('inactivo');
 

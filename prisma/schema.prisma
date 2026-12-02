@@ -3950,6 +3950,18 @@ model PliegoTareaMarca {
 // Control de accesos: permiso especial de un usuario puntual.
 // El rol define los accesos por defecto; cada fila los amplía ("permitir")
 // o los recorta ("denegar") para ese usuario. Catálogo en lib/permisos.ts.
+/// P18: funciones por rol editadas en Ajustes → Accesos. Solo se guardan las diferencias con lo que da el código
+/// (lib/permisos.ts): una fila dice si ese rol tiene o no la función, aunque el código diga otra cosa.
+model RolFuncion {
+  rol                  String
+  funcionId            String
+  permitido            Boolean
+  actualizadoPorNombre String?
+  updatedAt            DateTime @updatedAt
+
+  @@id([rol, funcionId])
+}
+
 model OperatorPermiso {
   id                String   @id @default(cuid())
   operatorId        String

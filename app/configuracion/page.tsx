@@ -3,17 +3,23 @@
 import { useEffect } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { ArrowRight, Eye, LayoutGrid, Palette, Radio, Settings, Users } from 'lucide-react';
+import { ArrowRight, KeyRound, LayoutGrid, Palette, Radio, Settings, Users } from 'lucide-react';
 import ModuleHeader from '@/components/ModuleHeader';
 import { Panel } from '@/components/ui';
-import { ViewsSection } from '@/components/configuracion/secciones';
 import { useViewState } from '@/lib/hooks/useViewState';
 import { useAcceso } from '@/lib/store/useAccessStore';
 
-type ConfigTab = 'indice' | 'vistas';
+type ConfigTab = 'indice';
 
 /** Dónde quedó cada ajuste que antes estaba en esta pantalla (auditoría, P19). */
 const DESTINOS = [
+    {
+        href: '/accesos',
+        titulo: 'Ajustes → Accesos',
+        icono: <KeyRound />,
+        contenido: 'Funciones y vistas por rol, y excepciones por persona (antes "Roles por vista" estaba acá)',
+        vista: '/accesos',
+    },
     {
         href: '/projects/ajustes',
         titulo: 'Proyectos → Ajustes',
@@ -39,18 +45,15 @@ const DESTINOS = [
 
 /**
  * Configuración general. Los catálogos de cada módulo se configuran en el módulo que los usa;
- * acá quedan los roles por vista (control de accesos) y el índice de dónde está cada ajuste.
+ * acá queda el índice de dónde está cada ajuste. Los accesos están en Ajustes → Accesos.
  */
 export default function ConfigPage() {
     const router = useRouter();
-    const { role, puedeVer, puede } = useAcceso();
+    const { role, puedeVer } = useAcceso();
     const [filters, setFilters] = useViewState('configuracion-filters', { activeTab: 'indice' as ConfigTab });
 
-    // Roles por vista es control de accesos: misma función que exige PUT /api/config/views.
-    const tabs = [
-        { id: 'indice', label: 'Dónde se configura', icon: <Settings /> },
-        ...(puede('config.vistas') ? [{ id: 'vistas', label: 'Roles por vista', icon: <Eye /> }] : []),
-    ];
+    // Los roles por vista pasaron a Ajustes → Accesos (P18)
+    const tabs = [{ id: 'indice', label: 'Dónde se configura', icon: <Settings /> }];
     const activeTab: ConfigTab = tabs.some(t => t.id === filters.activeTab) ? filters.activeTab : 'indice';
 
     const permitido = !!role && puedeVer('/configuracion');
@@ -65,7 +68,7 @@ export default function ConfigPage() {
         <div className="w-full space-y-6">
             <ModuleHeader
                 title="Configuración"
-                description="Cada módulo se configura donde se usa; acá están los accesos por rol"
+                description="Cada módulo se configura donde se usa"
                 icon={<Settings />}
                 tabs={tabs}
                 activeTabId={activeTab}
@@ -85,12 +88,6 @@ export default function ConfigPage() {
                     <Panel title={<span className="flex items-center gap-2 [&>svg]:w-4 [&>svg]:h-4"><Palette />Color de acento</span>}>
                         <p className="text-sm text-muted-foreground">Es una preferencia de cada persona: se cambia desde su menú, abajo a la izquierda.</p>
                     </Panel>
-                </div>
-            )}
-
-            {activeTab === 'vistas' && (
-                <div className="bg-card text-card-foreground border border-border rounded-xl p-6">
-                    <ViewsSection />
                 </div>
             )}
         </div>

@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { getAcceso } from '@/lib/permisosServer';
+import { cargarFuncionesPorRol, getAcceso } from '@/lib/permisosServer';
 
 export const dynamic = 'force-dynamic';
 
@@ -7,8 +7,10 @@ export const dynamic = 'force-dynamic';
 export async function GET(req: Request) {
     try {
         const acceso = await getAcceso(req);
+        // P18: ajustes de Accesos para el rol de la sesión (el cliente los aplica al catálogo)
+        const funcionesPorRol = acceso.role ? (await cargarFuncionesPorRol()).filter((a) => a.rol === acceso.role) : [];
         return NextResponse.json(
-            { role: acceso.role, permisos: acceso.permisos },
+            { role: acceso.role, permisos: acceso.permisos, funcionesPorRol },
             { headers: { 'Cache-Control': 'private, no-store' } }
         );
     } catch (e) {

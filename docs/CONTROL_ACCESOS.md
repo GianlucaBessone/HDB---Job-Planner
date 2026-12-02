@@ -353,3 +353,16 @@ Decisiones tomadas (no son pendientes):
   confirmó, aunque sea el mismo usuario.
 - Una venta que viene de una cotización acepta sus precios modificados sin autorización
   aparte: la cotización ya los fijó.
+
+
+## Ajustes → Accesos (P18)
+
+Las funciones por rol que define `lib/permisos.ts` se pueden ajustar sin tocar código en **Ajustes → Accesos → Funciones
+por rol** (tabla `RolFuncion`, solo diferencias con el código). El orden de resolución queda:
+
+1. Permiso especial de la persona (`OperatorPermiso`): siempre gana.
+2. Ajuste de su rol en la matriz (`RolFuncion`).
+3. Lo que da el catálogo (`FUNCIONES[].roles`).
+
+`config.accesos` y `usuarios.accesos` del administrador son fijos. El servidor relee la matriz cada 30 segundos
+(`cargarFuncionesPorRol` en `lib/permisosServer.ts`); el cliente recibe los ajustes de su rol en `/api/accesos/yo`.

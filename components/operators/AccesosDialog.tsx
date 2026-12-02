@@ -60,6 +60,8 @@ export default function AccesosDialog({ operator, currentUserId, onClose }: Acce
     const [especiales, setEspeciales] = useState<Record<string, EfectoPermiso>>({});
     const [guardados, setGuardados] = useState<Record<string, EfectoPermiso>>({});
     const [disponible, setDisponible] = useState(true);
+    // Funciones que da el rol de la persona según el servidor (incluye los ajustes de Accesos)
+    const [funcionesRol, setFuncionesRol] = useState<string[] | null>(null);
     const [estado, setEstado] = useState<'cargando' | 'listo' | 'error'>('cargando');
     const [guardando, setGuardando] = useState(false);
 
@@ -82,6 +84,7 @@ export default function AccesosDialog({ operator, currentUserId, onClose }: Acce
             setEspeciales(mapa);
             setGuardados(mapa);
             setDisponible(data.disponible !== false);
+            setFuncionesRol(Array.isArray(data.funcionesRol) ? data.funcionesRol : null);
             if (viewsRes.ok) {
                 const v = await viewsRes.json();
                 if (Array.isArray(v) && v.length > 0) setViews(v);
@@ -120,10 +123,10 @@ export default function AccesosDialog({ operator, currentUserId, onClose }: Acce
                 clave: claveFuncion(f.id),
                 label: f.label,
                 description: f.description,
-                porRol: f.roles.includes(role),
+                porRol: funcionesRol ? funcionesRol.includes(f.id) : (f.roles as readonly string[]).includes(role),
             })),
         }));
-    }, [role]);
+    }, [role, funcionesRol]);
 
     const cantidad = (grupos: Grupo[]) =>
         grupos.reduce((n, g) => n + g.items.filter(i => especiales[i.clave]).length, 0);

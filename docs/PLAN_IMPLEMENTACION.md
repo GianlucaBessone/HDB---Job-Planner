@@ -432,3 +432,15 @@ Antes el EPP tenía su propio stock y kardex, paralelo al Almacén. Ahora un ele
 - Las **entregas** controlan el stock del almacén y lo descuentan con el mismo servicio que las ventas y las entregas a obra (`conciliarStockEntregaEpp`, `lib/inventario/consumos.ts`, origen `EPP`, referencia = número de acta). Lo que el operario marca como no recibido al firmar vuelve al almacén.
 - Matriz, vigencias, actas, solicitudes y enlaces siguen en EPP. Sin vincular, todo funciona como antes.
 - Migración `20261130_epp_en_almacen` (aditiva: una columna opcional). **Aplicada en producción el 30/11/2026.**
+
+## Después de las mejoras chicas
+
+### P18 · Una sola pantalla de accesos
+
+Antes los accesos se daban en tres lugares: la llave de cada persona en Usuarios, Configuración → Roles por vista y el código (funciones por rol, sin pantalla). Ahora están en **Ajustes → Accesos** (`/accesos`), con tres pestañas:
+
+- **Funciones por rol**: matriz rol × función con lo que da el código como punto de partida. Cada casillero cambiado se marca ("cambiado", con el valor original y quién lo cambió) y se puede restablecer. Se guarda en `RolFuncion` (solo las diferencias); el servidor lo lee con una caché de 30 segundos, así que un cambio rige para todos en menos de un minuto, y la sesión propia al instante. Editarla exige la función nueva `config.accesos` (administrador); verla, también `usuarios.accesos`. Al administrador no se le pueden quitar `config.accesos` ni `usuarios.accesos`, para que nadie quede sin poder administrar accesos.
+- **Vistas por rol**: lo que estaba en Configuración (que ahora solo es el índice de dónde se configura cada módulo).
+- **Excepciones por persona**: quién tiene permisos especiales y cuáles (+ otorgados, − quitados), con el mismo editor de siempre; se puede agregar a cualquier persona. El editor muestra "según rol" con los cambios de la matriz.
+- Auditoría: cada guardado de la matriz queda como `ROL_FUNCION` con rol, función, antes y después.
+- Migración `20261202_funciones_por_rol` (aditiva: tabla nueva). **Aplicada en producción el 02/12/2026.**

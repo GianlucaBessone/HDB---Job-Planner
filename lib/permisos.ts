@@ -11,6 +11,9 @@
  *  - Funciones: acciones dentro de una vista. Se declaran acá.
  *               Clave: "funcion:ventas.anular_venta".
  *
+ * Las funciones por rol se pueden ajustar en Ajustes → Accesos (P18): lo guardado (`RolFuncion`) se aplica con
+ * `aplicarFuncionesPorRol` y gana sobre los roles por defecto de este catálogo.
+ *
  * Este archivo no depende de la base ni de React: lo usan el cliente y el servidor.
  * Para leer los permisos de la sesión en una API, ver lib/permisosServer.ts.
  */
@@ -43,6 +46,7 @@ export const FUNCIONES = [
 
     // ─ Configuración ─
     { id: 'config.administrar', label: 'Administrar configuración', description: 'Ajustes del sistema, fichaje, etiquetas, opciones y plantillas de checklist', grupo: 'Configuración', roles: ['admin', 'supervisor', 'qa'] },
+    { id: 'config.accesos', label: 'Administrar funciones por rol', description: 'Cambiar qué funciones da cada rol en Ajustes → Accesos', grupo: 'Configuración', roles: ['admin'] },
     { id: 'config.vistas', label: 'Configurar vistas por rol', description: 'Definir qué roles ven cada pantalla del menú', grupo: 'Configuración', roles: ['admin'] },
     { id: 'config.prompts_ia', label: 'Editar prompts de IA', description: 'Modificar las plantillas de prompts que usa la IA', grupo: 'Configuración', roles: ['admin'] },
     { id: 'sistema.mantenimiento', label: 'Mantenimiento del sistema', description: 'Correr procesos masivos de corrección de datos (sincronizar checklists y proyectos finalizados)', grupo: 'Configuración', roles: ['admin'] },
@@ -266,10 +270,40 @@ export function efectoEspecial(clave: string, permisos: PermisoEspecial[] | null
     return p ? p.efecto : null;
 }
 
-/** Lo que da el rol por defecto para una función, sin mirar permisos especiales. */
-export function rolTieneFuncion(id: FuncionId, role: string | null | undefined): boolean {
+// ── Funciones por rol ajustadas (P18) ──────────────────────────────
+
+export interface AjusteRolFuncion {
+    rol: string;
+    funcionId: string;
+    permitido: boolean;
+}
+
+/** Ajustes vigentes: "rol|funcion" → permitido. Los carga el servidor de la base y el cliente de /api/accesos/yo. */
+let ajustesRol = new Map<string, boolean>();
+
+export function aplicarFuncionesPorRol(ajustes: readonly AjusteRolFuncion[]) {
+    ajustesRol = new Map(ajustes.map(a => [`${normalizarRol(a.rol)}|${a.funcionId}`, a.permitido]));
+}
+
+/** Lo que da el catálogo (código) a un rol, sin ajustes. */
+export function rolTieneFuncionPorDefecto(id: string, role: string | null | undefined): boolean {
     const f = FUNCIONES_POR_ID.get(id);
     return !!f && f.roles.includes(normalizarRol(role));
+}
+
+/**
+ * Funciones que no se le pueden quitar al administrador desde la matriz: sin ellas nadie podría volver a
+ * administrar los accesos.
+ */
+export const FUNCIONES_FIJAS_ADMIN: readonly string[] = ['config.accesos', 'usuarios.accesos'];
+
+/** Lo que da el rol para una función (con los ajustes de Accesos), sin mirar permisos especiales. */
+export function rolTieneFuncion(id: FuncionId, role: string | null | undefined): boolean {
+    const r = normalizarRol(role);
+    if (r === 'admin' && FUNCIONES_FIJAS_ADMIN.includes(id)) return true;
+    const ajuste = ajustesRol.get(`${r}|${id}`);
+    if (ajuste !== undefined) return ajuste && FUNCIONES_POR_ID.has(id);
+    return rolTieneFuncionPorDefecto(id, r);
 }
 
 /** Acceso efectivo a una función: permiso especial si lo hay; si no, el rol. */
