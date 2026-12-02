@@ -8,12 +8,14 @@ import {
     Building2, Smartphone, MessageSquare
 } from 'lucide-react';
 import { safeApiRequest } from '@/lib/offline';
+import { useAcceso } from '@/lib/store/useAccessStore';
 import CodeBadge from '@/components/CodeBadge';
 import QMSSection from './QMSSection';
 
 interface OrdenServicio {
     id: string;
     codigoOS?: string;
+    projectId: string;
     linkPublico: string;
     estado: string;
     reporte: string;
@@ -39,6 +41,11 @@ function QRView() {
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState('');
     const [copied, setCopied] = useState(false);
+
+    // Quien no ve el listado de OS (el operador responsable) vuelve a la ficha del proyecto.
+    const { puedeVer } = useAcceso();
+    const veListadoOS = puedeVer('/ordenes-servicio');
+    const volverHref = veListadoOS || !os ? '/ordenes-servicio' : `/projects/ficha/${os.projectId}`;
 
     const publicUrl = os
         ? `${typeof window !== 'undefined' ? window.location.origin : ''}/os/${os.linkPublico}`
@@ -127,10 +134,10 @@ function QRView() {
                         </p>
                     </div>
                     <button
-                        onClick={() => router.push('/ordenes-servicio')}
+                        onClick={() => router.push(volverHref)}
                         className="bg-white/20 hover:bg-white/30 text-white font-bold text-sm px-5 py-2.5 rounded-xl transition-all"
                     >
-                        Ver listado de OS
+                        {veListadoOS ? 'Ver listado de OS' : 'Volver al proyecto'}
                     </button>
                 </div>
             ) : (
@@ -316,10 +323,10 @@ function QRView() {
 
             <div className="pb-10 pt-2">
                 <button
-                    onClick={() => router.push('/ordenes-servicio')}
+                    onClick={() => router.push(volverHref)}
                     className="w-full py-3.5 bg-muted text-slate-600 dark:text-slate-300 rounded-2xl font-bold text-sm hover:bg-slate-200 transition-all"
                 >
-                    Ir al listado de Órdenes de Servicio
+                    {veListadoOS ? 'Ir al listado de Órdenes de Servicio' : 'Volver al proyecto'}
                 </button>
             </div>
         </div>
