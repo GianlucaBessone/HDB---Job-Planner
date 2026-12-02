@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
 import { logAudit } from '@/lib/audit';
-import { claveFuncion, getFuncion, parseClave } from '@/lib/permisos';
+import { FUNCIONES, claveFuncion, getFuncion, parseClave, rolTieneFuncion } from '@/lib/permisos';
 import { esTablaPermisosFaltante, getAcceso } from '@/lib/permisosServer';
 import { DEFAULT_VIEWS, VISTAS_DESACTIVADAS } from '@/lib/viewAccess';
 
@@ -60,8 +60,10 @@ export async function GET(req: NextRequest, { params }: Ctx) {
             disponible = false;
         }
 
+        // Lo que da el rol de la persona, con los ajustes de Ajustes → Accesos (P18)
+        const funcionesRol = FUNCIONES.filter((f) => rolTieneFuncion(f.id, operator.role)).map((f) => f.id);
         return NextResponse.json(
-            { operator, permisos, disponible },
+            { operator, permisos, disponible, funcionesRol },
             { headers: { 'Cache-Control': 'private, no-store' } }
         );
     } catch (e) {

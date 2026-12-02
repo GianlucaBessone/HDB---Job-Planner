@@ -1292,19 +1292,21 @@ model AiConversationMessage {
 }
 
 model ExternalCertificate {
-  id           String   @id @default(cuid())
-  operatorId   String
-  operator     Operator @relation(fields: [operatorId], references: [id], onDelete: Cascade)
-  nombreCurso  String
-  institucion  String
-  descripcion  String?  @db.Text
-  horas        Float?
-  fechaEmision String? // YYYY-MM-DD
-  estado       String   @default("pendiente") // pendiente | aprobado | rechazado
-  archivoUrl   String?  @db.Text
-  aiData       Json? // To store AI extraction details like hours, dates, entities
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  id               String   @id @default(cuid())
+  operatorId       String
+  operator         Operator @relation(fields: [operatorId], references: [id], onDelete: Cascade)
+  nombreCurso      String
+  institucion      String
+  descripcion      String?  @db.Text
+  horas            Float?
+  fechaEmision     String? // YYYY-MM-DD
+  /// Hasta cuándo vale (YYYY-MM-DD; null = no vence). Aparece en Vencimientos.
+  fechaVencimiento String?
+  estado           String   @default("pendiente") // pendiente | aprobado | rechazado
+  archivoUrl       String?  @db.Text
+  aiData           Json? // To store AI extraction details like hours, dates, entities
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
 
   @@index([operatorId])
 }
@@ -2851,15 +2853,6 @@ model StockOperacion {
   @@index([referenciaId])
 }
 
-/// Numeradores por serie y año (MOV, OPI, CNT).
-model InventarioCounter {
-  serie         String
-  year          Int
-  currentNumber Int    @default(0)
-
-  @@id([serie, year])
-}
-
 model ConteoInventario {
   id                  String                    @id @default(cuid())
   numero              String                    @unique // CNT-2026-000001
@@ -2959,11 +2952,6 @@ model Numerador {
   updatedAt DateTime @updatedAt
 
   @@id([serie, anio])
-}
-
-model OtCounter {
-  year          Int @id
-  currentNumber Int @default(0)
 }
 
 model HdbClientConfig {
@@ -3173,11 +3161,6 @@ model OtHistorialEstado {
 // MÓDULO PDV (PUNTO DE VENTA) - FASE 3
 // ==========================================
 
-model VentaCounter {
-  year          Int @id
-  currentNumber Int @default(0)
-}
-
 model Venta {
   id     String   @id @default(cuid())
   numero String   @unique // Ej: "VTA-2026-000001"
@@ -3301,11 +3284,6 @@ model VentaPago {
   @@index([metodo])
 }
 
-model RemitoEntregaCounter {
-  year          Int @id
-  currentNumber Int @default(0)
-}
-
 model RemitoEntrega {
   id                    String   @id @default(cuid())
   numero                String   @unique // Ej: "REM-2026-000001"
@@ -3349,14 +3327,6 @@ model RemitoEntregaItem {
 // ==========================================
 // MÓDULO CUENTAS CORRIENTES - FASE 4
 // ==========================================
-
-model CuentaCorrienteCounter {
-  serie         String // "REC" | "ND" | "NC"
-  year          Int
-  currentNumber Int    @default(0)
-
-  @@id([serie, year])
-}
 
 model CuentaCorrienteConfig {
   id            String    @id @default(cuid())
@@ -3412,11 +3382,6 @@ model CuentaCorrienteMovimiento {
 // ==========================================
 // MÓDULO COTIZACIONES - FASE 5
 // ==========================================
-
-model CotizacionCounter {
-  year          Int @id
-  currentNumber Int @default(0)
-}
 
 model Cotizacion {
   id               String    @id @default(cuid())
@@ -3509,11 +3474,6 @@ model CotizacionItem {
 // ════════════════════════════════════════════════════════════════════
 // TICKETS DE SOPORTE — Incidencias, mejoras y solicitudes al equipo dev
 // ════════════════════════════════════════════════════════════════════
-
-model TicketCounter {
-  year          Int @id
-  currentNumber Int @default(0)
-}
 
 model Ticket {
   id                     String  @id @default(cuid())
@@ -3653,11 +3613,6 @@ model TicketEventoAgente {
 // ═══════════════════════════════════════════════════════════════════════════════
 // VIAJES Y VIÁTICOS (docs/viajes/INFORME-IMPLEMENTACION.md)
 // ═══════════════════════════════════════════════════════════════════════════════
-
-model ViajeCounter {
-  year          Int @id
-  currentNumber Int @default(0)
-}
 
 model Viaje {
   id               String   @id @default(cuid())
@@ -3950,6 +3905,18 @@ model PliegoTareaMarca {
 // Control de accesos: permiso especial de un usuario puntual.
 // El rol define los accesos por defecto; cada fila los amplía ("permitir")
 // o los recorta ("denegar") para ese usuario. Catálogo en lib/permisos.ts.
+/// P18: funciones por rol editadas en Ajustes → Accesos. Solo se guardan las diferencias con lo que da el código
+/// (lib/permisos.ts): una fila dice si ese rol tiene o no la función, aunque el código diga otra cosa.
+model RolFuncion {
+  rol                  String
+  funcionId            String
+  permitido            Boolean
+  actualizadoPorNombre String?
+  updatedAt            DateTime @updatedAt
+
+  @@id([rol, funcionId])
+}
+
 model OperatorPermiso {
   id                String   @id @default(cuid())
   operatorId        String
@@ -3999,11 +3966,6 @@ model ClienteTarifaCategoria {
 
   @@unique([clientId, categoriaId])
   @@index([categoriaId])
-}
-
-model PresupuestoServicioCounter {
-  year          Int @id
-  currentNumber Int @default(0)
 }
 
 // Cabecera estable del presupuesto. El contenido vive en sus versiones.

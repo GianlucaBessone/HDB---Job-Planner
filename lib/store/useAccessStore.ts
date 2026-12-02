@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { FuncionId, PermisoEspecial, efectoEspecial, claveVista, normalizarRol, puedeFuncion } from '@/lib/permisos';
+import { FuncionId, PermisoEspecial, aplicarFuncionesPorRol, efectoEspecial, claveVista, normalizarRol, puedeFuncion } from '@/lib/permisos';
 import { DEFAULT_VIEWS, ViewConfig, canOpenView } from '@/lib/viewAccess';
 
 /**
@@ -57,6 +57,8 @@ export const useAccessStore = create<AccessState>((set, get) => ({
             if (res.ok) {
                 const data = await res.json();
                 if (get().userId === userId && Array.isArray(data?.permisos)) {
+                    // P18: funciones por rol ajustadas en Accesos (antes de avisar a las pantallas)
+                    if (Array.isArray(data.funcionesPorRol)) aplicarFuncionesPorRol(data.funcionesPorRol);
                     // El rol viene de la base (getAcceso), no del usuario guardado en el navegador.
                     set({ permisos: data.permisos, ...(typeof data.role === 'string' ? { role: normalizarRol(data.role) } : {}) });
                     try { localStorage.setItem(cacheKey(userId), JSON.stringify(data.permisos)); } catch { /* noop */ }

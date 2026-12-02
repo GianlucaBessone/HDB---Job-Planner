@@ -100,6 +100,14 @@ export async function GET(req: Request) {
         seguro(prisma.solicitud.count({ where: { solicitanteId: userId, estado: { in: ['aprobada', 'rechazada'] }, resueltoAt: { gte: new Date(Date.now() - 7 * 86_400_000) } } }), 0),
     ]);
 
+    // Mi legajo: documentos propios (apto médico, licencia, ART…) vencidos o que vencen en 30 días
+    const inicioDeHoy = new Date(`${hoy}T00:00:00.000-03:00`);
+    const en30Dias = new Date(inicioDeHoy.getTime() + 30 * 86_400_000);
+    const [docsVencidos, docsPorVencer] = await Promise.all([
+        seguro(prisma.documentoPersonal.count({ where: { operatorId: userId, fechaVencimiento: { lt: inicioDeHoy } } }), 0),
+        seguro(prisma.documentoPersonal.count({ where: { operatorId: userId, fechaVencimiento: { gte: inicioDeHoy, lte: en30Dias } } }), 0),
+    ]);
+
     const pendientes: PendienteInicio[] = [];
     const agregar = (p: PendienteInicio) => { if (p.cantidad > 0) pendientes.push(p); };
 
@@ -112,6 +120,8 @@ export async function GET(req: Request) {
     agregar({ id: 'viajes', titulo: 'Viajes por rendir', detalle: 'Viajes terminados que esperan la rendición', cantidad: viajesPorRendir, href: '/mis-viajes', tono: 'warning' });
     agregar({ id: 'capacitaciones', titulo: 'Capacitaciones pendientes', detalle: 'Cursos asignados sin completar', cantidad: capacitaciones, href: '/capacitacion', tono: 'info' });
     agregar({ id: 'epp_solicitudes', titulo: 'Solicitudes de EPP', detalle: 'Pedidos del personal sin resolver', cantidad: solicitudesEpp, href: '/rrhh/personal/epp?tab=solicitudes', tono: 'info' });
+    agregar({ id: 'mis_documentos_vencidos', titulo: 'Tus documentos vencidos', detalle: 'Apto médico, licencia, ART o habilitaciones de tu legajo: renovalos y avisá a RRHH', cantidad: docsVencidos, href: '/personas/yo?tab=legajo', tono: 'danger' });
+    agregar({ id: 'mis_documentos_por_vencer', titulo: 'Tus documentos por vencer', detalle: 'Vencen en los próximos 30 días', cantidad: docsPorVencer, href: '/personas/yo?tab=legajo', tono: 'warning' });
     agregar({ id: 'avisos', titulo: 'Avisos sin leer', detalle: 'Novedades y pedidos en la campana', cantidad: avisosSinLeer, href: '/notifications', tono: 'brand' });
 
     const respuesta: MiDiaRespuesta = {

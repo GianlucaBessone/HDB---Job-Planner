@@ -29,7 +29,8 @@ async function main() {
     let testProductId = '';
     const createdVentaIds: string[] = [];
     const createdCotizacionIds: string[] = [];
-    const initialCounters = await prisma.cuentaCorrienteCounter.findMany();
+    // Numerador común (P41): se guarda el estado de las series de cuenta corriente para restaurarlo al final
+    const initialCounters = await prisma.numerador.findMany({ where: { serie: { in: ['REC', 'ND', 'NCC'] } } });
 
     try {
         // 1. Crear cliente y producto de prueba
@@ -466,19 +467,10 @@ async function main() {
                 }).catch(() => {});
                 await prisma.hdbClient.deleteMany({ where: { id: testClientId } });
             }
-            // Restaurar contadores iniciales de Cuenta Corriente
-            const totalRealMovs = await prisma.cuentaCorrienteMovimiento.count();
-            if (totalRealMovs === 0) {
-                await prisma.cuentaCorrienteCounter.updateMany({
-                    data: { currentNumber: 0 },
-                });
-            } else {
-                for (const ic of initialCounters) {
-                    await prisma.cuentaCorrienteCounter.update({
-                        where: { serie_year: { serie: ic.serie, year: ic.year } },
-                        data: { currentNumber: ic.currentNumber },
-                    });
-                }
+            // Restaurar el numerador de las series de Cuenta Corriente
+            await prisma.numerador.deleteMany({ where: { serie: { in: ['REC', 'ND', 'NCC'] } } });
+            if (initialCounters.length > 0) {
+                await prisma.numerador.createMany({ data: initialCounters.map(({ serie, anio, ultimo }) => ({ serie, anio, ultimo })) });
             }
             console.log('✓ Limpieza exhaustiva de registros temporales de prueba completada.');
         } catch (cleanupErr) {

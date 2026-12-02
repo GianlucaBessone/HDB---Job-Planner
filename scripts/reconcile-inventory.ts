@@ -33,24 +33,12 @@ async function main() {
     console.log(`✅ Movimientos numerados con éxito.`);
   }
 
-  // 2. Sincronizar contadores
+  // 2. Sincronizar el numerador común (P41) con los movimientos numerados
   const totalMovs = await prisma.productoStockMovimiento.count();
-  await prisma.inventarioCounter.upsert({
-    where: { serie_year: { serie: 'MOV', year: 2026 } },
-    update: { currentNumber: totalMovs },
-    create: { serie: 'MOV', year: 2026, currentNumber: totalMovs },
-  });
-
-  await prisma.inventarioCounter.upsert({
-    where: { serie_year: { serie: 'OPI', year: 2026 } },
-    update: {},
-    create: { serie: 'OPI', year: 2026, currentNumber: 0 },
-  });
-
-  await prisma.inventarioCounter.upsert({
-    where: { serie_year: { serie: 'CNT', year: 2026 } },
-    update: {},
-    create: { serie: 'CNT', year: 2026, currentNumber: 0 },
+  await prisma.numerador.upsert({
+    where: { serie_anio: { serie: 'MOV', anio: 2026 } },
+    update: { ultimo: totalMovs },
+    create: { serie: 'MOV', anio: 2026, ultimo: totalMovs },
   });
   console.log(`✅ Contadores actualizados: MOV=${totalMovs}`);
 

@@ -302,8 +302,8 @@ Devuelve tu reporte en formato JSON estricto:
     CERTIFICATE_ANALYSIS: {
         key: "CERTIFICATE_ANALYSIS",
         name: "Análisis y Extracción de Certificados",
-        description: "Analiza imágenes o PDFs de certificados de formación y extrae el nombre del curso, institución, horas de cursado, fecha de emisión, habilidades relevantes, otras habilidades, justificación y nivel de confianza.",
-        version: 3,
+        description: "Analiza imágenes o PDFs de certificados de formación y extrae el nombre del curso, institución, horas de cursado, fecha de emisión, fecha de vencimiento, habilidades relevantes, otras habilidades, justificación y nivel de confianza.",
+        version: 4,
         systemInstruction: "Eres un asistente de digitalización de recursos humanos en HDB Servicios Eléctricos, operando bajo el sistema HDB SGI. Tu trabajo es analizar certificados de capacitación técnica, cursos, posgrados o certificaciones y extraer la información relevante en formato JSON estructurado. Adicionalmente, debes identificar cuáles de las habilidades predefinidas se alinean con el contenido del certificado.",
         template: `Analiza este certificado y extrae los siguientes datos en formato JSON:
 {
@@ -311,6 +311,7 @@ Devuelve tu reporte en formato JSON estricto:
   "institucion": "Entidad, universidad o empresa emisora del certificado",
   "horas": 40, // Número de horas o duración total del curso si se indica en el documento (formato numérico, ej. 40, 120, etc., o null si no figura)
   "fechaEmision": "YYYY-MM-DD (fecha en que se emitió el certificado, o null si no figura)",
+  "fechaVencimiento": "YYYY-MM-DD (fecha hasta la que vale el certificado, si figura; null si no figura o no vence)",
   "descripcion": "Breve resumen del contenido y de qué se trata la capacitación",
   "habilidadesRelevantes": ["Elige las habilidades relevantes que apliquen de: 'HyS', 'Técnico en Dispensers', 'Técnico en Refrigeración', 'Técnico en CCTV/Alarmas', 'Electricista', 'Instrumentista Industrial', 'Especialista en Automatización (Neumática)', 'Especialista en Automatización (PLC)'"],
   "otrasHabilidades": ["Elige las otras habilidades que apliquen de: 'Lectura de Planos Eléctricos', 'Lectura de Planos Civiles', 'Soft Skills (Habilidades Blandas)', 'Herramientas de Informática', 'Team Leader'"],

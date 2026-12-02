@@ -113,3 +113,19 @@ export function antiguedad(ingreso: string | null, hasta = new Date()): string |
     if (anios === 0) return resto === 0 ? 'Menos de un mes' : `${resto} ${resto === 1 ? 'mes' : 'meses'}`;
     return `${anios} ${anios === 1 ? 'año' : 'años'}${resto ? ` y ${resto} ${resto === 1 ? 'mes' : 'meses'}` : ''}`;
 }
+
+/**
+ * Mi legajo: los datos que la propia persona puede actualizar (contacto, domicilio, obra social, emergencia). Los
+ * laborales y de identidad (legajo, fechas, DNI, CUIL) y los documentos los carga RRHH.
+ */
+export const CAMPOS_PROPIOS_LEGAJO = [
+    'telefono',
+    'email',
+    'domicilio',
+    'localidad',
+    'obraSocial',
+    'grupoSanguineo',
+    'contactoEmergenciaNombre',
+    'contactoEmergenciaTelefono',
+    'contactoEmergenciaRelacion',
+] as const satisfies readonly (keyof DatosLegajo)[];

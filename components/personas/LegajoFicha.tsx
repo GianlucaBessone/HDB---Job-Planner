@@ -9,6 +9,7 @@ import { api } from '@/components/presupuestosServicio/cliente';
 import { useAcceso } from '@/lib/store/useAccessStore';
 import {
     ARCHIVO_LEGAJO_MAX_BYTES,
+    CAMPOS_PROPIOS_LEGAJO,
     ESTADO_DOCUMENTO_INFO,
     estadoDocumento,
     TIPO_DOCUMENTO_INFO,
@@ -89,6 +90,8 @@ export default function LegajoFicha({ operatorId: id, gestiona: gestionaProp, pr
         cargar();
     }, [cargar]);
 
+    // Mi legajo: en la propia ficha se editan los datos de contacto (el resto lo carga RRHH)
+    const editable = (k: CampoDatos) => gestiona || (propia && (CAMPOS_PROPIOS_LEGAJO as readonly string[]).includes(k));
     const cambios = !!(ficha && form) && (Object.keys(form) as CampoDatos[]).some((k) => (form[k] || null) !== (ficha.datos[k] || null));
 
     const guardar = async () => {
@@ -96,10 +99,10 @@ export default function LegajoFicha({ operatorId: id, gestiona: gestionaProp, pr
         const enviar = Object.fromEntries((Object.keys(form) as CampoDatos[]).filter((k) => (form[k] || null) !== (ficha.datos[k] || null)).map((k) => [k, form[k] || null]));
         setGuardando(true);
         try {
-            const r = await api<{ ficha: FichaLegajo }>(`/api/rrhh/legajos/${id}`, { method: 'PUT', json: enviar });
+            const r = await api<{ ficha: FichaLegajo }>(`/api/rrhh/legajos/${id}`, { method: gestiona ? 'PUT' : 'PATCH', json: enviar });
             setFicha(r.ficha);
             setForm(r.ficha.datos);
-            showToast('Legajo guardado');
+            showToast(gestiona ? 'Legajo guardado' : 'Tus datos quedaron actualizados');
         } catch (e: any) {
             showToast(e.message || 'No se pudo guardar', 'error');
         } finally {
@@ -138,7 +141,7 @@ export default function LegajoFicha({ operatorId: id, gestiona: gestionaProp, pr
                                             label={c.label}
                                             type={c.tipo || 'text'}
                                             value={form[c.k] ?? ''}
-                                            readOnly={!gestiona}
+                                            readOnly={!editable(c.k)}
                                             onChange={(e) => setForm({ ...form, [c.k]: e.target.value })}
                                         />
                                     </div>
@@ -164,8 +167,11 @@ export default function LegajoFicha({ operatorId: id, gestiona: gestionaProp, pr
                         )}
                     </Panel>
                     )}
-                    {gestiona && (
-                        <div className="flex justify-end">
+                    {(gestiona || propia) && (
+                        <div className="flex flex-wrap items-center justify-end gap-3">
+                            {propia && !gestiona && (
+                                <p className="text-xs text-muted-foreground flex-1">Podés actualizar tu contacto, domicilio, obra social y contacto de emergencia. Los datos laborales y los documentos los carga RRHH.</p>
+                            )}
                             <Button icon={<Save />} onClick={guardar} isLoading={guardando} disabled={!cambios}>
                                 Guardar cambios
                             </Button>

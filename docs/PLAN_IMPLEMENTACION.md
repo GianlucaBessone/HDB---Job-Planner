@@ -268,7 +268,9 @@ Comercial → **Presupuestos** reemplaza a "Cotizaciones" y "Presupuestos de ser
 Mi trabajo → **Vencimientos** (`/vencimientos`): EPP entregado y vigente, competencias del personal, documentos a revisar, presupuestos de servicio enviados y presupuestos de productos vigentes, en una sola lista por fecha, con pestañas **Vencidos / Próximos 30 días / Próximos 90 días** y filtro por tipo. Cada ítem abre su módulo.
 
 - `GET /api/vencimientos?desde=&hasta=` (`lib/vencimientos.ts`, Zod): cada tipo solo si la persona puede abrir su vista. Del EPP cuenta el elemento vigente (el reemplazado deja de estar `VIGENTE`) y no las actas rechazadas. Sin cambios de base de datos.
-- Pendiente: herramientas (no tienen fecha de verificación en el modelo), crédito de clientes y certificados externos.
+- **Control de herramientas** (vista Herramientas): las que tienen control activo, con el próximo control = último control (o alta) + período. El enlace abre la lista filtrada por esa herramienta.
+- **Cobranzas de clientes** (vista Cuentas corrientes): cargos con saldo pendiente y fecha de vencimiento, con el saldo y el concepto; abre la cuenta del cliente.
+- **Certificados externos** (vista Formación y competencias): los no rechazados con fecha de vencimiento. La fecha es nueva (`ExternalCertificate.fechaVencimiento`): se carga al editar el certificado (Mi formación y el tablero de operadores) o la lee la IA al analizarlo. Migración `20261202_certificado_vencimiento` (aditiva). **Aplicada en producción el 02/12/2026.**
 - También muestra las entregas de compras pendientes (fecha esperada de las órdenes enviadas o recibidas en parte).
 
 ### Compras y recepción
@@ -292,7 +294,7 @@ Personas → **Legajo del personal** (`/rrhh/legajo`, también desde Recursos hu
 - **Documentos** (`DocumentoPersonal`): apto médico, licencia de conducir, ART, habilitación, seguro u otro, con número, emisión, vencimiento y archivo adjunto opcional (PDF o imagen, hasta 8 MB, se valida la firma del archivo) en el almacenamiento de archivos; se abre con URL prefirmada. Vencido / por vencer (30 días) / vigente.
 - Los documentos del personal activo aparecen en **Vencimientos**.
 - Permisos nuevos: `rrhh.legajo_ver` (admin, supervisor, qa) y `rrhh.legajo_gestionar` (admin, supervisor). Las respuestas no se guardan en caché y la auditoría registra qué campos cambiaron, sin los valores.
-- Pendiente si hace falta: que cada persona vea su propio legajo ("Mi legajo").
+- **Mi legajo** (en Mi ficha → Legajo): la persona ve su legajo y actualiza su teléfono, email, domicilio, localidad, obra social, grupo sanguíneo y contacto de emergencia (`PATCH /api/rrhh/legajos/[id]`, solo sobre sí misma; cualquier otro campo se rechaza con 403). Los datos laborales, de identidad y los documentos los sigue cargando RRHH. La auditoría marca el cambio como hecho por la persona. Sus documentos vencidos o por vencer (30 días) aparecen en Inicio.
 - Migración `20261126_legajo_personal` (aditiva: dos tablas nuevas). **Aplicada en producción el 26/11/2026.**
 
 ### Portal del cliente completo
@@ -420,7 +422,7 @@ El formato ya era casi el mismo (`SERIE-AAAA-N`); lo que no era común era **có
 - **Formato** `SERIE-AAAA-NNNN`. Las series comerciales y de inventario conservan sus 6 dígitos para no cortar la continuidad de lo ya emitido.
 - **Recepciones de compra**: pasan a `RCP-…`. Antes salían como `REC-…`, igual que los recibos de cuenta corriente.
 - **Sin saltos al publicar**: la primera vez que se pide un número de una serie en un año, arranca desde el mayor número guardado y el contador anterior. Probado: 6 altas simultáneas sin repetir, continuidad desde documentos y desde contador.
-- Los contadores anteriores (`*Counter`) dejan de usarse; se pueden borrar más adelante (los scripts `scripts/reconcile-inventory.ts` y `scripts/test-cc-y-cotizaciones.ts` todavía los nombran).
+- Los contadores anteriores (`*Counter`) se borraron después (migración `20261202_borrar_contadores`: primero pasan su valor al numerador). Los scripts `scripts/reconcile-inventory.ts` y `scripts/test-cc-y-cotizaciones.ts` usan el numerador.
 - Migración `20261127_numerador` (aditiva: tabla nueva). **Aplicada en producción el 30/11/2026.**
 
 ### P42 · Stock de EPP dentro del Almacén
@@ -432,3 +434,15 @@ Antes el EPP tenía su propio stock y kardex, paralelo al Almacén. Ahora un ele
 - Las **entregas** controlan el stock del almacén y lo descuentan con el mismo servicio que las ventas y las entregas a obra (`conciliarStockEntregaEpp`, `lib/inventario/consumos.ts`, origen `EPP`, referencia = número de acta). Lo que el operario marca como no recibido al firmar vuelve al almacén.
 - Matriz, vigencias, actas, solicitudes y enlaces siguen en EPP. Sin vincular, todo funciona como antes.
 - Migración `20261130_epp_en_almacen` (aditiva: una columna opcional). **Aplicada en producción el 30/11/2026.**
+
+## Después de las mejoras chicas
+
+### P18 · Una sola pantalla de accesos
+
+Antes los accesos se daban en tres lugares: la llave de cada persona en Usuarios, Configuración → Roles por vista y el código (funciones por rol, sin pantalla). Ahora están en **Ajustes → Accesos** (`/accesos`), con tres pestañas:
+
+- **Funciones por rol**: matriz rol × función con lo que da el código como punto de partida. Cada casillero cambiado se marca ("cambiado", con el valor original y quién lo cambió) y se puede restablecer. Se guarda en `RolFuncion` (solo las diferencias); el servidor lo lee con una caché de 30 segundos, así que un cambio rige para todos en menos de un minuto, y la sesión propia al instante. Editarla exige la función nueva `config.accesos` (administrador); verla, también `usuarios.accesos`. Al administrador no se le pueden quitar `config.accesos` ni `usuarios.accesos`, para que nadie quede sin poder administrar accesos.
+- **Vistas por rol**: lo que estaba en Configuración (que ahora solo es el índice de dónde se configura cada módulo).
+- **Excepciones por persona**: quién tiene permisos especiales y cuáles (+ otorgados, − quitados), con el mismo editor de siempre; se puede agregar a cualquier persona. El editor muestra "según rol" con los cambios de la matriz.
+- Auditoría: cada guardado de la matriz queda como `ROL_FUNCION` con rol, función, antes y después.
+- Migración `20261202_funciones_por_rol` (aditiva: tabla nueva). **Aplicada en producción el 02/12/2026.**

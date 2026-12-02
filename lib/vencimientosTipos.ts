@@ -1,6 +1,6 @@
 /** Tipos y etiquetas del calendario de vencimientos (sin Prisma: los usa también la pantalla). */
 
-export type TipoVencimiento = 'epp' | 'competencia' | 'documento' | 'presupuesto_servicio' | 'cotizacion' | 'compra' | 'legajo';
+export type TipoVencimiento = 'epp' | 'competencia' | 'documento' | 'presupuesto_servicio' | 'cotizacion' | 'compra' | 'legajo' | 'herramienta' | 'cobranza' | 'certificado';
 
 export interface Vencimiento {
     id: string;
@@ -21,4 +21,7 @@ export const ETIQUETA_VENCIMIENTO: Record<TipoVencimiento, string> = {
     cotizacion: 'Presupuestos de productos',
     compra: 'Entregas de compras',
     legajo: 'Legajo del personal',
+    herramienta: 'Control de herramientas',
+    cobranza: 'Cobranzas de clientes',
+    certificado: 'Certificados externos',
 };
