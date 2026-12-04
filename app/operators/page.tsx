@@ -603,7 +603,7 @@ export default function OperatorsPage() {
                                                 <UsersIcon className="w-5 h-5" />
                                             </div>
                                             <div className="min-w-0">
-                                                <h4 className="font-bold text-slate-800 dark:text-slate-100 truncate"><Link href={`/personas/${op.id}`} className="hover:underline" title="Abrir la ficha de la persona">{op.nombreCompleto}</Link></h4>
+                                                <h4 className="font-bold text-slate-800 dark:text-slate-100 truncate"><Link href={`/personas/${op.id}?desde=%2Foperators`} className="hover:underline" title="Abrir la ficha de la persona">{op.nombreCompleto}</Link></h4>
                                                 <div className="flex flex-wrap gap-1 mt-1 mb-1">
                                                     <span className={`px-2 py-[2px] rounded-md text-[11px] font-bold uppercase tracking-wider ${
                                                         op.role === 'admin' || op.role === 'qa' ? 'bg-rose-100 text-rose-700 dark:bg-rose-900/30 dark:text-rose-300' : 
@@ -724,7 +724,7 @@ export default function OperatorsPage() {
                                                 {op.role || 'operador'}
                                             </span>
                                         </div>
-                                        <h4 className="font-bold text-lg text-slate-800 dark:text-slate-100 line-clamp-1 group-hover:text-primary transition-colors"><Link href={`/personas/${op.id}`} className="hover:underline" title="Abrir la ficha de la persona">{op.nombreCompleto}</Link></h4>
+                                        <h4 className="font-bold text-lg text-slate-800 dark:text-slate-100 line-clamp-1 group-hover:text-primary transition-colors"><Link href={`/personas/${op.id}?desde=%2Foperators`} className="hover:underline" title="Abrir la ficha de la persona">{op.nombreCompleto}</Link></h4>
                                         <div className="flex flex-wrap gap-1.5 mt-3 min-h-[32px]">
                                             {tags.map((t: string) => (
                                                 <span key={t} className="bg-background text-foreground text-slate-500 dark:text-slate-400 text-[11px] font-bold uppercase tracking-wider px-2 py-1 rounded-lg border border-slate-100 dark:border-slate-800 group-hover:border-primary/10 transition-colors">
