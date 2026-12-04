@@ -30,6 +30,7 @@ import {
     Send
 } from 'lucide-react';
 import ConfirmDialog from '@/components/ConfirmDialog';
+import VacacionesPanel from '@/components/planning/VacacionesPanel';
 
 import SearchableSelect from '@/components/SearchableSelect';
 import { Layout } from 'lucide-react';
@@ -54,6 +55,19 @@ export default function PlanningPage() {
     const [isSaving, setIsSaving] = useState(false);
     const [duplicateDate, setDuplicateDate] = useState('');
     const router = useRouter();
+
+    // Pestañas: la agenda del día y la planificación de vacaciones (?tab=vacaciones, lo usa el aviso a supervisores)
+    const [tab, setTab] = useState<'agenda' | 'vacaciones'>('agenda');
+    useEffect(() => {
+        if (new URLSearchParams(window.location.search).get('tab') === 'vacaciones') setTab('vacaciones');
+    }, []);
+    const cambiarTab = (t: 'agenda' | 'vacaciones') => {
+        setTab(t);
+        const url = new URL(window.location.href);
+        if (t === 'vacaciones') url.searchParams.set('tab', 'vacaciones');
+        else url.searchParams.delete('tab');
+        window.history.replaceState(null, '', url.toString());
+    };
 
     useEffect(() => {
         const stored = localStorage.getItem('currentUser');
@@ -155,6 +169,20 @@ export default function PlanningPage() {
     useEffect(() => {
         if (isHydrated) loadPlanning();
     }, [loadPlanning, isHydrated]);
+
+    // Quién está de vacaciones el día de la agenda: no se puede asignar (se relee al volver de la pestaña Vacaciones)
+    const [deVacaciones, setDeVacaciones] = useState<Map<string, string>>(new Map());
+    useEffect(() => {
+        if (!fecha || tab !== 'agenda') return;
+        let vigente = true;
+        safeApiRequest(`/api/planning/vacaciones?fecha=${fecha}`)
+            .then(res => (res.ok ? res.json() : { deVacaciones: [] }))
+            .then((d: { deVacaciones?: { operatorId: string; hasta: string }[] }) => {
+                if (vigente) setDeVacaciones(new Map((d.deVacaciones || []).map(v => [v.operatorId, v.hasta])));
+            })
+            .catch(() => { if (vigente) setDeVacaciones(new Map()); });
+        return () => { vigente = false; };
+    }, [fecha, tab]);
 
     const addBlock = (type: 'work' | 'note' = 'work') => {
         const newBlock = type === 'work' ? {
@@ -260,11 +288,16 @@ export default function PlanningPage() {
     const handleSave = async () => {
         setIsSaving(true);
         try {
-            await safeApiRequest('/api/planning', {
+            const res = await safeApiRequest('/api/planning', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ fecha, blocks })
             });
+            if (!res.ok) {
+                const err = await res.json().catch(() => ({}));
+                showToast(err.error || 'Error al guardar', 'error');
+                return;
+            }
             showToast('Planificación guardada con éxito', 'success');
         } catch (error) {
             showToast('Error al guardar', 'error');
@@ -365,7 +398,22 @@ export default function PlanningPage() {
     return (
         <div className="w-full space-y-4 md:space-y-8 animate-in fade-in duration-200 pb-20">
             {/* Page Title */}
-            <ModuleHeader title="Agenda del equipo" description="Gestiona y organiza el cronograma de trabajo" icon={<CalendarIcon className="w-5 h-5" />} />
+            <ModuleHeader
+                title="Agenda del equipo"
+                description="Gestiona y organiza el cronograma de trabajo"
+                icon={<CalendarIcon className="w-5 h-5" />}
+                tabs={[
+                    { id: 'agenda', label: 'Agenda' },
+                    { id: 'vacaciones', label: 'Vacaciones' },
+                ]}
+                activeTabId={tab}
+                onTabChange={(id) => cambiarTab(id as 'agenda' | 'vacaciones')}
+            />
+
+            {tab === 'vacaciones' ? (
+                <VacacionesPanel personas={operators} />
+            ) : (
+            <>
 
             {/* Header / Date Selector — compact on mobile */}
             <div className="bg-card text-card-foreground p-4 md:p-6 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm dark:shadow-none">
@@ -548,7 +596,8 @@ export default function PlanningPage() {
                                                                         if (block.startTime && block.startTime < b.endTime) { conflictBlock = i + 1; return true; }
                                                                         return false;
                                                                     });
-                                                                    const isDisabled = !isFirstBlock && isUsedElsewhere && !isSelected && (!block.startTime || hasConflict);
+                                                                    const vacacionesHasta = deVacaciones.get(op.id);
+                                                                    const isDisabled = !isSelected && (!!vacacionesHasta || (!isFirstBlock && isUsedElsewhere && (!block.startTime || hasConflict)));
                                                                     return (
                                                                         <label key={op.id} className={`flex items-center gap-2 p-2 md:p-3 rounded-xl transition-all text-sm ${isSelected ? 'bg-primary/20 text-primary-dark font-medium border border-primary/20' : isDisabled ? 'opacity-40 cursor-not-allowed bg-background text-foreground text-slate-400 dark:text-slate-500' : 'hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 border border-transparent cursor-pointer'}`}>
                                                                             <input type="checkbox" className="w-4 h-4 rounded border-slate-300 dark:border-slate-600 text-primary disabled:cursor-not-allowed shrink-0" checked={isSelected} disabled={isDisabled} onChange={e => {
@@ -557,7 +606,9 @@ export default function PlanningPage() {
                                                                             }} />
                                                                             <div className="flex flex-col min-w-0">
                                                                                 <span className="text-xs md:text-sm truncate">{op.nombreCompleto}</span>
-                                                                                {isDisabled && !isSelected && <span className="text-[11px] font-bold uppercase text-red-400">{hasConflict ? 'Ocupado' : 'Re-Asignar'}</span>}
+                                                                                {vacacionesHasta ? (
+                                                                                    <span className="text-[11px] font-bold uppercase text-red-400">De vacaciones hasta el {vacacionesHasta.slice(8, 10)}/{vacacionesHasta.slice(5, 7)}{isSelected ? ' · sacalo para guardar' : ''}</span>
+                                                                                ) : isDisabled && !isSelected && <span className="text-[11px] font-bold uppercase text-red-400">{hasConflict ? 'Ocupado' : 'Re-Asignar'}</span>}
                                                                             </div>
                                                                         </label>
                                                                     );
@@ -712,6 +763,8 @@ export default function PlanningPage() {
                         </div>
                     </div>
                 </div>
+            )}
+            </>
             )}
 
             <ConfirmDialog

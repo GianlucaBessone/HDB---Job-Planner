@@ -37,6 +37,7 @@ import MapPicker from '@/components/MapPicker';
 import ConfirmDialog from '@/components/ConfirmDialog';
 import { showToast } from '@/components/Toast';
 import { safeApiRequest } from '@/lib/offline';
+import { Input } from '@/components/ui';
 import { useAcceso } from '@/lib/store/useAccessStore';
 import { QRCodeCanvas } from 'qrcode.react';
 import { ViewConfig, getViewConfig, DEFAULT_SECTIONS, VISTAS_DESACTIVADAS } from '@/lib/viewAccess';
@@ -634,6 +635,7 @@ export function SystemSection() {
         companyGeofenceRadius: null,
         companyQrToken: '',
         daysWithoutHoursThreshold: 5,
+        diasAvisoVacaciones: 3,
     });
     const [loading, setLoading] = useState(true);
     const [saving, setSaving] = useState(false);
@@ -663,7 +665,8 @@ export function SystemSection() {
                 companyGeofenceRadius: setting.companyGeofenceRadius,
                 companyQrToken: setting.companyQrToken,
                 fichajeHabilitado: !!(setting as any).fichajeHabilitado,
-                daysWithoutHoursThreshold: setting.daysWithoutHoursThreshold
+                daysWithoutHoursThreshold: setting.daysWithoutHoursThreshold,
+                diasAvisoVacaciones: setting.diasAvisoVacaciones ?? 3
             };
 
             const saveRes = await safeApiRequest('/api/config/system', {
@@ -777,6 +780,26 @@ export function SystemSection() {
                 )}
             </div>
 
+            {/* Aviso de vacaciones (Agenda del equipo → Vacaciones): a los supervisores, N días antes del inicio */}
+            <div className="space-y-4 bg-background text-foreground p-6 rounded-2xl border border-slate-100 dark:border-slate-800 mt-6">
+                <div>
+                    <h4 className="font-bold text-slate-800 dark:text-slate-100">Aviso de vacaciones</h4>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                        Avisa a los supervisores quién sale de vacaciones. Las vacaciones se cargan en Agenda del equipo → Vacaciones.
+                    </p>
+                </div>
+                <Input
+                    label="Días de anticipación"
+                    type="number"
+                    min={0}
+                    max={30}
+                    value={setting.diasAvisoVacaciones ?? 3}
+                    onChange={e => setSetting({ ...setting, diasAvisoVacaciones: Math.max(0, Math.min(30, parseInt(e.target.value) || 0)) })}
+                    hint={(setting.diasAvisoVacaciones ?? 3) > 0
+                        ? `El aviso sale ${setting.diasAvisoVacaciones ?? 3} ${(setting.diasAvisoVacaciones ?? 3) === 1 ? 'día' : 'días'} antes del inicio, desde las 08:00. 0 = sin aviso.`
+                        : 'Sin aviso de vacaciones.'}
+                />
+            </div>
 
             <div className="space-y-4 bg-background text-foreground p-6 rounded-2xl border border-slate-100 dark:border-slate-800 mt-6">
                 <div className="flex items-center justify-between">

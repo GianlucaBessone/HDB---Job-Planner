@@ -218,6 +218,8 @@ model Operator {
 
   // Legajo del personal
   legajo           LegajoPersonal?
+  // Vacaciones planificadas (bloquean la Agenda del equipo)
+  vacaciones       VacacionPeriodo[]
   documentosLegajo DocumentoPersonal[]
 
   // Solicitudes y aprobaciones
@@ -422,6 +424,9 @@ model SystemSetting {
 
   // Configuración de Notificaciones
   daysWithoutHoursThreshold Int @default(5)
+
+  // Vacaciones: días antes del inicio en que se avisa a los supervisores (0 = sin aviso)
+  diasAvisoVacaciones Int @default(3)
 
   // Inventario (Fase 2 Almacén): stock negativo bloqueado por defecto.
   // Solo se permite si este flag está activo Y el usuario tiene permiso explícito.
@@ -4319,4 +4324,23 @@ model Solicitud {
   @@index([estado, funcionAprobar])
   @@index([solicitanteId])
   @@index([entidadTipo, entidadId])
+}
+
+// Vacaciones planificadas desde la Agenda del equipo (prisma/sql/20261204_vacaciones). La persona no se puede
+// asignar en la agenda entre `desde` y `hasta` (inclusive). Los supervisores reciben un aviso
+// `SystemSetting.diasAvisoVacaciones` días antes del inicio; `avisadoAt` evita repetirlo.
+model VacacionPeriodo {
+  id              String    @id @default(cuid())
+  operatorId      String
+  operator        Operator  @relation(fields: [operatorId], references: [id], onDelete: Cascade)
+  desde           String // YYYY-MM-DD
+  hasta           String // YYYY-MM-DD, inclusive
+  observaciones   String?
+  creadoPorId     String?
+  creadoPorNombre String?
+  avisadoAt       DateTime?
+  createdAt       DateTime  @default(now())
+
+  @@index([operatorId])
+  @@index([desde, hasta])
 }

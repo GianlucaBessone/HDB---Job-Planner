@@ -5,6 +5,7 @@ import { format, subDays } from 'date-fns';
 import { toZonedTime } from 'date-fns-tz';
 import { getSessionFromRequest } from '@/lib/auth';
 import { getAccesoDeUsuario } from '@/lib/permisosServer';
+import { avisarVacacionesProximas } from '@/lib/vacaciones';
 
 export const dynamic = 'force-dynamic';
 
@@ -31,10 +32,21 @@ export async function GET(req: Request) {
 
         console.log(isManual ? "MANUAL CRON RUN" : "CRON RUN", new Date().toISOString());
 
+        // Aviso de vacaciones a los supervisores: independiente del recordatorio de horas. Sale desde las 08:00
+        // (Argentina) o en la ejecución manual; cada período se avisa una sola vez (VacacionPeriodo.avisadoAt).
+        let vacaciones: Awaited<ReturnType<typeof avisarVacacionesProximas>> | null = null;
+        const horaArgentina = format(toZonedTime(new Date(), 'America/Argentina/Buenos_Aires'), 'HH:mm');
+        if (isManual || horaArgentina >= '08:00') {
+            vacaciones = await avisarVacacionesProximas().catch((e) => {
+                console.error('[VACACIONES] aviso', e);
+                return null;
+            });
+        }
+
         const setting = await prisma.systemSetting.findUnique({ where: { id: 'default' } });
         
         if (!setting || !setting.dailyReminderEnabled) {
-            return NextResponse.json({ message: 'Recordatorios diarios desactivados' });
+            return NextResponse.json({ message: 'Recordatorios diarios desactivados', vacaciones });
         }
 
         const timeZone = 'America/Argentina/Buenos_Aires';

@@ -38,6 +38,16 @@ export async function PUT(req: Request) {
             horaRecordatorio = h || null;
         }
 
+        // Aviso de vacaciones: días antes del inicio (0 = sin aviso)
+        let diasAvisoVacaciones: number | undefined = undefined;
+        if (body.diasAvisoVacaciones !== undefined && body.diasAvisoVacaciones !== null) {
+            const n = Number(body.diasAvisoVacaciones);
+            if (!Number.isInteger(n) || n < 0 || n > 30) {
+                return NextResponse.json({ error: 'Los días de aviso de vacaciones tienen que ser un número entre 0 y 30' }, { status: 400 });
+            }
+            diasAvisoVacaciones = n;
+        }
+
         // Audit: get old value
         const oldValue = await prisma.systemSetting.findUnique({ where: { id: 'default' } });
 
@@ -63,6 +73,7 @@ export async function PUT(req: Request) {
                 companyQrToken: body.companyQrToken || '',
                 daysWithoutHoursThreshold: body.daysWithoutHoursThreshold !== undefined ? parseInt(body.daysWithoutHoursThreshold) : 5,
                 fichajeHabilitado: body.fichajeHabilitado === true,
+                diasAvisoVacaciones: diasAvisoVacaciones ?? 3,
             },
             update: {
                 dailyReminderEnabled: body.dailyReminderEnabled,
@@ -75,6 +86,7 @@ export async function PUT(req: Request) {
                 daysWithoutHoursThreshold: body.daysWithoutHoursThreshold !== undefined ? parseInt(body.daysWithoutHoursThreshold) : undefined,
                 // Fichaje en base / empresa: antes no se guardaba y el interruptor volvía a quedar apagado
                 fichajeHabilitado: typeof body.fichajeHabilitado === 'boolean' ? body.fichajeHabilitado : undefined,
+                diasAvisoVacaciones,
             }
         });
 
