@@ -59,6 +59,14 @@ export function Breadcrumbs() {
         return { url, label };
     });
 
+    // Ficha abierta desde un listado (?desde=/rrhh/legajo): la miga intermedia lleva de vuelta a ese listado y no a
+    // la ruta de la ficha (/personas abre la propia). Solo se aceptan vistas conocidas del menú.
+    const desde = searchParams.get('desde');
+    const vistaOrigen = desde ? DEFAULT_VIEWS.find(v => v.key === desde && v.access !== 'oculta') : undefined;
+    if (vistaOrigen && breadcrumbItems.length > 1) {
+        breadcrumbItems.splice(0, breadcrumbItems.length - 1, { url: vistaOrigen.key, label: vistaOrigen.label });
+    }
+
     // Vistas anidadas de una misma sección (/calidad → /calidad/mejora, P29): el tramo padre muestra la
     // sección ("Calidad") y no el nombre de su propia vista ("Documentos")
     breadcrumbItems.forEach((item, i) => {

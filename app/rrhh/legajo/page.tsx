@@ -108,9 +108,9 @@ export default function LegajosPage() {
                                     </thead>
                                     <tbody className="divide-y divide-border">
                                         {lista.map((p) => (
-                                            <tr key={p.id} onClick={() => router.push(`/personas/${p.id}?tab=legajo`)} className="cursor-pointer hover:bg-surface-sunken transition-colors">
+                                            <tr key={p.id} onClick={() => router.push(`/personas/${p.id}?tab=legajo&desde=%2Frrhh%2Flegajo`)} className="cursor-pointer hover:bg-surface-sunken transition-colors">
                                                 <td className="px-4 py-2.5">
-                                                    <Link href={`/personas/${p.id}?tab=legajo`} className="font-medium text-foreground hover:underline">
+                                                    <Link href={`/personas/${p.id}?tab=legajo&desde=%2Frrhh%2Flegajo`} className="font-medium text-foreground hover:underline">
                                                         {p.nombreCompleto}
                                                     </Link>
                                                     <span className="block text-xs text-muted-foreground">
@@ -139,7 +139,7 @@ export default function LegajosPage() {
                                                 </td>
                                                 <td className="px-4 py-2.5 tabular-nums">{fechaCorta(p.proximoVencimiento)}</td>
                                                 <td className="px-4 py-2.5 text-right">
-                                                    <Link href={`/personas/${p.id}?tab=legajo`} onClick={(e) => e.stopPropagation()} className="btn btn-ghost btn-sm">
+                                                    <Link href={`/personas/${p.id}?tab=legajo&desde=%2Frrhh%2Flegajo`} onClick={(e) => e.stopPropagation()} className="btn btn-ghost btn-sm">
                                                         {gestiona ? <Pencil className="w-4 h-4" aria-hidden="true" /> : <Eye className="w-4 h-4" aria-hidden="true" />}
                                                         {gestiona ? 'Editar' : 'Ver'}
                                                     </Link>

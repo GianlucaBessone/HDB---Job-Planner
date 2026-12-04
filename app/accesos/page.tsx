@@ -316,7 +316,7 @@ function Excepciones() {
                             return (
                                 <li key={p.operator.id} className="px-4 py-3 space-y-2">
                                     <div className="flex flex-wrap items-center gap-2">
-                                        <Link href={`/personas/${p.operator.id}?tab=accesos`} className="text-[13px] font-medium text-foreground hover:underline">{p.operator.nombreCompleto}</Link>
+                                        <Link href={`/personas/${p.operator.id}?tab=accesos&desde=%2Faccesos`} className="text-[13px] font-medium text-foreground hover:underline">{p.operator.nombreCompleto}</Link>
                                         <Badge tone="neutral">{ROL_LABEL[p.operator.role] ?? p.operator.role}</Badge>
                                         {!p.operator.activo && <Badge tone="neutral">Inactivo</Badge>}
                                         <span className="flex-1" />
