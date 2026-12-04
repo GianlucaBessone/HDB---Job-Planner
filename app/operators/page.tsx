@@ -76,6 +76,9 @@ export default function OperatorsPage() {
     const asignaRol = puede('usuarios.asignar_rol');
     const [formData, setFormData] = useState<any>({ nombreCompleto: '', activo: true, enVacaciones: false, etiquetas: [], role: 'operador', dni: '', posicion: '', pin: '1234' });
     const [customTag, setCustomTag] = useState('');
+    // Pestañas: activos e inactivos por separado
+    const [estado, setEstado] = useState<'activos' | 'inactivos'>('activos');
+    const enPestana = (op: any) => (estado === 'activos' ? op.activo : !op.activo);
 
     useEffect(() => {
         const stored = localStorage.getItem('currentUser');
@@ -208,7 +211,7 @@ export default function OperatorsPage() {
     const [aplicandoLote, setAplicandoLote] = useState(false);
     // Uno mismo no entra en la selección: desactivarse en lote dejaría la sesión sin acceso.
     const seleccionables: string[] = gestionaUsuarios
-        ? operators.filter(op => sinAcentos(op.nombreCompleto).includes(sinAcentos(searchTerm)) && op.id !== currentUser?.id).map(op => op.id)
+        ? operators.filter(op => enPestana(op) && sinAcentos(op.nombreCompleto).includes(sinAcentos(searchTerm)) && op.id !== currentUser?.id).map(op => op.id)
         : [];
     const claveSeleccionables = seleccionables.join(',');
     const { recortar } = seleccion;
@@ -295,8 +298,9 @@ export default function OperatorsPage() {
     }, [registerCommand, unregisterCommand]);
 
     const filteredOperators = operators.filter(op =>
-        normalize(op.nombreCompleto).includes(normalize(searchTerm))
+        enPestana(op) && normalize(op.nombreCompleto).includes(normalize(searchTerm))
     );
+    const totalActivos = operators.filter(op => op.activo).length;
 
     return (
         <div className="w-full space-y-8 animate-in fade-in slide-in-from-bottom-2 duration-200">
@@ -304,6 +308,12 @@ export default function OperatorsPage() {
                 title="Usuarios y accesos"
                 description="Controla el equipo técnico disponible"
                 icon={<UsersIcon className="w-5 h-5" />}
+                tabs={[
+                    { id: 'activos', label: 'Activos', count: totalActivos },
+                    { id: 'inactivos', label: 'Inactivos', count: operators.length - totalActivos },
+                ]}
+                activeTabId={estado}
+                onTabChange={(id) => setEstado(id as 'activos' | 'inactivos')}
                 actions={[
                     // E13: resetear los dispositivos de todos pasó a Ajustes → Accesos → Dispositivos
                     { id: 'nuevo', label: 'Nuevo operador', icon: <UserPlus className="w-4 h-4" />, onClick: openCreate, variant: 'primary' as const },
@@ -730,7 +740,7 @@ export default function OperatorsPage() {
             {!isLoading && filteredOperators.length === 0 && (
                 <div className="py-24 flex flex-col items-center justify-center bg-card border border-slate-200 dark:border-slate-700 rounded-[40px] text-slate-400 dark:text-slate-500">
                     <ShieldAlert className="w-16 h-16 mb-4 opacity-10 text-slate-900 dark:text-slate-50" />
-                    <p className="font-bold text-slate-700 dark:text-slate-200 text-lg">Equipo de trabajo vacío</p>
+                    <p className="font-bold text-slate-700 dark:text-slate-200 text-lg">{searchTerm ? 'Nadie coincide con la búsqueda' : estado === 'activos' ? 'No hay personas activas' : 'No hay personas inactivas'}</p>
                 </div>
             )}
 
