@@ -366,3 +366,11 @@ por rol** (tabla `RolFuncion`, solo diferencias con el código). El orden de res
 
 `config.accesos` y `usuarios.accesos` del administrador son fijos. El servidor relee la matriz cada 30 segundos
 (`cargarFuncionesPorRol` en `lib/permisosServer.ts`); el cliente recibe los ajustes de su rol en `/api/accesos/yo`.
+
+
+## Órdenes de trabajo
+
+`ot.gestionar` (admin y supervisor por defecto): cambiar el estado, editar los datos y reasignar el responsable de
+cualquier OT. El responsable cambia el estado y los datos de la suya (`puedeGestionarOt`, `lib/ot/permisos.ts`), pero no
+la reasigna ni la reabre si está cerrada. Una OT se cierra solo con la firma del cliente en el portal. Las horas siguen
+con `ot.editar_horas` y los montos con `ot.ver_montos`.

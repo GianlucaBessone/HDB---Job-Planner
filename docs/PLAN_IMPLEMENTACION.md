@@ -446,3 +446,23 @@ Antes los accesos se daban en tres lugares: la llave de cada persona en Usuarios
 - **Excepciones por persona**: quién tiene permisos especiales y cuáles (+ otorgados, − quitados), con el mismo editor de siempre; se puede agregar a cualquier persona. El editor muestra "según rol" con los cambios de la matriz.
 - Auditoría: cada guardado de la matriz queda como `ROL_FUNCION` con rol, función, antes y después.
 - Migración `20261202_funciones_por_rol` (aditiva: tabla nueva). **Aplicada en producción el 02/12/2026.**
+
+### Permiso para gestionar órdenes de trabajo
+
+Antes cualquier usuario con sesión podía cambiar el estado (incluso cerrar sin firma), editar y reasignar cualquier OT: las APIs no controlaban permisos. Ahora (`lib/ot/permisos.ts`):
+
+| Acción | Quién |
+|---|---|
+| Pausar, reanudar, mandar a firma, editar referencia, sector y reporte | El responsable de la OT, o quien tenga la función nueva `ot.gestionar` (admin y supervisor; ajustable en Ajustes → Accesos) |
+| Reasignar el responsable, reabrir una OT cerrada | Solo `ot.gestionar` |
+| Cerrar | Solo con la firma del cliente en el portal: la ruta interna rechaza CERRADA |
+
+La ficha de la OT oculta los botones y bloquea el responsable a quien no corresponde; la lista solo deja elegir, para acciones masivas, las órdenes que la persona gestiona, y reasignar en lote solo con `ot.gestionar`. La ruta de estado valida con Zod.
+
+### E13 · Resetear los dispositivos de todos
+
+Sale del encabezado de Usuarios y pasa a **Ajustes → Accesos → Dispositivos**: muestra cuántas personas tienen un teléfono validado y pide escribir RESETEAR para liberarlos todos (queda en Auditoría). El reseteo de una persona sigue en su edición.
+
+### FU13 · Auditoría y trazabilidad
+
+Calidad → **Auditoría y trazabilidad**: una sola entrada con las pestañas **Cambios** (auditoría de cambios) y **Firmas** (verificación de firmas). Las dos rutas siguen (`/auditoria`, `/verificacion-firmas`); la de firmas sale del menú.

@@ -1,6 +1,7 @@
 'use client';
 
 import ModuleHeader from '@/components/ModuleHeader';
+import { TITULO_TRAZABILIDAD, usePestanasTrazabilidad } from '@/components/auditoria/trazabilidad';
 import { useState, useEffect, useRef } from "react";
 import { useViewState } from "@/lib/hooks/useViewState";
 import { useCommandStore } from "@/lib/store/useCommandStore";
@@ -174,6 +175,7 @@ function getFieldLabel(key: string): string {
 
 // ── Main Page ──────────────────────────────────────────────────
 export default function AuditPage() {
+    const pestanas = usePestanasTrazabilidad();
     const [logs, setLogs] = useState<any[]>([]);
     const [stats, setStats] = useState<{ todayCount: number; totalCount: number; uniqueUsersToday: number } | null>(null);
     const [loading, setLoading] = useState(true);
@@ -245,9 +247,10 @@ export default function AuditPage() {
         <div className="space-y-8 animate-in fade-in duration-200 pb-20">
             {/* Header */}
             <ModuleHeader
-                title="Auditoría de cambios"
-                description="Trazabilidad completa de acciones y cambios en el sistema."
+                title={TITULO_TRAZABILIDAD}
+                description="Quién cambió qué y cuándo en todo el sistema"
                 icon={<History className="w-5 h-5" />}
+                {...pestanas}
                 toolbar={
                     <>
                 <div className="flex flex-wrap gap-3">

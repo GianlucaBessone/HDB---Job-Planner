@@ -1,6 +1,7 @@
 'use client';
 
 import ModuleHeader from '@/components/ModuleHeader';
+import { TITULO_TRAZABILIDAD, usePestanasTrazabilidad } from '@/components/auditoria/trazabilidad';
 import React, { useState, useEffect } from 'react';
 import { ShieldCheck, Search, Filter, Fingerprint, RefreshCcw, Eye, CheckCircle2, AlertTriangle, XCircle } from 'lucide-react';
 import SignatureDetailModal from '@/components/SignatureDetailModal';
@@ -12,6 +13,7 @@ import { useCommandStore } from '@/lib/store/useCommandStore';
 import { useRef } from 'react';
 
 export default function VerificacionFirmasPage() {
+    const pestanas = usePestanasTrazabilidad();
     const [signatures, setSignatures] = useState<any[]>([]);
     const [isLoading, setIsLoading] = useState(true);
     
@@ -145,10 +147,11 @@ export default function VerificacionFirmasPage() {
     return (
         <div className="w-full space-y-8 animate-in fade-in slide-in-from-bottom-2 duration-200">
             <ModuleHeader
-                title="Verificación de firmas"
-                description="Trazabilidad, integridad y auditabilidad (ISO 9001)"
+                title={TITULO_TRAZABILIDAD}
+                description="Integridad de los documentos firmados (ISO 9001)"
                 icon={<Fingerprint className="w-5 h-5" />}
                 helpSlug="verificacion-firmas"
+                {...pestanas}
             />
 
             <div className="bg-card text-card-foreground p-4 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm flex flex-col lg:flex-row gap-4 relative z-20">

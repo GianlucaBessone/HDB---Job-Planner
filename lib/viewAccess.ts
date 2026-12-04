@@ -133,8 +133,9 @@ export const DEFAULT_VIEWS: ViewConfig[] = [
     { key: '/calidad/formacion',   label: 'Formación y competencias', description: 'Capacitación obligatoria y matriz de competencias', roles: ['admin', 'qa', 'supervisor'], access: 'ambos', section: 'calidad', iconName: 'BookOpen', color: 'bg-indigo-600' },
     // Sugerencias se abre desde Mejora (pestaña "Sugerencias")
     { key: '/gestion-sugerencias', label: 'Sugerencias y mejoras',  description: 'Ideas y propuestas de mejora del personal',   roles: ['admin', 'qa', 'supervisor'], access: 'oculta', section: 'calidad', iconName: 'Lightbulb', color: 'bg-yellow-500' },
-    { key: '/auditoria',           label: 'Auditoría de cambios',   description: 'Quién cambió qué y cuándo',                   roles: ['admin', 'qa', 'supervisor'], access: 'ambos', section: 'calidad', iconName: 'History',   color: 'bg-slate-900' },
-    { key: '/verificacion-firmas', label: 'Verificación de firmas', description: 'Integridad de los documentos firmados',       roles: ['admin', 'qa', 'supervisor'], access: 'ambos', section: 'calidad', iconName: 'FileBadge', color: 'bg-blue-600' },
+    // FU13: auditoría de cambios y verificación de firmas, una entrada con dos pestañas (Cambios · Firmas)
+    { key: '/auditoria',           label: 'Auditoría y trazabilidad', description: 'Quién cambió qué y cuándo, e integridad de las firmas', roles: ['admin', 'qa', 'supervisor'], access: 'ambos', section: 'calidad', iconName: 'History',   color: 'bg-slate-900' },
+    { key: '/verificacion-firmas', label: 'Verificación de firmas', description: 'Integridad de los documentos firmados (pestaña Firmas de Auditoría y trazabilidad)', roles: ['admin', 'qa', 'supervisor'], access: 'oculta', section: 'calidad', iconName: 'FileBadge', color: 'bg-blue-600' },
 
     // ─ Indicadores: cómo va el negocio ─
     { key: '/dashboard', label: 'Tablero general',          description: 'Proyectos, órdenes, servicios y personas', roles: R_GESTION,                    access: 'ambos', section: 'indicadores', iconName: 'LayoutDashboard', color: 'bg-cyan-600' },

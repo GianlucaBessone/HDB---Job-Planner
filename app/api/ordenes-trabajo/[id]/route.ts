@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { logAudit } from '@/lib/audit';
 import { exigirAcceso } from '@/lib/permisosServer';
+import { puedeGestionarOt, SIN_PERMISO_OT } from '@/lib/ot/permisos';
 import { otSinMontos } from '@/lib/ot/montos';
 
 export const dynamic = 'force-dynamic';
@@ -100,6 +101,13 @@ export async function PUT(req: NextRequest, { params: paramsPromise }: { params:
 
     if (!existingOt) {
       return NextResponse.json({ error: 'Orden de trabajo no encontrada' }, { status: 404 });
+    }
+
+    if (!puedeGestionarOt(acceso, existingOt)) {
+      return NextResponse.json({ error: SIN_PERMISO_OT }, { status: 403 });
+    }
+    if (responsableId && responsableId !== existingOt.responsableId && !acceso.puede('ot.gestionar')) {
+      return NextResponse.json({ error: 'Reasignar el responsable requiere gestionar órdenes de trabajo' }, { status: 403 });
     }
 
     // Do not allow edits if closed

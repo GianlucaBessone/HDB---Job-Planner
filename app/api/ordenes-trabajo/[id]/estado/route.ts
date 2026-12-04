@@ -1,9 +1,16 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { logAudit } from '@/lib/audit';
+import { z } from 'zod';
 import { exigirAcceso } from '@/lib/permisosServer';
+import { puedeGestionarOt, SIN_PERMISO_OT } from '@/lib/ot/permisos';
 
 export const dynamic = 'force-dynamic';
+
+const cambioSchema = z.object({
+  nuevoEstado: z.enum(['ABIERTA', 'PAUSADA', 'PENDIENTE_FIRMA', 'CERRADA']),
+  motivo: z.string().trim().max(1000).optional().nullable(),
+});
 
 export async function POST(req: NextRequest, { params: paramsPromise }: { params: Promise<{ id: string }> }) {
   const params = await paramsPromise;
@@ -12,16 +19,22 @@ export async function POST(req: NextRequest, { params: paramsPromise }: { params
     if (acceso instanceof NextResponse) return acceso;
 
     const { id } = params;
-    const body = await req.json();
-    const { nuevoEstado, motivo } = body;
-
-    const validStates = ['ABIERTA', 'PAUSADA', 'PENDIENTE_FIRMA', 'CERRADA'];
-    if (!validStates.includes(nuevoEstado)) {
-      return NextResponse.json({ error: `Estado inválido. Debe ser uno de: ${validStates.join(', ')}` }, { status: 400 });
+    const parsed = cambioSchema.safeParse(await req.json().catch(() => null));
+    if (!parsed.success) {
+      return NextResponse.json({ error: 'Estado inválido. Debe ser uno de: ABIERTA, PAUSADA, PENDIENTE_FIRMA, CERRADA' }, { status: 400 });
+    }
+    const { nuevoEstado, motivo } = parsed.data;
+    // Una OT se cierra con la firma del cliente (portal), nunca desde acá
+    if (nuevoEstado === 'CERRADA') {
+      return NextResponse.json({ error: 'Una orden de trabajo se cierra con la firma del cliente en el portal' }, { status: 400 });
     }
 
     const ot = await prisma.ordenTrabajo.findUnique({ where: { id } });
     if (!ot) return NextResponse.json({ error: 'Orden de trabajo no encontrada' }, { status: 404 });
+    if (!puedeGestionarOt(acceso, ot)) return NextResponse.json({ error: SIN_PERMISO_OT }, { status: 403 });
+    if (ot.estado === 'CERRADA' && !acceso.puede('ot.gestionar')) {
+      return NextResponse.json({ error: 'Reabrir una orden cerrada requiere gestionar órdenes de trabajo' }, { status: 403 });
+    }
 
     if (ot.estado === nuevoEstado) {
       return NextResponse.json({ message: 'El estado ya es el solicitado', ot });
@@ -37,7 +50,7 @@ export async function POST(req: NextRequest, { params: paramsPromise }: { params
         where: { id },
         data: {
           estado: nuevoEstado,
-          fechaCierre: nuevoEstado === 'CERRADA' ? new Date() : (estadoAnterior === 'CERRADA' ? null : ot.fechaCierre),
+          fechaCierre: estadoAnterior === 'CERRADA' ? null : ot.fechaCierre, // reabrir borra la fecha de cierre
         },
       });
 

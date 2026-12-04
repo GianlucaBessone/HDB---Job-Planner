@@ -21,7 +21,6 @@ import {
     LayoutGrid,
     List,
     SmartphoneNfc,
-    RefreshCcw,
     KeyRound
 } from 'lucide-react';
 import ConfirmDialog from '@/components/ConfirmDialog';
@@ -62,7 +61,6 @@ export default function OperatorsPage() {
 
     const [isConfirmOpen, setIsConfirmOpen] = useState(false);
     const [operatorToDelete, setOperatorToDelete] = useState<string | null>(null);
-    const [isResetAllConfirmOpen, setIsResetAllConfirmOpen] = useState(false);
     const [isResetDeviceConfirmOpen, setIsResetDeviceConfirmOpen] = useState(false);
     const [operatorToReset, setOperatorToReset] = useState<string | null>(null);
     const [currentUser, setCurrentUser] = useState<any>(null);
@@ -253,21 +251,6 @@ export default function OperatorsPage() {
         showToast('Usuario eliminado', 'success');
     };
 
-    const handleResetAllClick = () => {
-        setIsResetAllConfirmOpen(true);
-    };
-
-    const confirmResetAllDevices = async () => {
-        const res = await safeApiRequest('/api/operators/reset-devices', { method: 'POST' });
-        setIsResetAllConfirmOpen(false);
-        if (!res.ok) {
-            showToast(await mensajeError(res, 'No se pudieron resetear los dispositivos'), 'error');
-            return;
-        }
-        loadData(true);
-        showToast('Se han reseteado los dispositivos de todos los operadores.', 'success');
-    };
-
     const handleResetDeviceClick = (id: string) => {
         setOperatorToReset(id);
         setIsResetDeviceConfirmOpen(true);
@@ -322,9 +305,7 @@ export default function OperatorsPage() {
                 description="Controla el equipo técnico disponible"
                 icon={<UsersIcon className="w-5 h-5" />}
                 actions={[
-                    ...(gestionaUsuarios
-                        ? [{ id: 'reset', label: 'Resetear dispositivos', icon: <RefreshCcw className="w-4 h-4" />, onClick: handleResetAllClick, variant: 'secondary' as const }]
-                        : []),
+                    // E13: resetear los dispositivos de todos pasó a Ajustes → Accesos → Dispositivos
                     { id: 'nuevo', label: 'Nuevo operador', icon: <UserPlus className="w-4 h-4" />, onClick: openCreate, variant: 'primary' as const },
                 ]}
             />
@@ -765,16 +746,6 @@ export default function OperatorsPage() {
                 message="Si tiene horas, fichadas u órdenes registradas, queda desactivado para conservar ese historial. Si no tiene nada, se elimina y no se puede deshacer."
                 onConfirm={confirmDelete}
                 onCancel={() => setIsConfirmOpen(false)}
-            />
-
-            <ConfirmDialog
-                isOpen={isResetAllConfirmOpen}
-                title="Resetear Todos los Dispositivos"
-                message="¿Estás seguro de que deseas resetear los dispositivos autorizados de TODOS los operadores? Tendrán que volver a validar su sesión al intentar fichar."
-                onConfirm={confirmResetAllDevices}
-                onCancel={() => setIsResetAllConfirmOpen(false)}
-                confirmLabel="Resetear"
-                variant="warning"
             />
 
             <ConfirmDialog
