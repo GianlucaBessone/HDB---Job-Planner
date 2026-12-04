@@ -31,6 +31,7 @@ import {
   Copy,
   GripVertical,
   Building2,
+  ArchiveRestore,
 } from 'lucide-react';
 import VentasNavTabs from '@/components/ventas/VentasNavTabs';
 import ProductoFormModal from '@/components/ventas/ProductoFormModal';
@@ -44,6 +45,7 @@ import { showToast } from '@/components/Toast';
 import { formatARS } from '@/lib/formatCurrency';
 import { getColumnConfig, setColumnConfig, getColumnWidths, setColumnWidths, ColumnConfigItem } from '@/lib/viewPreferences';
 import { useAcceso } from '@/lib/store/useAccessStore';
+import { Badge } from '@/components/ui';
 
 interface ProductoItem {
   id: string;
@@ -78,6 +80,7 @@ interface ProductoItem {
   stockMinimo: number;
   stockMaximo: number;
   estadoStock: 'normal' | 'bajo' | 'sin_stock' | 'sobre_stock';
+  activo: boolean;
 }
 
 interface MetaData {
@@ -197,6 +200,7 @@ export default function VentasGestionPage() {
   const [selectedProveedor, setSelectedProveedor] = useState('');
   const [selectedAlmacen, setSelectedAlmacen] = useState('');
   const [selectedEstadoStock, setSelectedEstadoStock] = useState('');
+  const [selectedEstadoProducto, setSelectedEstadoProducto] = useState<'activos' | 'inactivos' | 'todos'>('activos');
   const [sortBy, setSortBy] = useState('sku');
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('asc');
 
@@ -257,6 +261,7 @@ export default function VentasGestionPage() {
   const [selectedStockProd, setSelectedStockProd] = useState<ProductoItem | null>(null);
 
   const [deleteConfirmProd, setDeleteConfirmProd] = useState<ProductoItem | null>(null);
+  const [reactivarConfirmProd, setReactivarConfirmProd] = useState<ProductoItem | null>(null);
 
   // Inline Quick Price Editing Mode (keyed by prodId -> precioBase)
   const [isQuickPriceMode, setIsQuickPriceMode] = useState(false);
@@ -343,6 +348,7 @@ export default function VentasGestionPage() {
       if (selectedProveedor) params.set('proveedorId', selectedProveedor);
       if (selectedAlmacen) params.set('almacenId', selectedAlmacen);
       if (selectedEstadoStock) params.set('estadoStock', selectedEstadoStock);
+      if (selectedEstadoProducto !== 'activos') params.set('estado', selectedEstadoProducto);
 
       const res = await fetch(`/api/ventas/productos?${params.toString()}`);
       const data = await res.json();
@@ -360,7 +366,7 @@ export default function VentasGestionPage() {
     } finally {
       setLoading(false);
     }
-  }, [page, limit, debouncedSearch, selectedMarca, selectedFamilia, selectedSubFamilia, selectedProveedor, selectedAlmacen, selectedEstadoStock, sortBy, sortOrder]);
+  }, [page, limit, debouncedSearch, selectedMarca, selectedFamilia, selectedSubFamilia, selectedProveedor, selectedAlmacen, selectedEstadoStock, selectedEstadoProducto, sortBy, sortOrder]);
 
   useEffect(() => {
     loadProductos();
@@ -515,6 +521,26 @@ export default function VentasGestionPage() {
     }
   };
 
+  // Reactivar producto dado de baja
+  const handleReactivarProduct = async () => {
+    if (!reactivarConfirmProd) return;
+    try {
+      const res = await fetch(`/api/ventas/productos/${reactivarConfirmProd.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ activo: true }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Error al reactivar');
+
+      showToast(`Producto ${reactivarConfirmProd.sku} reactivado`, 'success');
+      setReactivarConfirmProd(null);
+      loadProductos();
+    } catch (err: any) {
+      showToast(err.message || 'Error al reactivar producto', 'error');
+    }
+  };
+
   // Active filters count
   const activeFiltersCount = [
     selectedMarca,
@@ -523,6 +549,7 @@ export default function VentasGestionPage() {
     selectedProveedor,
     selectedAlmacen,
     selectedEstadoStock,
+    selectedEstadoProducto !== 'activos' ? selectedEstadoProducto : '',
   ].filter(Boolean).length;
 
   const resetFilters = () => {
@@ -532,6 +559,7 @@ export default function VentasGestionPage() {
     setSelectedProveedor('');
     setSelectedAlmacen('');
     setSelectedEstadoStock('');
+    setSelectedEstadoProducto('activos');
     setSearchTerm('');
   };
 
@@ -946,6 +974,22 @@ export default function VentasGestionPage() {
               <option value="sobre_stock">Sobre Stock</option>
             </select>
 
+            {/* Estado del producto: activos / dados de baja */}
+            <select
+              value={selectedEstadoProducto}
+              onChange={(e) => {
+                setSelectedEstadoProducto(e.target.value as 'activos' | 'inactivos' | 'todos');
+                setPage(1);
+              }}
+              className="h-8 px-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-background text-xs font-medium max-w-[140px] truncate focus:outline-none focus:ring-1 focus:ring-primary"
+              title="Ver productos activos o dados de baja"
+              aria-label="Estado del producto"
+            >
+              <option value="activos">Activos</option>
+              <option value="inactivos">Dados de baja</option>
+              <option value="todos">Activos y de baja</option>
+            </select>
+
             {/* Reset Filters */}
             {activeFiltersCount > 0 && (
               <button
@@ -1235,13 +1279,37 @@ export default function VentasGestionPage() {
                       key={prod.id}
                       className={`hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors ${
                         pending ? 'bg-amber-50/40 dark:bg-amber-950/20' : ''
-                      }`}
+                      } ${prod.activo === false ? 'opacity-60' : ''}`}
                     >
                       {visibleColumns.map((col) => renderCell(col.key))}
 
                       {/* Acciones Directas */}
                       <td className="py-1.5 px-2 text-center whitespace-nowrap sticky right-0 bg-card shadow-sm">
                         <div className="flex items-center justify-center gap-0.5">
+                          {prod.activo === false ? (<>
+                          <Badge tone="danger">Dado de baja</Badge>
+                          <button
+                            onClick={() => {
+                              setSelectedHistorialProd(prod);
+                              setIsHistorialOpen(true);
+                            }}
+                            className="p-1 rounded-md text-muted-foreground hover:bg-muted transition-colors"
+                            title="Historial de Movimientos"
+                            aria-label={`Historial de ${prod.sku}`}
+                          >
+                            <History className="w-3.5 h-3.5" />
+                          </button>
+                          {gestionaCatalogo && (
+                          <button
+                            onClick={() => setReactivarConfirmProd(prod)}
+                            className="p-1 rounded-md text-success-600 dark:text-success-400 hover:bg-success-50 dark:hover:bg-success-900/20 transition-colors"
+                            title="Reactivar producto"
+                            aria-label={`Reactivar ${prod.sku}`}
+                          >
+                            <ArchiveRestore className="w-3.5 h-3.5" />
+                          </button>
+                          )}
+                          </>) : (<>
                           <button
                             onClick={() => {
                               setSelectedStockProd(prod);
@@ -1284,6 +1352,7 @@ export default function VentasGestionPage() {
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
+                          </>)}
                           </>)}
                         </div>
                       </td>
@@ -1402,6 +1471,17 @@ export default function VentasGestionPage() {
         message={`¿Está seguro de que desea dar de baja el producto "${deleteConfirmProd?.descripcion}" (SKU: ${deleteConfirmProd?.sku})? Para preservar la integridad histórica, el producto será desactivado (baja lógica) sin eliminar registros anteriores.`}
         confirmLabel="Confirmar Baja"
         variant="danger"
+      />
+
+      {/* Reactivación de producto dado de baja */}
+      <ConfirmDialog
+        isOpen={!!reactivarConfirmProd}
+        onCancel={() => setReactivarConfirmProd(null)}
+        onConfirm={handleReactivarProduct}
+        title="Reactivar producto"
+        message={`¿Reactivar "${reactivarConfirmProd?.descripcion}" (SKU: ${reactivarConfirmProd?.sku})? Vuelve a aparecer en el listado, en el Punto de Venta y en los selectores. Conserva sus precios, stock e historial.`}
+        confirmLabel="Reactivar"
+        variant="info"
       />
     </div>
   );

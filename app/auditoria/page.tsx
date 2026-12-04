@@ -121,6 +121,7 @@ const ENTITY_LABELS: Record<string, string> = {
     MANO_OBRA_CATEGORIA: 'Categoría de mano de obra',
     PROYECTO_TAREA: 'Tarea de proyecto',
     PROYECTO_ASIGNACION: 'Equipo del proyecto',
+    VENTAS_PRODUCTO: 'Producto de ventas',
 };
 
 const ACTION_LABELS: Record<string, string> = {
@@ -271,6 +272,7 @@ export default function AuditPage() {
                         <option value="RIESGO">Riesgos</option>
                         <option value="OBJETIVO">Objetivos</option>
                         <option value="OPORTUNIDAD">Oportunidades</option>
+                        <option value="VENTAS_PRODUCTO">Productos de ventas</option>
                     </select>
                     <select 
                         value={filterAction}
@@ -402,6 +404,7 @@ function buildSummary(log: any): string {
         else if (val.nombreCompleto) entityName = val.nombreCompleto;
         else if (val.codigoProyecto) entityName = val.codigoProyecto;
         else if (val.description) entityName = val.description;
+        else if (val.descripcion) entityName = val.sku ? `${val.sku} · ${val.descripcion}` : val.descripcion;
     }
 
     switch (log.action) {
