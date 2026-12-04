@@ -161,7 +161,7 @@ export default function ControlHorarioPage() {
         if (!allowed) return;
         registerCommand({
             id: 'control-horario-informe',
-            label: 'Imprimir informe de control horario',
+            label: 'Informe de control horario (PDF o Excel)',
             category: 'Contextual',
             action: () => latest.current.abrirInforme(),
         });
@@ -197,7 +197,7 @@ export default function ControlHorarioPage() {
                 icon={<ClipboardCheck />}
                 actions={[
                     { id: 'actualizar', label: 'Actualizar', icon: <RefreshCw />, onClick: load, variant: 'outline', hideLabelOnMobile: true },
-                    { id: 'informe', label: 'Imprimir informe', icon: <Printer />, onClick: () => setInformeOpen(true), variant: 'primary', disabled: loading || rows.length === 0 },
+                    { id: 'informe', label: 'Informe PDF / Excel', icon: <Printer />, onClick: () => setInformeOpen(true), variant: 'primary', disabled: loading || rows.length === 0 },
                 ]}
             />
 
