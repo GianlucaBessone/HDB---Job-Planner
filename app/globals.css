@@ -411,7 +411,7 @@
 
   /* Superficies */
   .surface { @apply bg-card text-card-foreground border border-border rounded-2xl; }
-  .surface-header { @apply flex items-center justify-between gap-3 px-4 py-3 border-b border-border; }
+  .surface-header { @apply flex flex-wrap items-center justify-between gap-3 px-4 py-3 border-b border-border; }
   .surface-title { @apply text-heading text-slate-900 dark:text-slate-100; }
 
   /* Etiqueta de sección / metadato */

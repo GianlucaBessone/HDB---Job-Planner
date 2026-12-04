@@ -3,7 +3,7 @@
 import { use, useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { ArrowRight, ClipboardCheck, Copy, ExternalLink, FileSignature, LayoutGrid, QrCode, Wallet } from 'lucide-react';
+import { ArrowLeft, ArrowRight, ClipboardCheck, Copy, ExternalLink, FileSignature, LayoutGrid, QrCode, Wallet } from 'lucide-react';
 import ModuleHeader from '@/components/ModuleHeader';
 import type { ModuleAction } from '@/components/ModuleHeader';
 import { Badge, Dialog, EmptyState, ErrorState, LoadingState, Panel, Stat } from '@/components/ui';
@@ -189,7 +189,7 @@ export default function FichaProyectoPage({ params }: { params: Promise<{ id: st
     ];
 
     const acciones: ModuleAction[] = [];
-    if (veLista) acciones.push({ id: 'lista', label: 'Volver a la lista', variant: 'ghost', onClick: () => router.push('/projects'), hideLabelOnMobile: true });
+    if (veLista) acciones.push({ id: 'lista', label: 'Volver a la lista', icon: <ArrowLeft />, variant: 'ghost', onClick: () => router.push('/projects'), hideLabelOnMobile: true });
     if (puede('proyectos.costos')) acciones.push({ id: 'costos', label: 'Costos', icon: <Wallet />, variant: 'outline', onClick: () => setVerCostos('costo') });
     if (gestiona) acciones.push({ id: 'editar', label: 'Editar', variant: 'outline', onClick: () => router.push(`/projects?editar=${proyecto.id}`) });
 

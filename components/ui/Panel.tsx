@@ -30,11 +30,11 @@ export function Panel({
         <Tag className={cn('surface overflow-hidden', className)}>
             {(title || actions) && (
                 <header className="surface-header">
-                    <div className="min-w-0">
+                    <div className="min-w-0 flex-1 basis-56">
                         {title && <h2 className="surface-title truncate">{title}</h2>}
                         {description && <p className="text-caption text-slate-500 dark:text-slate-400 mt-0.5">{description}</p>}
                     </div>
-                    {actions && <div className="flex items-center gap-2 shrink-0">{actions}</div>}
+                    {actions && <div className="flex flex-wrap items-center gap-2 max-w-full">{actions}</div>}
                 </header>
             )}
             <div className={cn(padded && 'p-4', bodyClassName)}>{children}</div>

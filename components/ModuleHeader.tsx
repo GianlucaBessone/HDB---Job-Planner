@@ -118,11 +118,11 @@ export default function ModuleHeader({
                                 onClick={action.onClick}
                                 disabled={action.disabled}
                                 className={cn('btn', ACTION_CLASS[action.variant || 'ghost'])}
-                                aria-label={action.hideLabelOnMobile ? action.label : undefined}
-                                title={action.hideLabelOnMobile ? action.label : undefined}
+                                aria-label={action.hideLabelOnMobile && action.icon ? action.label : undefined}
+                                title={action.hideLabelOnMobile && action.icon ? action.label : undefined}
                             >
                                 {action.icon}
-                                <span className={action.hideLabelOnMobile ? 'hidden md:inline' : ''}>{action.label}</span>
+                                <span className={action.hideLabelOnMobile && action.icon ? 'hidden md:inline' : ''}>{action.label}</span>
                             </button>
                         ))}
                     </div>
