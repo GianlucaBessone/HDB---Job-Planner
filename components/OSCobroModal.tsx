@@ -458,8 +458,6 @@ export default function OSCobroModal({ os, onClose, onSaveSuccess }: { os: any, 
                                     </div>
                                 </div>
                             </div>
-                            
-// ... existing code ...
 
                             <div className="bg-slate-900 p-6">
                                 <p className="text-xs text-slate-400 dark:text-slate-500 uppercase tracking-wider font-semibold mb-1">Total a Cobrar</p>
