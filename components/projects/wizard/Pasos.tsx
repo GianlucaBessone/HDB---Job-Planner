@@ -16,6 +16,7 @@ import {
 } from './estado';
 import { sumarDias } from '@/lib/presupuestosServicio/calculos';
 
+import { coincideBusqueda } from '@/lib/busqueda';
 type Set = (patch: Partial<WizardState> | ((s: WizardState) => Partial<WizardState>)) => void;
 
 export interface Catalogos {
@@ -443,12 +444,32 @@ export function PasoFechasEquipo({ s, set, errores }: { s: WizardState; set: Set
     const operadores = useMemo(() => {
         const ops = (disp?.operadores || []).map((o) => ({ ...o, conflictosRango: (disp?.dias || []).filter((d) => enRango(d) && o.celdas[d]?.tipo !== 'libre').length }));
         return ops
-            .filter((o) => !q || o.nombre.toLowerCase().includes(q.toLowerCase()))
+            .filter((o) => coincideBusqueda(`${o.nombre} ${o.etiquetas?.join(' ') || ''} ${o.role || ''}`, q))
             .filter((o) => filtro === 'todos' || s.operadores.includes(o.id) || (o.conflictosRango === 0 && !o.enVacaciones))
             .sort((a, b) => Number(s.operadores.includes(b.id)) - Number(s.operadores.includes(a.id)) || a.conflictosRango - b.conflictosRango || a.nombre.localeCompare(b.nombre));
     }, [disp, filtro, q, s.operadores, s.fechaInicio, s.fechaFin]); // eslint-disable-line react-hooks/exhaustive-deps
 
     const toggle = (id: string) => set((p) => ({ operadores: p.operadores.includes(id) ? p.operadores.filter((x) => x !== id) : [...p.operadores, id] }));
+
+    // Flechas en el buscador para recorrer los operadores filtrados; Enter marca o desmarca el resaltado
+    const [resaltado, setResaltado] = useState<string | null>(null);
+    useEffect(() => setResaltado(q.trim() ? operadores[0]?.id ?? null : null), [q]); // eslint-disable-line react-hooks/exhaustive-deps
+    useEffect(() => {
+        if (resaltado) document.querySelectorAll(`[data-op-id="${resaltado}"]`).forEach((el) => el.scrollIntoView({ block: 'nearest' }));
+    }, [resaltado]);
+    const teclasBuscador = (e: React.KeyboardEvent<HTMLInputElement>) => {
+        if (operadores.length === 0) return;
+        const i = operadores.findIndex((o) => o.id === resaltado);
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+            e.preventDefault();
+            const n = operadores.length;
+            const sig = i < 0 ? (e.key === 'ArrowDown' ? 0 : n - 1) : (i + (e.key === 'ArrowDown' ? 1 : -1) + n) % n;
+            setResaltado(operadores[sig].id);
+        } else if (e.key === 'Enter' && resaltado && i >= 0) {
+            e.preventDefault();
+            toggle(resaltado);
+        }
+    };
     const diasRango = diasDelRango(s);
     const horasDia = num(s.horasDia) || 8;
     const ocupadas = (disp?.operadores || []).filter((o) => s.operadores.includes(o.id)).reduce((a, o) => a + (disp?.dias || []).filter(enRango).reduce((b: number, d: string) => b + Math.min(horasDia, o.celdas[d]?.tipo === 'viaje' ? horasDia : o.celdas[d]?.horas || 0), 0), 0);
@@ -501,7 +522,7 @@ export function PasoFechasEquipo({ s, set, errores }: { s: WizardState; set: Set
                 actions={
                     <div className="flex flex-wrap gap-2 items-center">
                         <SegmentedControl label="Filtro de operadores" value={filtro} onChange={(v) => setFiltro(v as 'disponibles' | 'todos')} options={[{ value: 'disponibles', label: 'Disponibles' }, { value: 'todos', label: 'Todos' }]} />
-                        <label className="relative"><span className="sr-only">Buscar operador</span><input className="input h-8 w-44" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar operador…" /></label>
+                        <label className="relative"><span className="sr-only">Buscar operador</span><input className="input h-8 w-44" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={teclasBuscador} placeholder="Buscar operador…" /></label>
                     </div>
                 }
                 bodyClassName="p-0"
@@ -533,7 +554,7 @@ export function PasoFechasEquipo({ s, set, errores }: { s: WizardState; set: Set
                                     {operadores.map((o) => {
                                         const sel = s.operadores.includes(o.id);
                                         return (
-                                            <tr key={o.id}>
+                                            <tr key={o.id} data-op-id={o.id} className={cn(resaltado === o.id && 'bg-primary/10')}>
                                                 <td className="!pl-4">
                                                     <label className="flex items-center gap-2 cursor-pointer">
                                                         <input type="checkbox" className="w-4 h-4" checked={sel} onChange={() => toggle(o.id)} />
@@ -561,7 +582,7 @@ export function PasoFechasEquipo({ s, set, errores }: { s: WizardState; set: Set
                         </div>
                         <ul className="md:hidden divide-y divide-border">
                             {operadores.map((o) => (
-                                <li key={o.id}>
+                                <li key={o.id} data-op-id={o.id} className={cn(resaltado === o.id && 'bg-primary/10')}>
                                     <label className="flex items-center gap-3 px-4 py-3 min-h-[44px] cursor-pointer">
                                         <input type="checkbox" className="w-5 h-5" checked={s.operadores.includes(o.id)} onChange={() => toggle(o.id)} />
                                         <span className="flex-1"><span className="font-medium">{o.nombre}</span><span className="block text-xs text-slate-500 dark:text-slate-400">{o.conflictosRango ? `${o.conflictosRango} de ${diasRango} días ocupado` : `Libre los ${diasRango} días`}</span></span>

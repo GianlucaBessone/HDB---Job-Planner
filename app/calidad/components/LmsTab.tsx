@@ -34,6 +34,7 @@ import { format } from "date-fns";
 import { es } from "date-fns/locale";
 import { showToast } from "@/components/Toast";
 
+import PersonaSelect from '@/components/ui/PersonaSelect';
 let cachedLmsTrainings: any[] | null = null;
 let cachedLmsCerts: any[] | null = null;
 
@@ -1545,20 +1546,7 @@ export default function LmsTab({ user }: { user: any }) {
                 <label className="block mb-1.5 text-[13px] font-medium text-slate-700 dark:text-slate-200">
                   Asignar al Técnico / Operador *
                 </label>
-                <select
-                  value={aiData.operatorId}
-                  onChange={(e) =>
-                    setAiData({ ...aiData, operatorId: e.target.value })
-                  }
-                  className="w-full bg-card text-foreground border border-slate-200 dark:border-slate-700 rounded-xl px-4 h-[44px] text-sm font-bold focus:ring-2 focus:ring-indigo-500 outline-none"
-                >
-                  <option value="">Seleccione un técnico...</option>
-                  {operators.map((op) => (
-                    <option key={op.id} value={op.id}>
-                      {op.nombreCompleto}
-                    </option>
-                  ))}
-                </select>
+                <PersonaSelect aria-label="Técnico u operador" personas={operators} value={aiData.operatorId} onChange={(id) => setAiData({ ...aiData, operatorId: id })} placeholder="Seleccione un técnico..." />
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

@@ -44,6 +44,8 @@ import { useModalScroll } from "@/lib/useModalScroll";
 import { QRCodeSVG } from "qrcode.react";
 import { renderToString } from "react-dom/server";
 
+import PersonaSelect from '@/components/ui/PersonaSelect';
+import OperatorMultiSelect from '@/components/OperatorMultiSelect';
 // Module-level caches to speed up modal opens across the app session
 let cachedOperators: any[] | null = null;
 let cachedAllDocs: any[] | null = null;
@@ -126,7 +128,6 @@ export default function DocumentDetailModal({
   const [editValidezMeses, setEditValidezMeses] = useState("");
   const [editTags, setEditTags] = useState<string[]>([]);
   const [editOperatorIds, setEditOperatorIds] = useState<string[]>([]);
-  const [opSearchQuery, setOpSearchQuery] = useState("");
   const [savingReqs, setSavingReqs] = useState(false);
 
   // Version Control Modal State
@@ -1648,47 +1649,13 @@ export default function DocumentDetailModal({
                       <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
                         Revisado Por
                       </label>
-                      <select
-                        value={newRevisadorId}
-                        onChange={(e) => setNewRevisadorId(e.target.value)}
-                        className="w-full bg-card text-foreground border border-slate-200 dark:border-slate-700 rounded-xl px-4 py-2 text-xs font-bold focus:border-indigo-500 outline-none"
-                      >
-                        <option value="">(Sin asignar)</option>
-                        {operators
-                          .filter((op) =>
-                            ["supervisor", "admin", "qa"].includes(
-                              (op.role || "").toLowerCase(),
-                            ),
-                          )
-                          .map((op) => (
-                            <option key={op.id} value={op.id}>
-                              {op.nombreCompleto || op.nombre}
-                            </option>
-                          ))}
-                      </select>
+                      <PersonaSelect aria-label="Revisado por" personas={(operators || []).filter(op => ['supervisor', 'admin', 'qa'].includes((op.role || '').toLowerCase())).map(op => ({ ...op, nombreCompleto: op.nombreCompleto || op.nombre }))} value={newRevisadorId} onChange={setNewRevisadorId} placeholder="(Sin asignar)" size="md" />
                     </div>
                     <div>
                       <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
                         Aprobado Por
                       </label>
-                      <select
-                        value={newAprobadorId}
-                        onChange={(e) => setNewAprobadorId(e.target.value)}
-                        className="w-full bg-card text-foreground border border-slate-200 dark:border-slate-700 rounded-xl px-4 py-2 text-xs font-bold focus:border-indigo-500 outline-none"
-                      >
-                        <option value="">(Sin asignar)</option>
-                        {operators
-                          .filter((op) =>
-                            ["supervisor", "admin", "qa"].includes(
-                              (op.role || "").toLowerCase(),
-                            ),
-                          )
-                          .map((op) => (
-                            <option key={op.id} value={op.id}>
-                              {op.nombreCompleto || op.nombre}
-                            </option>
-                          ))}
-                      </select>
+                      <PersonaSelect aria-label="Aprobado por" personas={(operators || []).filter(op => ['supervisor', 'admin', 'qa'].includes((op.role || '').toLowerCase())).map(op => ({ ...op, nombreCompleto: op.nombreCompleto || op.nombre }))} value={newAprobadorId} onChange={setNewAprobadorId} placeholder="(Sin asignar)" size="md" />
                     </div>
                   </div>
 
@@ -3081,75 +3048,12 @@ export default function DocumentDetailModal({
                           Operadores Afectados Directamente (Sin etiquetas requeridas)
                         </label>
                         
-                        {/* Selected operators as badges */}
-                        <div className="flex flex-wrap gap-1.5">
-                          {editOperatorIds.map((opId) => {
-                            const op = operators.find((o) => o.id === opId);
-                            if (!op) return null;
-                            return (
-                              <span
-                                key={opId}
-                                className="inline-flex items-center gap-1 bg-indigo-50 text-indigo-700 dark:bg-indigo-900/30 dark:text-indigo-300 px-2 py-1 rounded-lg text-xs font-bold border border-indigo-100 dark:border-indigo-800"
-                              >
-                                {op.nombreCompleto || op.nombre}
-                                <button
-                                  type="button"
-                                  onClick={() => setEditOperatorIds(editOperatorIds.filter((id) => id !== opId))}
-                                  className="hover:text-red-500 text-slate-400 font-bold ml-0.5 text-xs leading-none"
-                                >
-                                  &times;
-                                </button>
-                              </span>
-                            );
-                          })}
-                          {editOperatorIds.length === 0 && (
-                            <span className="text-xs text-slate-400 italic">Ningún operador seleccionado directamente</span>
-                          )}
-                        </div>
-
-                        {/* Search and add operators */}
-                        <div className="relative">
-                          <input
-                            type="text"
-                            placeholder="Buscar operador para agregar..."
-                            value={opSearchQuery}
-                            onChange={(e) => setOpSearchQuery(e.target.value)}
-                            className="w-full bg-card text-foreground border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-1.5 text-xs font-bold focus:border-indigo-500 outline-none"
-                          />
-                          {opSearchQuery.trim() && (
-                            <div className="absolute z-10 w-full mt-1 bg-popover text-popover-foreground border border-slate-200 dark:border-slate-700 rounded-xl shadow-lg max-h-48 overflow-y-auto p-1.5 space-y-1">
-                              {operators
-                                .filter((op) => {
-                                  const name = (op.nombreCompleto || op.nombre || "").toLowerCase();
-                                  const query = opSearchQuery.toLowerCase();
-                                  return name.includes(query) && !editOperatorIds.includes(op.id);
-                                })
-                                .map((op) => (
-                                  <button
-                                    key={op.id}
-                                    type="button"
-                                    onClick={() => {
-                                      setEditOperatorIds([...editOperatorIds, op.id]);
-                                      setOpSearchQuery("");
-                                    }}
-                                    className="w-full text-left px-3 py-1.5 text-xs rounded-lg hover:bg-muted text-muted-foreground transition-colors font-bold flex items-center justify-between"
-                                  >
-                                    <span>{op.nombreCompleto || op.nombre}</span>
-                                    <span className="text-[11px] uppercase px-1.5 py-0.5 bg-slate-100 dark:bg-slate-800 text-slate-500 rounded font-normal">
-                                      {op.role || "operador"}
-                                    </span>
-                                  </button>
-                                ))}
-                              {operators.filter((op) => {
-                                const name = (op.nombreCompleto || op.nombre || "").toLowerCase();
-                                const query = opSearchQuery.toLowerCase();
-                                return name.includes(query) && !editOperatorIds.includes(op.id);
-                              }).length === 0 && (
-                                <p className="text-[11px] text-slate-400 p-2 italic text-center">No se encontraron operadores disponibles</p>
-                              )}
-                            </div>
-                          )}
-                        </div>
+                        <OperatorMultiSelect
+                          operators={operators.map((op: any) => ({ ...op, nombreCompleto: op.nombreCompleto || op.nombre }))}
+                          selectedIds={editOperatorIds}
+                          onChange={setEditOperatorIds}
+                          placeholder="Buscar operador para agregar..."
+                        />
                       </div>
 
                       <div className="flex justify-end pt-2 border-t border-slate-100 dark:border-slate-700/50">

@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, History, MinusCircle, Package, PlusCircle, Search, Share2, ShieldCheck } from 'lucide-react';
-import { Dialog, EmptyState, Input, Panel, SegmentedControl, Select, Textarea } from '@/components/ui';
+import { Dialog, EmptyState, Input, Panel, PersonaSelect, SegmentedControl, Textarea } from '@/components/ui';
 import SignatureButton from '@/components/SignatureButton';
 import { showToast } from '@/components/Toast';
 import { safeApiRequest } from '@/lib/offline';
@@ -346,10 +346,7 @@ function DialogoDelegar({ proyecto, usuario, material, materialesConSaldo, perso
             }
         >
             <div className="space-y-4">
-                <Select label="Delegar a" value={destinoId} onChange={e => setDestinoId(e.target.value)} required>
-                    <option value="">Elegí una persona</option>
-                    {personas.map(p => <option key={p.id} value={p.id}>{p.nombreCompleto}</option>)}
-                </Select>
+                <PersonaSelect label="Delegar a" personas={personas} value={destinoId} onChange={setDestinoId} placeholder="Elegí una persona" required />
                 {material && (
                     <Input label={`Cantidad (${material.unidad})`} hint={`Máximo: ${maximo}`} inputMode="decimal" value={cantidad} onChange={e => setCantidad(e.target.value)} required />
                 )}

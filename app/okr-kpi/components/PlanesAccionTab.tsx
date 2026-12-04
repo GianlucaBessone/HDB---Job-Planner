@@ -3,6 +3,7 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import { Plus, ClipboardCheck, Edit2, X, Clock, CheckCircle2, AlertCircle } from 'lucide-react';
 
+import PersonaSelect from '@/components/ui/PersonaSelect';
 export default function PlanesAccionTab({ user, isActive = true }: { user: any; isActive?: boolean }) {
     const [planes, setPlanes] = useState<any[]>([]);
     const [operators, setOperators] = useState<any[]>([]);
@@ -146,10 +147,7 @@ function PlanFormModal({ plan, operators, onClose, onSave }: any) {
                     <div className="grid grid-cols-2 gap-4">
                         <div>
                             <label className="block mb-1 text-[13px] font-medium text-slate-700 dark:text-slate-200">Responsable</label>
-                            <select value={form.responsableId} onChange={e => setForm(p => ({ ...p, responsableId: e.target.value }))} className="w-full h-10 px-3 border border-slate-200 dark:border-slate-600 rounded-lg text-sm bg-card text-slate-800 dark:text-slate-100 outline-none">
-                                <option value="">Seleccionar...</option>
-                                {operators.map((op: any) => <option key={op.id} value={op.id}>{op.nombreCompleto}</option>)}
-                            </select>
+                            <PersonaSelect aria-label="Responsable" personas={operators} value={form.responsableId} onChange={id => setForm(p => ({ ...p, responsableId: id }))} placeholder="Seleccionar..." />
                         </div>
                         <div>
                             <label className="block mb-1 text-[13px] font-medium text-slate-700 dark:text-slate-200">Estado</label>

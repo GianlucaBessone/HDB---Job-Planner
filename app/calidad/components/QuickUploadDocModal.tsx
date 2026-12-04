@@ -18,6 +18,7 @@ import { safeApiRequest } from '@/lib/offline';
 import { showToast } from '@/components/Toast';
 import { useModalScroll } from '@/lib/useModalScroll';
 
+import PersonaSelect from '@/components/ui/PersonaSelect';
 interface ModuleItem {
     id: string;
     codigo: string;
@@ -437,21 +438,7 @@ export default function QuickUploadDocModal({
                                 <UserCheck className="w-3.5 h-3.5 text-primary" />
                                 <span>Revisado Por (Supervisor/QA) <span className="text-rose-500">*</span></span>
                             </label>
-                            <select
-                                required
-                                value={revisadorId}
-                                onChange={e => setRevisadorId(e.target.value)}
-                                className="w-full bg-card text-foreground border border-slate-200 dark:border-slate-700 rounded-xl px-4 h-[46px] text-sm font-bold focus:border-indigo-500 outline-none"
-                            >
-                                <option value="">(Seleccionar revisor...)</option>
-                                {operators
-                                    .filter(op => ['supervisor', 'admin', 'qa'].includes((op.role || '').toLowerCase()))
-                                    .map(op => (
-                                        <option key={op.id} value={op.id}>
-                                            {op.nombreCompleto || op.nombre}
-                                        </option>
-                                    ))}
-                            </select>
+                            <PersonaSelect aria-label="Revisado por" personas={(operators || []).filter(op => ['supervisor', 'admin', 'qa'].includes((op.role || '').toLowerCase())).map(op => ({ ...op, nombreCompleto: op.nombreCompleto || op.nombre }))} value={revisadorId} onChange={setRevisadorId} placeholder="(Seleccionar revisor...)" />
                         </div>
 
                         <div>
@@ -459,20 +446,7 @@ export default function QuickUploadDocModal({
                                 <ShieldCheck className="w-3.5 h-3.5 text-primary" />
                                 <span>Aprobado Por (QA/Gerente) <span className="text-rose-500">*</span></span>
                             </label>
-                            <select
-                                required
-                                value={aprobadorId}
-                                onChange={e => setAprobadorId(e.target.value)}
-                                className="w-full bg-card text-foreground border border-slate-200 dark:border-slate-700 rounded-xl px-4 h-[46px] text-sm font-bold focus:border-indigo-500 outline-none"
-                            >
-                                {operators
-                                    .filter(op => (op.nombreCompleto || '').toLowerCase().includes('bassignana') || ['supervisor', 'admin', 'qa'].includes((op.role || '').toLowerCase()))
-                                    .map(op => (
-                                        <option key={op.id} value={op.id}>
-                                            {op.nombreCompleto || op.nombre}
-                                        </option>
-                                    ))}
-                            </select>
+                            <PersonaSelect aria-label="Aprobado por" personas={(operators || []).filter(op => (op.nombreCompleto || '').toLowerCase().includes('bassignana') || ['supervisor', 'admin', 'qa'].includes((op.role || '').toLowerCase())).map(op => ({ ...op, nombreCompleto: op.nombreCompleto || op.nombre }))} value={aprobadorId} onChange={setAprobadorId} placeholder="(Seleccionar aprobador...)" />
                         </div>
                     </div>
 

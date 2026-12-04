@@ -16,6 +16,7 @@ import { showToast } from '@/components/Toast';
 import VisualBuilder from './VisualBuilder';
 import { construirSQLDesdeVisual, DefinicionVisual } from '@/lib/datasetEngine';
 
+import PersonaSelect from '@/components/ui/PersonaSelect';
 // Business templates for HDB Job Planner
 const TEMPLATES_HDB = [
     {
@@ -1079,16 +1080,7 @@ export default function DatasetFormModal({ dataset, operators, onClose, onSave }
                         
                         <div>
                             <label className="block text-[11px] font-bold text-slate-500 mb-1">Responsable</label>
-                            <select 
-                                value={form.responsableId} 
-                                onChange={e => setForm(p => ({ ...p, responsableId: e.target.value }))} 
-                                className="w-full h-8 px-2 border border-slate-200 dark:border-slate-700 rounded-lg text-xs bg-card text-slate-800 dark:text-slate-200 outline-none focus:border-indigo-500"
-                            >
-                                <option value="">Sin responsable asignado</option>
-                                {operators?.map((op: any) => (
-                                    <option key={op.id} value={op.id}>{op.nombreCompleto}</option>
-                                ))}
-                            </select>
+                            <PersonaSelect aria-label="Responsable" personas={operators} value={form.responsableId} onChange={id => setForm(p => ({ ...p, responsableId: id }))} placeholder="Sin responsable asignado" size="sm" />
                         </div>
                         
                         <div className="grid grid-cols-2 gap-2.5">

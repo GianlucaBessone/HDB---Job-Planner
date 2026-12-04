@@ -8,6 +8,7 @@ import { safeApiRequest } from '@/lib/offline';
 import { showToast } from '@/components/Toast';
 import SignatureButton from '@/components/SignatureButton';
 
+import PersonaSelect from '@/components/ui/PersonaSelect';
 export default function InformeFormPage({ params: paramsPromise }: { params: Promise<{ id: string }> }) {
   const params = use(paramsPromise);
     const router = useRouter();
@@ -409,14 +410,7 @@ export default function InformeFormPage({ params: paramsPromise }: { params: Pro
                     </div>
                     <div className="space-y-1">
                         <label className="text-[13px] font-medium text-slate-700 dark:text-slate-200">Responsable</label>
-                        <select 
-                            disabled={isReadOnly}
-                            className="w-full bg-card border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-primary/20 outline-none"
-                            value={headerData.responsableId} onChange={e => setHeaderData({...headerData, responsableId: e.target.value})}
-                        >
-                            <option value="">Seleccionar...</option>
-                            {operators.map(o => <option key={o.id} value={o.id}>{o.nombreCompleto}</option>)}
-                        </select>
+                        <PersonaSelect aria-label="Responsable" personas={operators} value={headerData.responsableId} onChange={id => setHeaderData({...headerData, responsableId: id})} placeholder="Seleccionar..." disabled={isReadOnly} />
                     </div>
                     <div className="space-y-1">
                         <label className="text-[13px] font-medium text-slate-700 dark:text-slate-200">Planta</label>

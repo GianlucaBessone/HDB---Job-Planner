@@ -10,6 +10,7 @@ import { ATAJOS_VENCIMIENTO, fechaAtajo, type AtajoVencimiento } from '@/lib/tar
 import PrioridadSlider from './PrioridadSlider';
 import type { OperadorOpcion, Tarea } from './tipos';
 
+import PersonaSelect from '@/components/ui/PersonaSelect';
 export interface BorradorTarea {
     titulo: string;
     prioridad: string;
@@ -110,18 +111,12 @@ export default function QuickAddTarea({
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
                 <PrioridadSlider value={prioridad} onChange={setPrioridad} compact />
 
-                <label className="flex items-center gap-1.5 min-w-0">
+                <div className="flex items-center gap-1.5 min-w-0">
                     <UserRound className="w-4 h-4 text-muted-foreground shrink-0" aria-hidden="true" />
-                    <span className="sr-only">Responsable</span>
-                    <select
-                        value={responsableId}
-                        onChange={e => setResponsableId(e.target.value)}
-                        className="input h-8 py-0 text-sm w-44"
-                    >
-                        <option value="">Sin responsable</option>
-                        {operators.map(o => <option key={o.id} value={o.id}>{o.nombreCompleto}</option>)}
-                    </select>
-                </label>
+                    <div className="w-44">
+                        <PersonaSelect aria-label="Responsable" personas={operators} value={responsableId} onChange={setResponsableId} placeholder="Sin responsable" size="sm" />
+                    </div>
+                </div>
 
                 <div className="flex items-center gap-1 flex-wrap" role="group" aria-label="Vencimiento">
                     <CalendarClock className="w-4 h-4 text-muted-foreground shrink-0 mr-0.5" aria-hidden="true" />
