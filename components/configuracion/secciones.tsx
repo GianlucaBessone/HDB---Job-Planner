@@ -662,6 +662,7 @@ export function SystemSection() {
                 companyGeofenceLng: setting.companyGeofenceLng,
                 companyGeofenceRadius: setting.companyGeofenceRadius,
                 companyQrToken: setting.companyQrToken,
+                fichajeHabilitado: !!(setting as any).fichajeHabilitado,
                 daysWithoutHoursThreshold: setting.daysWithoutHoursThreshold
             };
 
@@ -854,7 +855,7 @@ export function SystemSection() {
                                 try {
                                     const currentRes = await safeApiRequest('/api/config/system');
                                     const currentData = await currentRes.json();
-                                    await safeApiRequest('/api/config/system', {
+                                    const res = await safeApiRequest('/api/config/system', {
                                         method: 'PUT',
                                         headers: { 'Content-Type': 'application/json' },
                                         body: JSON.stringify({
@@ -866,6 +867,11 @@ export function SystemSection() {
                                             companyQrToken: setting.companyQrToken,
                                         })
                                     });
+                                    if (!res.ok) {
+                                        const err = await res.json().catch(() => ({}));
+                                        showToast(err.error || 'No se pudo guardar el fichaje de la empresa.', 'error');
+                                        return;
+                                    }
                                     showToast('Configuración de fichaje de la empresa guardada correctamente.', 'success');
                                 } catch (e) {
                                     showToast('Error al guardar configuración de fichaje.', 'error');

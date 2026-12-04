@@ -62,6 +62,7 @@ export async function PUT(req: Request) {
                 companyGeofenceRadius: body.companyGeofenceRadius !== undefined ? parseFloat(body.companyGeofenceRadius) : null,
                 companyQrToken: body.companyQrToken || '',
                 daysWithoutHoursThreshold: body.daysWithoutHoursThreshold !== undefined ? parseInt(body.daysWithoutHoursThreshold) : 5,
+                fichajeHabilitado: body.fichajeHabilitado === true,
             },
             update: {
                 dailyReminderEnabled: body.dailyReminderEnabled,
@@ -72,6 +73,8 @@ export async function PUT(req: Request) {
                 companyGeofenceRadius: body.companyGeofenceRadius !== undefined ? parseFloat(body.companyGeofenceRadius) : undefined,
                 companyQrToken: body.companyQrToken !== undefined ? body.companyQrToken : undefined,
                 daysWithoutHoursThreshold: body.daysWithoutHoursThreshold !== undefined ? parseInt(body.daysWithoutHoursThreshold) : undefined,
+                // Fichaje en base / empresa: antes no se guardaba y el interruptor volvía a quedar apagado
+                fichajeHabilitado: typeof body.fichajeHabilitado === 'boolean' ? body.fichajeHabilitado : undefined,
             }
         });
 
