@@ -61,11 +61,11 @@ export async function GET(req: NextRequest) {
     const limit = Math.min(200, Math.max(1, parseInt(searchParams.get('limit') || '25', 10)));
     const sortBy = searchParams.get('sortBy') || 'sku';
     const sortOrder = (searchParams.get('sortOrder') || 'asc').toLowerCase() === 'desc' ? 'desc' : 'asc';
+    const estado = searchParams.get('estado') || 'activos'; // 'activos' | 'inactivos' | 'todos'
 
-    // Base WHERE
-    const where: any = {
-      activo: true,
-    };
+    // Base WHERE: por defecto solo activos; los dados de baja se ven con estado=inactivos|todos
+    const where: any =
+      estado === 'inactivos' ? { activo: false } : estado === 'todos' ? {} : { activo: true };
 
     if (categoriaId) where.categoriaId = categoriaId;
     if (marcaId) where.marcaId = marcaId;
@@ -178,6 +178,7 @@ export async function GET(req: NextRequest) {
         sku: p.sku,
         codigoBarras: p.codigoBarras,
         descripcion: p.descripcion,
+        activo: p.activo,
         categoria: p.categoria?.nombre || null,
         categoriaId: p.categoriaId,
         marca: p.marca?.nombre || null,

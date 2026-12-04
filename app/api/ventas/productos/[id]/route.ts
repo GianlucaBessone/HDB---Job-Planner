@@ -420,3 +420,74 @@ export async function DELETE(
     return NextResponse.json({ error: 'Error al eliminar producto', details: error.message }, { status: 500 });
   }
 }
+
+const reactivarSchema = z.object({
+  activo: z.literal(true),
+});
+
+/**
+ * PATCH /api/ventas/productos/{id}  Body: { activo: true }
+ * Reactiva un producto dado de baja (baja lógica). Vuelve al listado, al PDV y a los selectores.
+ */
+export async function PATCH(
+  req: NextRequest,
+  { params: paramsPromise }: { params: Promise<{ id: string }> }
+) {
+  const params = await paramsPromise;
+  try {
+    const acceso = await exigirAcceso(req, ['ventas.catalogo_gestionar'], 'No tenés permiso para modificar el catálogo comercial');
+    if (acceso instanceof NextResponse) return acceso;
+
+    reactivarSchema.parse(await req.json());
+
+    const { id } = params;
+    const userId = req.headers.get('x-user-id') || undefined;
+
+    const existing = await prisma.producto.findUnique({
+      where: { id },
+      select: { id: true, sku: true, descripcion: true, activo: true },
+    });
+
+    if (!existing) {
+      return NextResponse.json({ error: 'Producto no encontrado' }, { status: 404 });
+    }
+    if (existing.activo) {
+      return NextResponse.json({ error: 'El producto ya está activo' }, { status: 400 });
+    }
+
+    await prisma.$transaction([
+      prisma.producto.update({
+        where: { id },
+        data: { activo: true },
+      }),
+      prisma.productoHistorial.create({
+        data: {
+          productoId: id,
+          tipo: 'REACTIVACION',
+          campo: 'activo',
+          valorAnterior: 'false',
+          valorNuevo: 'true',
+          origen: 'REACTIVACION_PRODUCTO',
+          usuarioId: userId,
+        },
+      }),
+    ]);
+
+    await logAudit({
+      userId,
+      action: 'UPDATE',
+      entity: 'VENTAS_PRODUCTO',
+      entityId: id,
+      oldValue: { sku: existing.sku, descripcion: existing.descripcion, activo: false },
+      newValue: { sku: existing.sku, descripcion: existing.descripcion, activo: true },
+    });
+
+    return NextResponse.json({ success: true, message: 'Producto reactivado correctamente' });
+  } catch (error: any) {
+    if (error instanceof z.ZodError) {
+      return NextResponse.json({ error: 'Datos inválidos' }, { status: 400 });
+    }
+    console.error('Error reactivating producto:', error);
+    return NextResponse.json({ error: 'Error al reactivar producto', details: error.message }, { status: 500 });
+  }
+}
