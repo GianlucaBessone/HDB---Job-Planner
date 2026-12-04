@@ -20,6 +20,7 @@ import { showToast } from '@/components/Toast';
 import { createEppDelivery, getEppCatalog } from '@/lib/rrhh/eppCliente';
 import EppScannerModal from './EppScannerModal';
 
+import PersonaSelect from '@/components/ui/PersonaSelect';
 interface EppDeliveryModalProps {
     isOpen: boolean;
     onClose: () => void;
@@ -334,18 +335,7 @@ export default function EppDeliveryModal({
                                 </button>
                             </label>
 
-                            <select
-                                value={selectedOperatorId}
-                                onChange={(e) => setSelectedOperatorId(e.target.value)}
-                                className="w-full px-4 py-3 bg-card border border-slate-200 dark:border-slate-700 rounded-xl text-sm font-semibold text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                            >
-                                <option value="">-- Seleccione un operador --</option>
-                                {operadores.map(op => (
-                                    <option key={op.id} value={op.id}>
-                                        {op.nombreCompleto} (DNI: {op.dni || 'S/D'}) · {op.posicion || op.role}
-                                    </option>
-                                ))}
-                            </select>
+                            <PersonaSelect aria-label="Operador" personas={operadores} value={selectedOperatorId} onChange={setSelectedOperatorId} placeholder="-- Seleccione un operador --" detalle={op => `DNI: ${op.dni || 'S/D'} · ${op.posicion || op.role || ''}`} />
 
                             {selectedOp && (
                                 <div className="p-3 bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200/60 dark:border-emerald-800/40 rounded-xl flex items-center justify-between">

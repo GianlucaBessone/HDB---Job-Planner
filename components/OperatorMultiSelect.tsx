@@ -24,22 +24,31 @@ export default function OperatorMultiSelect({ operators, selectedIds, onChange, 
         return () => document.removeEventListener("mousedown", handleClickOutside);
     }, [wrapperRef]);
 
-    const normalize = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-    const filteredOperators = operators.filter(op => 
-        op.activo !== false && 
+    const normalize = (s: string) => (s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    // Cada palabra tiene que aparecer en el nombre o el puesto. Sin límite: la lista se desplaza.
+    const palabras = normalize(search.trim()).split(/\s+/).filter(Boolean);
+    const filteredOperators = operators.filter(op =>
+        op.activo !== false &&
         !selectedIds.includes(op.id) &&
-        normalize(op.nombreCompleto).includes(normalize(search))
-    ).slice(0, 5);
+        palabras.every(w => normalize(`${op.nombreCompleto} ${op.posicion || ''}`).includes(w))
+    );
+    const listRef = useRef<HTMLUListElement>(null);
+
+    // El primero filtrado queda resaltado: Enter lo agrega sin tocar las flechas
+    useEffect(() => {
+        setFocusedIndex(0);
+    }, [search]);
 
     useEffect(() => {
-        setFocusedIndex(-1);
-    }, [search]);
+        if (!isOpen || focusedIndex < 0) return;
+        const el = listRef.current?.children[focusedIndex] as HTMLElement | undefined;
+        el?.scrollIntoView({ block: 'nearest' });
+    }, [focusedIndex, isOpen]);
 
     const handleSelect = (id: string) => {
         onChange([...selectedIds, id]);
         setSearch('');
-        setIsOpen(false);
-        setFocusedIndex(-1);
+        setFocusedIndex(0);
     };
 
     const handleRemove = (id: string) => {
@@ -53,20 +62,22 @@ export default function OperatorMultiSelect({ operators, selectedIds, onChange, 
     const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
         if (e.key === 'Backspace' && search === '' && selectedIds.length > 0) {
             handleRemove(selectedIds[selectedIds.length - 1]);
-        } else if (isOpen && filteredOperators.length > 0) {
+        } else if (e.key === 'Escape') {
+            setIsOpen(false);
+        } else if (e.key === 'Tab') {
+            setIsOpen(false);
+        } else if (filteredOperators.length > 0 && (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Enter')) {
+            e.preventDefault();
+            if (!isOpen) {
+                setIsOpen(true);
+                return;
+            }
             if (e.key === 'ArrowDown') {
-                e.preventDefault();
-                setFocusedIndex(prev => prev < filteredOperators.length - 1 ? prev + 1 : prev);
+                setFocusedIndex(prev => (prev + 1) % filteredOperators.length);
             } else if (e.key === 'ArrowUp') {
-                e.preventDefault();
-                setFocusedIndex(prev => prev > 0 ? prev - 1 : 0);
-            } else if (e.key === 'Enter') {
-                e.preventDefault();
-                if (focusedIndex >= 0) {
-                    handleSelect(filteredOperators[focusedIndex].id);
-                } else if (filteredOperators.length === 1) {
-                    handleSelect(filteredOperators[0].id);
-                }
+                setFocusedIndex(prev => (prev - 1 + filteredOperators.length) % filteredOperators.length);
+            } else {
+                handleSelect(filteredOperators[Math.min(Math.max(focusedIndex, 0), filteredOperators.length - 1)].id);
             }
         }
     };
@@ -100,14 +111,18 @@ export default function OperatorMultiSelect({ operators, selectedIds, onChange, 
                 />
             </div>
 
-            {isOpen && search && (
+            {isOpen && (
                 <div className="absolute z-10 w-full mt-1 bg-card border rounded-md shadow-lg overflow-hidden">
                     {filteredOperators.length > 0 ? (
-                        <ul className="max-h-48 overflow-y-auto py-1">
+                        <ul ref={listRef} role="listbox" className="max-h-56 overflow-y-auto py-1">
                             {filteredOperators.map((op, index) => (
-                                <li 
+                                <li
                                     key={op.id}
+                                    role="option"
+                                    aria-selected={focusedIndex === index}
                                     className={`px-3 py-2 text-sm cursor-pointer ${focusedIndex === index ? 'bg-muted' : 'hover:bg-muted'}`}
+                                    onMouseEnter={() => setFocusedIndex(index)}
+                                    onMouseDown={e => e.preventDefault()}
                                     onClick={() => handleSelect(op.id)}
                                 >
                                     {op.nombreCompleto} {op.posicion ? <span className="text-muted-foreground text-xs">({op.posicion})</span> : ''}

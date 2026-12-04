@@ -6,6 +6,7 @@ import { Plus, Activity, Edit2, X, TrendingUp, AlertTriangle, CheckCircle2, XCir
 import ReactECharts from 'echarts-for-react';
 import SemaforoIcon from './SemaforoIcon';
 
+import PersonaSelect from '@/components/ui/PersonaSelect';
 /**
  * KPI asociados a OKR. Con `soloSgi` muestra los objetivos de calidad del SGI (KPI marcados `esSgi`, P30) y los
  * KPI nuevos quedan marcados.
@@ -278,10 +279,7 @@ function KpiFormModal({ kpi, sgiPorDefecto = false, okrs, operators, datasets, o
                     <div className="grid grid-cols-2 gap-4">
                         <div>
                             <label className="block mb-1 text-[13px] font-medium text-slate-700 dark:text-slate-200">Responsable Carga</label>
-                            <select value={form.responsableCargaId} onChange={e => setForm(p => ({ ...p, responsableCargaId: e.target.value }))} className="w-full h-10 px-3 border border-slate-200 dark:border-slate-600 rounded-lg text-sm bg-card text-slate-800 dark:text-slate-100 outline-none">
-                                <option value="">Seleccionar...</option>
-                                {operators.map((op: any) => <option key={op.id} value={op.id}>{op.nombreCompleto}</option>)}
-                            </select>
+                            <PersonaSelect aria-label="Responsable de carga" personas={operators} value={form.responsableCargaId} onChange={id => setForm(p => ({ ...p, responsableCargaId: id }))} placeholder="Seleccionar..." />
                         </div>
                         <div>
                             <label className="block mb-1 text-[13px] font-medium text-slate-700 dark:text-slate-200">Fuente de Datos</label>

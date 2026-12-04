@@ -1,8 +1,8 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Palmtree, Plus, Trash2 } from 'lucide-react';
-import { Badge, Button, ConfirmDialogBase, EmptyState, ErrorState, Input, LoadingState, Panel, Select } from '@/components/ui';
+import { Badge, Button, ConfirmDialogBase, EmptyState, ErrorState, Input, LoadingState, Panel, PersonaSelect } from '@/components/ui';
 import { showToast } from '@/components/Toast';
 import { safeApiRequest } from '@/lib/offline';
 
@@ -51,7 +51,6 @@ export default function VacacionesPanel({ personas }: { personas: { id: string; 
         cargar();
     }, [cargar]);
 
-    const ordenadas = useMemo(() => [...personas].sort((a, b) => a.nombreCompleto.localeCompare(b.nombreCompleto, 'es')), [personas]);
     const formValido = !!form.operatorId && !!form.desde && !!form.hasta && form.desde <= form.hasta;
 
     const guardar = async () => {
@@ -98,14 +97,7 @@ export default function VacacionesPanel({ personas }: { personas: { id: string; 
         <div className="grid gap-5 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] items-start">
             <Panel title="Cargar vacaciones" description="Esos días la persona no se puede asignar en la agenda.">
                 <div className="space-y-3">
-                    <Select label="Persona" value={form.operatorId} onChange={(e) => setForm({ ...form, operatorId: e.target.value })} required>
-                        <option value="">Elegí a la persona…</option>
-                        {ordenadas.map((p) => (
-                            <option key={p.id} value={p.id}>
-                                {p.nombreCompleto}
-                            </option>
-                        ))}
-                    </Select>
+                    <PersonaSelect label="Persona" personas={personas} value={form.operatorId} onChange={(id) => setForm({ ...form, operatorId: id })} placeholder="Elegí a la persona…" required />
                     <div className="grid grid-cols-2 gap-3">
                         <Input label="Desde" type="date" value={form.desde} onChange={(e) => setForm({ ...form, desde: e.target.value, hasta: form.hasta && form.hasta < e.target.value ? e.target.value : form.hasta })} required />
                         <Input

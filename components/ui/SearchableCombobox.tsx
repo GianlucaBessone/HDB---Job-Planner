@@ -40,8 +40,10 @@ export default function SearchableCombobox({
 }: SearchableComboboxProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [search, setSearch] = useState('');
+  const [resaltado, setResaltado] = useState(0);
   const containerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
 
   // Close when clicking outside
   useEffect(() => {
@@ -67,12 +69,57 @@ export default function SearchableCombobox({
 
   const selectedOption = options.find((opt) => opt.value === value);
 
-  // Filter options based on search query
-  const filteredOptions = options.filter(
-    (opt) =>
-      (opt?.label || '').toLowerCase().includes(search.toLowerCase()) ||
-      (opt?.sublabel && opt.sublabel.toLowerCase().includes(search.toLowerCase()))
-  );
+  // Filtro sin tildes ni mayúsculas; cada palabra tiene que aparecer en el nombre o en el subtítulo
+  const normalizar = (s: string) => (s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const palabras = normalizar(search.trim()).split(/\s+/).filter(Boolean);
+  const filteredOptions = options.filter((opt) => {
+    const texto = normalizar(`${opt?.label || ''} ${opt?.sublabel || ''}`);
+    return palabras.every((w) => texto.includes(w));
+  });
+
+  useEffect(() => {
+    setResaltado(0);
+  }, [search, isOpen]);
+
+  useEffect(() => {
+    if (!isOpen || !listRef.current) return;
+    const el = listRef.current.querySelector<HTMLElement>(`[data-idx="${resaltado}"]`);
+    el?.scrollIntoView({ block: 'nearest' });
+  }, [resaltado, isOpen]);
+
+  // Teclado: flechas para moverse entre los filtrados, Enter elige, Escape cierra. Escribir sobre el
+  // selector cerrado lo abre y empieza a buscar.
+  const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (disabled) return;
+    if (!isOpen) {
+      if (e.key === 'Enter' || e.key === ' ' || e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        setIsOpen(true);
+      } else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        setIsOpen(true);
+        setTimeout(() => setSearch(e.key), 60);
+      }
+      return;
+    }
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      setResaltado((i) => (filteredOptions.length ? (i + 1) % filteredOptions.length : 0));
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      setResaltado((i) => (filteredOptions.length ? (i - 1 + filteredOptions.length) % filteredOptions.length : 0));
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      const opt = filteredOptions[resaltado];
+      if (opt) handleSelect(opt.value);
+      else if (allowCreate && search.trim() && !isExactMatch) handleCreate();
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      setIsOpen(false);
+    } else if (e.key === 'Tab') {
+      setIsOpen(false);
+    }
+  };
 
   const isExactMatch = options.some(
     (opt) => (opt?.label || '').trim().toLowerCase() === search.trim().toLowerCase()
@@ -100,7 +147,7 @@ export default function SearchableCombobox({
   };
 
   return (
-    <div ref={containerRef} className={`relative w-full ${className}`}>
+    <div ref={containerRef} className={`relative w-full ${className}`} onKeyDown={handleKeyDown}>
       {/* Trigger Button */}
       <button
         type="button"
@@ -173,7 +220,7 @@ export default function SearchableCombobox({
           </div>
 
           {/* Options List */}
-          <div className="max-h-56 overflow-y-auto p-1 space-y-0.5">
+          <div ref={listRef} role="listbox" className="max-h-56 overflow-y-auto p-1 space-y-0.5">
             {allowCreate && search.trim() && !isExactMatch && (
               <button
                 type="button"
@@ -188,16 +235,20 @@ export default function SearchableCombobox({
             )}
 
             {filteredOptions.length > 0 ? (
-              filteredOptions.map((opt) => {
+              filteredOptions.map((opt, idx) => {
                 const isSelected = opt.value === value;
                 return (
                   <button
                     key={opt.value}
                     type="button"
+                    data-idx={idx}
                     onClick={() => handleSelect(opt.value)}
+                    onMouseEnter={() => setResaltado(idx)}
                     className={`w-full text-left px-3 py-2 rounded-lg text-xs flex items-center justify-between transition-colors ${
                       isSelected
                         ? 'bg-primary/10 text-primary font-bold'
+                        : idx === resaltado
+                        ? 'bg-slate-100 dark:bg-slate-800/60 text-slate-900 dark:text-slate-100 font-medium'
                         : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800/60 font-medium'
                     }`}
                   >

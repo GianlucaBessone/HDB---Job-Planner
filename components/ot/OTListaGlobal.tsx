@@ -12,6 +12,7 @@ import { formatARS } from '@/lib/formatCurrency';
 import { formatDate } from '@/lib/formatDate';
 import { useAcceso, useAccessStore } from '@/lib/store/useAccessStore';
 
+import PersonaSelect from '@/components/ui/PersonaSelect';
 const POR_PAGINA = 30;
 
 const ESTADOS: { value: string; label: string; tone: BadgeTone }[] = [
@@ -187,16 +188,20 @@ export default function OTListaGlobal({ busqueda }: { busqueda: string }) {
                             <PlayCircle aria-hidden="true" /> Reanudar
                         </button>
                     )}
-                    {gestionaOt && <select
-                        aria-label="Reasignar el responsable de las seleccionadas"
-                        className="input h-8 w-auto text-[13px]"
-                        value=""
-                        disabled={aplicando || !responsables}
-                        onChange={e => e.target.value && reasignar(e.target.value)}
-                    >
-                        <option value="">{responsables ? 'Reasignar a…' : 'Cargando personas…'}</option>
-                        {responsables?.map(o => <option key={o.id} value={o.id}>{o.nombreCompleto}</option>)}
-                    </select>}
+                    {gestionaOt && (
+                        <div className="w-56">
+                            <PersonaSelect
+                                aria-label="Reasignar el responsable de las seleccionadas"
+                                personas={responsables}
+                                value=""
+                                onChange={id => id && reasignar(id)}
+                                placeholder={responsables ? 'Reasignar a…' : 'Cargando personas…'}
+                                disabled={aplicando || !responsables}
+                                allowClear={false}
+                                size="sm"
+                            />
+                        </div>
+                    )}
                 </BarraSeleccion>
                 <div className="rounded-xl border border-border bg-card overflow-x-auto">
                     <table className="w-full text-left">

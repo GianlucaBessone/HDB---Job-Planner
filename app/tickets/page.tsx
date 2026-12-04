@@ -8,6 +8,7 @@ import ModuleHeader from '@/components/ModuleHeader';
 import ReportTicketModal from '@/components/tickets/ReportTicketModal';
 import AgentePanel from '@/components/tickets/AgentePanel';
 import { showToast } from '@/components/Toast';
+import PersonaSelect from '@/components/ui/PersonaSelect';
 import {
     LifeBuoy, Plus, RefreshCw, AlertTriangle, Clock, CheckCircle2,
     Bug, Sparkles, Lightbulb, HelpCircle, MessageSquare, History, Brain,
@@ -850,16 +851,7 @@ export default function TicketsPage() {
                                     </div>
                                     <div>
                                         <label className="block mb-1 text-[13px] font-medium text-slate-700 dark:text-slate-200">Asignar a</label>
-                                        <select
-                                            value={asignado}
-                                            onChange={e => setAsignado(e.target.value)}
-                                            className="w-full h-9 px-3 rounded-lg bg-card border border-slate-200 dark:border-slate-700 text-[12px] font-bold text-slate-700 dark:text-slate-200 outline-none focus:border-rose-500"
-                                        >
-                                            <option value="">Sin asignar</option>
-                                            {operadores.map(o => (
-                                                <option key={o.id} value={o.id}>{o.nombreCompleto}</option>
-                                            ))}
-                                        </select>
+                                        <PersonaSelect aria-label="Asignar a" personas={operadores} value={asignado} onChange={setAsignado} placeholder="Sin asignar" size="md" />
                                     </div>
                                 </div>
 

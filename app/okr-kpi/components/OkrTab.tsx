@@ -4,6 +4,7 @@ import React, { useEffect, useState, useCallback } from 'react';
 import { Plus, Target, Users, Calendar, Edit2, ChevronRight, BarChart3, X } from 'lucide-react';
 import SemaforoIcon from './SemaforoIcon';
 
+import PersonaSelect from '@/components/ui/PersonaSelect';
 export default function OkrTab({ user, isActive = true, onNavigateToKpi }: { user: any; isActive?: boolean; onNavigateToKpi?: () => void }) {
     const [okrs, setOkrs] = useState<any[]>([]);
     const [operators, setOperators] = useState<any[]>([]);
@@ -187,10 +188,7 @@ function OkrFormModal({ okr, operators, onClose, onSave }: {
                         </div>
                         <div>
                             <label className="block mb-1 text-[13px] font-medium text-slate-700 dark:text-slate-200">Responsable</label>
-                            <select value={form.responsableId} onChange={e => setForm(p => ({ ...p, responsableId: e.target.value }))} className="w-full h-10 px-3 border border-slate-200 dark:border-slate-600 rounded-lg text-sm bg-card text-slate-800 dark:text-slate-100 focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 outline-none">
-                                <option value="">Seleccionar...</option>
-                                {operators.map(op => <option key={op.id} value={op.id}>{op.nombreCompleto}</option>)}
-                            </select>
+                            <PersonaSelect aria-label="Responsable" personas={operators} value={form.responsableId} onChange={id => setForm(p => ({ ...p, responsableId: id }))} placeholder="Seleccionar..." />
                         </div>
                     </div>
                     <div className="grid grid-cols-2 gap-4">

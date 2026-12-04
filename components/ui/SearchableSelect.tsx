@@ -29,7 +29,14 @@ interface SearchableSelectProps {
   emptyMessage?: string;
   /** Acciones fijas al pie del menú (p. ej., "Crear nuevo…"). */
   actions?: SearchableSelectAction[];
+  id?: string;
+  'aria-label'?: string;
+  /** Alto del disparador: 'sm' (h-8), 'md' (h-9, por defecto) o 'lg' (h-10, como los inputs de formulario). */
+  size?: 'sm' | 'md' | 'lg';
 }
+
+/** Minúsculas y sin tildes: "jose" encuentra "José". */
+const normalizar = (s: string) => (s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
 export default function SearchableSelect({
   options,
@@ -42,6 +49,9 @@ export default function SearchableSelect({
   className = '',
   emptyMessage = 'No se encontraron resultados',
   actions,
+  id,
+  'aria-label': ariaLabel,
+  size = 'md',
 }: SearchableSelectProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [search, setSearch] = useState('');
@@ -57,9 +67,14 @@ export default function SearchableSelect({
   );
 
   const filteredOptions = useMemo(() => {
-    if (!search.trim()) return options;
-    const lower = search.toLowerCase();
-    return options.filter((opt) => opt.nombre.toLowerCase().includes(lower));
+    const q = normalizar(search.trim());
+    if (!q) return options;
+    // Cada palabra tiene que aparecer en el nombre o en el dato extra (p. ej., "per ju" encuentra "Pérez, Juan")
+    const palabras = q.split(/\s+/);
+    return options.filter((opt) => {
+      const texto = normalizar(`${opt.nombre} ${opt.extra || ''}`);
+      return palabras.every((w) => texto.includes(w));
+    });
   }, [options, search]);
 
   // Close on click outside
@@ -89,9 +104,14 @@ export default function SearchableSelect({
     if (disabled) return;
 
     if (!isOpen) {
-      if (e.key === 'Enter' || e.key === ' ' || e.key === 'ArrowDown') {
+      if (e.key === 'Enter' || e.key === ' ' || e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         e.preventDefault();
         setIsOpen(true);
+      } else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        // Escribir sobre el selector cerrado lo abre y empieza a buscar con esa letra
+        e.preventDefault();
+        setIsOpen(true);
+        setTimeout(() => setSearch(e.key), 60);
       }
       return;
     }
@@ -116,6 +136,9 @@ export default function SearchableSelect({
         e.preventDefault();
         setIsOpen(false);
         break;
+      case 'Tab':
+        setIsOpen(false);
+        break;
     }
   };
 
@@ -138,9 +161,13 @@ export default function SearchableSelect({
       {/* Trigger Button */}
       <button
         type="button"
+        id={id}
+        aria-label={ariaLabel}
+        aria-haspopup="listbox"
+        aria-expanded={isOpen}
         disabled={disabled}
         onClick={() => setIsOpen(!isOpen)}
-        className={`w-full h-9 px-3 flex items-center justify-between rounded-xl border bg-background text-left transition-all ${
+        className={`w-full ${size === 'sm' ? 'h-8' : size === 'lg' ? 'h-10' : 'h-9'} px-3 flex items-center justify-between rounded-xl border bg-background text-left transition-all ${
           isOpen
             ? 'border-primary ring-2 ring-primary/20'
             : 'border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600'
@@ -206,7 +233,7 @@ export default function SearchableSelect({
           </div>
 
           {/* Options List */}
-          <div ref={listRef} className="max-h-56 overflow-y-auto p-1 space-y-0.5">
+          <div ref={listRef} role="listbox" className="max-h-56 overflow-y-auto p-1 space-y-0.5">
             {filteredOptions.length === 0 ? (
               <div className="py-6 text-center text-slate-400 text-xs font-medium">
                 {emptyMessage}
@@ -233,7 +260,10 @@ export default function SearchableSelect({
                         : 'text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/50'
                     }`}
                   >
-                    <span className="truncate">{opt.nombre}</span>
+                    <span className="min-w-0">
+                      <span className="block truncate">{opt.nombre}</span>
+                      {opt.extra && <span className="block truncate text-[11px] font-normal text-muted-foreground">{opt.extra}</span>}
+                    </span>
                     {isSelected && <Check className="w-3.5 h-3.5 text-primary shrink-0 ml-2" />}
                   </button>
                 );

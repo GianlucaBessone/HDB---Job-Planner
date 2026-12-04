@@ -38,6 +38,7 @@ import { getProjectOptions } from '@/lib/projectSelectHelper';
 import { useCommandStore } from '@/lib/store/useCommandStore';
 import { useRef } from 'react';
 
+import ListaBuscable from '@/components/ui/ListaBuscable';
 export default function PlanningPage() {
     const {
         fecha: storeFecha,
@@ -473,6 +474,18 @@ export default function PlanningPage() {
                         <div className="space-y-3 md:space-y-4">
                             {blocks.map((block, index) => {
                                 const isCollapsed = !expandedIndices.includes(index);
+                                const estadoOperador = (op: { id: string }) => {
+                                    const isSelected = block.operatorIds.includes(op.id);
+                                    const isFirstBlock = index === 0;
+                                    const isUsedElsewhere = blocks.some((otherBlock, otherIndex) => index !== otherIndex && otherBlock.operatorIds.includes(op.id));
+                                    const hasConflict = isUsedElsewhere && blocks.some((b, i) => {
+                                        if (i === index || !b.operatorIds.includes(op.id)) return false;
+                                        return !b.endTime || (!!block.startTime && block.startTime < b.endTime);
+                                    });
+                                    const vacacionesHasta = deVacaciones.get(op.id);
+                                    const isDisabled = !isSelected && (!!vacacionesHasta || (!isFirstBlock && isUsedElsewhere && (!block.startTime || hasConflict)));
+                                    return { isSelected, isDisabled, hasConflict, vacacionesHasta };
+                                };
                                 const toggleCollapse = () => {
                                     setExpandedIndices(prev =>
                                         prev.includes(index) ? prev.filter(i => i !== index) : [...prev, index]
@@ -582,22 +595,20 @@ export default function PlanningPage() {
                                                                 <label className="md:text-xs text-[13px] font-medium text-slate-700 dark:text-slate-200">Operadores</label>
                                                                 <span className="text-[11px] bg-muted text-slate-500 dark:text-slate-400 px-2 py-0.5 rounded-full">{block.operatorIds.length} sel.</span>
                                                             </div>
-                                                            <div className="bg-slate-50/50 border border-slate-200 dark:border-slate-700 rounded-2xl p-2 md:p-4 max-h-[160px] md:max-h-[250px] overflow-y-auto space-y-0.5 custom-scrollbar overscroll-contain">
-                                                                {operators.map(op => {
-                                                                    const isSelected = block.operatorIds.includes(op.id);
-                                                                    const isFirstBlock = index === 0;
-                                                                    const isUsedElsewhere = blocks.some((otherBlock, otherIndex) =>
-                                                                        index !== otherIndex && otherBlock.operatorIds.includes(op.id)
-                                                                    );
-                                                                    let conflictBlock = -1;
-                                                                    const hasConflict = isUsedElsewhere && blocks.some((b, i) => {
-                                                                        if (i === index || !b.operatorIds.includes(op.id)) return false;
-                                                                        if (!b.endTime) { conflictBlock = i + 1; return true; }
-                                                                        if (block.startTime && block.startTime < b.endTime) { conflictBlock = i + 1; return true; }
-                                                                        return false;
-                                                                    });
-                                                                    const vacacionesHasta = deVacaciones.get(op.id);
-                                                                    const isDisabled = !isSelected && (!!vacacionesHasta || (!isFirstBlock && isUsedElsewhere && (!block.startTime || hasConflict)));
+                                                            <ListaBuscable
+                                                                items={operators}
+                                                                getId={op => op.id}
+                                                                getTexto={op => op.nombreCompleto}
+                                                                isDisabled={op => estadoOperador(op).isDisabled}
+                                                                onToggle={op => {
+                                                                    const sel = block.operatorIds.includes(op.id);
+                                                                    updateBlock(index, 'operatorIds', sel ? block.operatorIds.filter((id: string) => id !== op.id) : [...block.operatorIds, op.id]);
+                                                                }}
+                                                                aria-label="Buscar operador"
+                                                                placeholder="Buscar operador…"
+                                                                listClassName="bg-slate-50/50 border border-slate-200 dark:border-slate-700 rounded-2xl p-2 md:p-4 max-h-[160px] md:max-h-[250px] overflow-y-auto space-y-0.5 custom-scrollbar overscroll-contain"
+                                                                renderItem={op => {
+                                                                    const { isSelected, isDisabled, hasConflict, vacacionesHasta } = estadoOperador(op);
                                                                     return (
                                                                         <label key={op.id} className={`flex items-center gap-2 p-2 md:p-3 rounded-xl transition-all text-sm ${isSelected ? 'bg-primary/20 text-primary-dark font-medium border border-primary/20' : isDisabled ? 'opacity-40 cursor-not-allowed bg-background text-foreground text-slate-400 dark:text-slate-500' : 'hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 border border-transparent cursor-pointer'}`}>
                                                                             <input type="checkbox" className="w-4 h-4 rounded border-slate-300 dark:border-slate-600 text-primary disabled:cursor-not-allowed shrink-0" checked={isSelected} disabled={isDisabled} onChange={e => {
@@ -612,8 +623,8 @@ export default function PlanningPage() {
                                                                             </div>
                                                                         </label>
                                                                     );
-                                                                })}
-                                                            </div>
+                                                                }}
+                                                            />
                                                         </div>
                                                     )}
                                                 </div>

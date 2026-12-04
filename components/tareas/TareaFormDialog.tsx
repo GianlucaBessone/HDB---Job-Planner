@@ -18,6 +18,7 @@ import {
 } from './tipos';
 import type { BorradorTarea } from './QuickAddTarea';
 
+import PersonaSelect from '@/components/ui/PersonaSelect';
 interface Comentario {
     id: string;
     operatorId: string;
@@ -420,20 +421,17 @@ export default function TareaFormDialog({
                             </ul>
                         )}
                         {!ro && (
-                            <select
-                                value=""
-                                onChange={e => agregarInvolucrado(e.target.value)}
-                                aria-label="Agregar persona"
-                                className="input sm:w-72"
-                            >
-                                <option value="">{involucrados.length ? '+ Agregar otra persona…' : '+ Asignar responsable…'}</option>
-                                {currentUserId && disponibles.some(o => o.id === currentUserId) && (
-                                    <option value={currentUserId}>Yo</option>
-                                )}
-                                {disponibles.filter(o => o.id !== currentUserId).map(o => (
-                                    <option key={o.id} value={o.id}>{o.nombreCompleto}</option>
-                                ))}
-                            </select>
+                            <div className="sm:w-72">
+                                <PersonaSelect
+                                    aria-label="Agregar persona"
+                                    personas={disponibles.filter(o => o.id !== currentUserId)}
+                                    opcionesExtra={currentUserId && disponibles.some(o => o.id === currentUserId) ? [{ id: currentUserId, nombre: 'Yo' }] : undefined}
+                                    value=""
+                                    onChange={id => id && agregarInvolucrado(id)}
+                                    placeholder={involucrados.length ? '+ Agregar otra persona…' : '+ Asignar responsable…'}
+                                    allowClear={false}
+                                />
+                            </div>
                         )}
                         {ro && involucrados.length === 0 && <p className="text-sm text-muted-foreground">Sin involucrados</p>}
                     </div>

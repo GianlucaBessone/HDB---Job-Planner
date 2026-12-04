@@ -3,6 +3,7 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { Search, ChevronDown, X } from 'lucide-react';
 
+import { coincideBusqueda } from '@/lib/busqueda';
 interface Option {
     id: string;
     label: string;
@@ -49,11 +50,7 @@ export default function SearchableSelect({
 
     const selectedOption = options.find(opt => opt.id === value);
 
-    const normalize = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-
-    const filteredOptions = options.filter(opt =>
-        normalize(opt.label).includes(normalize(searchTerm))
-    );
+    const filteredOptions = options.filter(opt => coincideBusqueda(opt.label, searchTerm));
 
     // ── Close on outside click ────────────────────────────────────────────────
     useEffect(() => {

@@ -15,6 +15,7 @@ import { parseClave, getFuncion } from '@/lib/permisos';
 import { DEFAULT_VIEWS } from '@/lib/viewAccess';
 import { cn } from '@/lib/cn';
 
+import PersonaSelect from '@/components/ui/PersonaSelect';
 /**
  * Ajustes → Accesos (auditoría, P18): un solo lugar para el control de accesos. El rol da los accesos por defecto
  * (funciones en `lib/permisos.ts`, vistas en `lib/viewAccess.ts`); acá se ajustan por rol y, por persona, con
@@ -299,10 +300,7 @@ function Excepciones() {
     return (
         <div className="space-y-3">
             <div className="flex flex-wrap items-center gap-2">
-                <select className="input h-9 w-full sm:w-72" aria-label="Elegir persona para agregar excepciones" value={otra} onChange={(e) => setOtra(e.target.value)}>
-                    <option value="">Agregar excepciones a…</option>
-                    {todas.map((o) => <option key={o.id} value={o.id}>{o.nombreCompleto} ({ROL_LABEL[o.role] ?? o.role})</option>)}
-                </select>
+                <PersonaSelect aria-label="Elegir persona para agregar excepciones" personas={todas} value={otra} onChange={setOtra} placeholder="Agregar excepciones a…" detalle={(o) => ROL_LABEL[o.role || ''] ?? o.role} size="md" className="sm:w-72" />
                 <Button variant="secondary" size="sm" disabled={!otra} onClick={() => { const o = todas.find((x) => x.id === otra); if (o) setEditando(o); }}>
                     Editar accesos
                 </Button>

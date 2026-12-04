@@ -5,9 +5,10 @@ import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import { useViewState } from '@/lib/hooks/useViewState';
 import { useCommandStore } from '@/lib/store/useCommandStore';
-import { Loader2, Search, Filter, ShieldCheck, UserCheck, CalendarDays, NotebookTabs, ArrowRightCircle, Users, Lightbulb, BadgeCheck, FileClock, X, Check, Save, Brain, BarChart3, MessageSquare, History, ListTodo, Copy } from "lucide-react";
+import { Loader2, Search, Filter, ShieldCheck, UserCheck, CalendarDays, NotebookTabs, ArrowRightCircle, Lightbulb, BadgeCheck, FileClock, X, Check, Save, Brain, BarChart3, MessageSquare, History, ListTodo, Copy } from "lucide-react";
 import { showToast } from '@/components/Toast';
 
+import PersonaSelect from '@/components/ui/PersonaSelect';
 // Module-level cache to persist data across component remounts
 // (caused by parent layout re-renders / React StrictMode double-mount)
 let _cachedSugerencias: any[] | null = null;
@@ -676,17 +677,7 @@ export default function GestionSugerenciasPage() {
                                     <div>
                                         <label className="block text-xs font-bold text-slate-600 dark:text-slate-400 mb-1">Responsable de Implementación</label>
                                         <div className="relative">
-                                            <Users className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
-                                            <select 
-                                                className="w-full pl-9 pr-4 py-2.5 bg-card border border-slate-200 dark:border-slate-700 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none text-sm font-bold text-slate-800 dark:text-slate-200"
-                                                value={editForm.responsable_id}
-                                                onChange={(e) => setEditForm({...editForm, responsable_id: e.target.value})}
-                                            >
-                                                <option value="">-- Sin asignar --</option>
-                                                {operadores.map(op => (
-                                                    <option key={op.id} value={op.id}>{op.nombreCompleto} ({op.role})</option>
-                                                ))}
-                                            </select>
+                                            <PersonaSelect aria-label="Responsable de implementación" personas={operadores} value={editForm.responsable_id || ''} onChange={id => setEditForm({...editForm, responsable_id: id})} placeholder="-- Sin asignar --" detalle={op => op.role} />
                                         </div>
                                     </div>
 
@@ -758,16 +749,7 @@ export default function GestionSugerenciasPage() {
                                                 onChange={(e) => setNuevaAccion({...nuevaAccion, descripcion: e.target.value})}
                                             />
                                             <div className="grid grid-cols-2 gap-3">
-                                                <select 
-                                                    className="w-full px-4 py-2.5 bg-card border border-slate-200 dark:border-slate-700 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none text-sm font-medium dark:text-slate-200"
-                                                    value={nuevaAccion.responsableId}
-                                                    onChange={(e) => setNuevaAccion({...nuevaAccion, responsableId: e.target.value})}
-                                                >
-                                                    <option value="">-- Responsable --</option>
-                                                    {operadores.map(op => (
-                                                        <option key={op.id} value={op.id}>{op.nombreCompleto}</option>
-                                                    ))}
-                                                </select>
+                                                <PersonaSelect aria-label="Responsable" personas={operadores} value={nuevaAccion.responsableId} onChange={id => setNuevaAccion({...nuevaAccion, responsableId: id})} placeholder="-- Responsable --" />
                                                 <input 
                                                     type="date"
                                                     className="w-full px-4 py-2.5 bg-card border border-slate-200 dark:border-slate-700 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none text-sm font-medium dark:text-slate-200"

@@ -8,6 +8,7 @@ import { showToast } from '@/components/Toast';
 import { useAcceso } from '@/lib/store/useAccessStore';
 import { api, fechaCorta, horasTxt, reemplazarAlEditar } from '@/components/presupuestosServicio/cliente';
 
+import ListaBuscable from '@/components/ui/ListaBuscable';
 interface Props {
     projectId: string;
     presupuesto?: { id: string; numero: string } | null;
@@ -122,7 +123,6 @@ function EquipoDialog({ projectId, actual, operadores, fechaDesde, fechaHasta, h
     const [hasta, setHasta] = useState(fechaHasta);
     const [horas, setHoras] = useState(String(horasDia));
     const [guardando, setGuardando] = useState(false);
-    const [q, setQ] = useState('');
     const guardar = async () => {
         if (!desde || !hasta || hasta < desde) return showToast('Revisá las fechas: el fin no puede ser anterior al inicio', 'error');
         setGuardando(true);
@@ -136,7 +136,6 @@ function EquipoDialog({ projectId, actual, operadores, fechaDesde, fechaHasta, h
             setGuardando(false);
         }
     };
-    const lista = operadores.filter((o) => o.activo !== false && (!q || o.nombreCompleto.toLowerCase().includes(q.toLowerCase())));
     return (
         <Dialog
             open
@@ -152,17 +151,21 @@ function EquipoDialog({ projectId, actual, operadores, fechaDesde, fechaHasta, h
                     <label className="block"><span className="field-label">Hasta</span><input type="date" className="input" value={hasta} min={desde || undefined} onChange={(e) => setHasta(e.target.value)} /></label>
                     <label className="block"><span className="field-label">Horas por día</span><input className="input" inputMode="decimal" placeholder="8" value={horas} {...reemplazarAlEditar} onChange={(e) => setHoras(e.target.value)} /></label>
                 </div>
-                <input className="input" placeholder="Buscar operador…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Buscar operador" />
-                <ul className="max-h-64 overflow-auto divide-y divide-border rounded-lg border border-border">
-                    {lista.map((o) => (
-                        <li key={o.id}>
-                            <label className="flex items-center gap-2 px-3 py-2 cursor-pointer text-sm">
-                                <input type="checkbox" className="w-4 h-4" checked={sel.includes(o.id)} onChange={(e) => setSel((s) => (e.target.checked ? [...s, o.id] : s.filter((x) => x !== o.id)))} />
-                                {o.nombreCompleto}
-                            </label>
-                        </li>
-                    ))}
-                </ul>
+                <ListaBuscable
+                    items={operadores.filter((o) => o.activo !== false)}
+                    getId={(o) => o.id}
+                    getTexto={(o) => o.nombreCompleto}
+                    onToggle={(o) => setSel((s) => (s.includes(o.id) ? s.filter((x) => x !== o.id) : [...s, o.id]))}
+                    placeholder="Buscar operador…"
+                    aria-label="Buscar operador"
+                    listClassName="max-h-64 overflow-auto rounded-lg border border-border p-1"
+                    renderItem={(o) => (
+                        <label className="flex items-center gap-2 px-3 py-2 cursor-pointer text-sm">
+                            <input type="checkbox" className="w-4 h-4" checked={sel.includes(o.id)} onChange={(e) => setSel((s) => (e.target.checked ? [...s, o.id] : s.filter((x) => x !== o.id)))} />
+                            {o.nombreCompleto}
+                        </label>
+                    )}
+                />
                 <p className="text-xs text-slate-500 dark:text-slate-400"><Badge tone="neutral">{sel.length}</Badge> seleccionados</p>
             </div>
         </Dialog>

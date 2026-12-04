@@ -30,6 +30,7 @@ import { showToast } from '@/components/Toast';
 import ExportClientModal from '@/components/ot/ExportClientModal';
 import { useAcceso } from '@/lib/store/useAccessStore';
 
+import PersonaSelect from '@/components/ui/PersonaSelect';
 interface OtListItem {
   id: string;
   numeroOT: string;
@@ -336,18 +337,15 @@ export default function ProyectoOtsPage() {
         {/* Responsable selector */}
         {responsablesList.length > 0 && (
           <div className="w-full md:w-48">
-            <select
+            <PersonaSelect
+              aria-label="Filtrar por responsable"
+              personas={responsablesList.map((r) => ({ id: r.id, nombreCompleto: r.nombre }))}
+              opcionesExtra={[{ id: 'TODOS', nombre: 'Todos los Responsables' }]}
               value={responsableFilter}
-              onChange={(e) => setResponsableFilter(e.target.value)}
-              className="w-full px-3 py-2 text-xs font-semibold rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 text-slate-800 dark:text-slate-100"
-            >
-              <option value="TODOS">Todos los Responsables</option>
-              {responsablesList.map((r) => (
-                <option key={r.id} value={r.id}>
-                  {r.nombre}
-                </option>
-              ))}
-            </select>
+              onChange={(id) => setResponsableFilter(id || 'TODOS')}
+              allowClear={false}
+              size="md"
+            />
           </div>
         )}
       </div>

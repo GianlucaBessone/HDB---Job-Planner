@@ -14,6 +14,7 @@ import { showToast } from '@/components/Toast';
 import { MaterialSearchSelector, MaterialOption } from '@/components/os/MaterialSearchSelector';
 import { EmptyState } from '@/components/ui/States';
 
+import PersonaSelect from '@/components/ui/PersonaSelect';
 const UNIDADES = ['Unidad', 'Metro', 'Kg', 'Litro', 'Otro'];
 
 interface Operator {
@@ -459,17 +460,7 @@ function GenerarOSContent() {
                         {operadores.map((op, i) => (
                             <div key={i} className="flex gap-2 items-center">
                                 <div className="flex-1 min-w-0">
-                                    <select
-                                        disabled={isFirmada}
-                                        value={op.operadorId}
-                                        onChange={e => updateOperador(i, 'operadorId', e.target.value)}
-                                        className="w-full disabled:opacity-75 disabled:bg-slate-100 bg-card border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2.5 text-sm font-medium outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all"
-                                    >
-                                        <option value="">Seleccionar operador...</option>
-                                        {operators.map(o => (
-                                            <option key={o.id} value={o.id}>{o.nombreCompleto}</option>
-                                        ))}
-                                    </select>
+                                    <PersonaSelect aria-label={`Operador ${i + 1}`} personas={operators} value={op.operadorId} onChange={id => updateOperador(i, 'operadorId', id)} placeholder="Seleccionar operador..." disabled={isFirmada} />
                                 </div>
                                 <div className="w-20 shrink-0">
                                     <button

@@ -2,6 +2,9 @@
 export { Button } from './Button';
 export type { ButtonProps, ButtonVariant, ButtonSize } from './Button';
 export { Field, Input, Select, Textarea } from './Input';
+export { default as PersonaSelect } from './PersonaSelect';
+export { default as ListaBuscable } from './ListaBuscable';
+export type { PersonaOpcion } from './PersonaSelect';
 export { MoneyInput } from './MoneyInput';
 export type { MoneyInputProps } from './MoneyInput';
 export { Badge } from './Badge';
