@@ -427,6 +427,9 @@ export default function DetalleOrdenTrabajoPage() {
   // Sumar, corregir o eliminar horas: el responsable de la OT, supervisor o admin (función ot.editar_horas).
   const puedeEditarHoras =
     acceso.puede('ot.editar_horas') || (!!sesionUserId && sesionUserId === ot.responsableId);
+  // Estado y datos: el responsable o quien gestiona órdenes (ot.gestionar); reasignar, solo ot.gestionar
+  const puedeGestionar = acceso.puede('ot.gestionar') || (!!sesionUserId && sesionUserId === ot.responsableId);
+  const puedeReasignar = acceso.puede('ot.gestionar');
 
   return (
     <div className="space-y-6">
@@ -496,7 +499,7 @@ export default function DetalleOrdenTrabajoPage() {
 
           {/* Action buttons on state */}
           <div className="flex flex-wrap items-center gap-2">
-            {!isClosed && (
+            {!isClosed && puedeGestionar && (
               <>
                 {ot.estado === 'ABIERTA' ? (
                   <button
@@ -540,7 +543,7 @@ export default function DetalleOrdenTrabajoPage() {
               </button>
             )}
 
-            {!isClosed && (
+            {!isClosed && puedeGestionar && (
               <button
                 onClick={() => setIsEditingInfo(true)}
                 className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 text-xs font-bold flex items-center gap-1.5"
@@ -1349,6 +1352,7 @@ export default function DetalleOrdenTrabajoPage() {
                 }))}
                 value={editForm.responsableId}
                 onChange={(val) => setEditForm({ ...editForm, responsableId: val })}
+                disabled={!puedeReasignar}
                 placeholder="Seleccionar responsable..."
                 searchPlaceholder="Escriba para filtrar técnicos..."
               />

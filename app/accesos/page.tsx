@@ -2,9 +2,9 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { Eye, KeyRound, RotateCcw, Save, Search, ShieldCheck, UserCog } from 'lucide-react';
+import { Eye, KeyRound, RotateCcw, Save, Search, ShieldCheck, Smartphone, UserCog } from 'lucide-react';
 import ModuleHeader from '@/components/ModuleHeader';
-import { Badge, Button, EmptyState, ErrorState, LoadingState, Panel } from '@/components/ui';
+import { Badge, Button, Dialog, EmptyState, ErrorState, Input, LoadingState, Panel } from '@/components/ui';
 import { showToast } from '@/components/Toast';
 import { ViewsSection } from '@/components/configuracion/secciones';
 import AccesosDialog from '@/components/operators/AccesosDialog';
@@ -20,7 +20,7 @@ import { cn } from '@/lib/cn';
  * (funciones en `lib/permisos.ts`, vistas en `lib/viewAccess.ts`); acá se ajustan por rol y, por persona, con
  * excepciones. Las mismas reglas las aplica el servidor.
  */
-type Tab = 'funciones' | 'vistas' | 'excepciones';
+type Tab = 'funciones' | 'vistas' | 'excepciones' | 'dispositivos';
 
 const ROL_LABEL: Record<string, string> = { admin: 'Administrador', supervisor: 'Supervisor', qa: 'Calidad', vendedor: 'Vendedor', operador: 'Operador' };
 
@@ -48,6 +48,7 @@ export default function AccesosPage() {
         ...(verFunciones ? [{ id: 'funciones', label: 'Funciones por rol', icon: <ShieldCheck /> }] : []),
         ...(puede('config.vistas') ? [{ id: 'vistas', label: 'Vistas por rol', icon: <Eye /> }] : []),
         ...(puede('usuarios.accesos') ? [{ id: 'excepciones', label: 'Excepciones por persona', icon: <UserCog /> }] : []),
+        ...(puede('usuarios.gestionar') ? [{ id: 'dispositivos', label: 'Dispositivos', icon: <Smartphone /> }] : []),
     ];
     const [{ tab: tabGuardada }, setVista] = useViewState('accesos-vista', { tab: 'funciones' as Tab });
     const tab: Tab | null = tabs.some((t) => t.id === tabGuardada) ? tabGuardada : ((tabs[0]?.id as Tab) ?? null);
@@ -72,6 +73,7 @@ export default function AccesosPage() {
                 </Panel>
             )}
             {tab === 'excepciones' && <Excepciones />}
+            {tab === 'dispositivos' && <Dispositivos />}
         </div>
     );
 }
@@ -340,5 +342,83 @@ function Excepciones() {
                 onClose={() => { setEditando(null); setOtra(''); cargar(); }}
             />
         </div>
+    );
+}
+
+// ── Dispositivos (E13) ──────────────────────────────────────────────────────
+
+const PALABRA_CONFIRMACION = 'RESETEAR';
+
+/**
+ * Liberar el dispositivo de fichado de todas las personas. Antes era un botón en el encabezado de Usuarios; es una
+ * acción masiva y riesgosa (todos vuelven a validar su teléfono al fichar), así que pide escribir la confirmación. El
+ * reseteo de una sola persona sigue en su edición.
+ */
+function Dispositivos() {
+    const [personas, setPersonas] = useState<{ total: number; conDispositivo: number } | null>(null);
+    const [abierto, setAbierto] = useState(false);
+    const [texto, setTexto] = useState('');
+    const [enviando, setEnviando] = useState(false);
+
+    const cargar = useCallback(async () => {
+        try {
+            const ops = await api<any[]>('/api/operators');
+            const activos = (Array.isArray(ops) ? ops : []).filter((o) => o.activo);
+            setPersonas({ total: activos.length, conDispositivo: activos.filter((o) => !!o.primaryDeviceId).length });
+        } catch {
+            setPersonas({ total: 0, conDispositivo: 0 });
+        }
+    }, []);
+    useEffect(() => { cargar(); }, [cargar]);
+
+    const resetear = async () => {
+        setEnviando(true);
+        try {
+            await api('/api/operators/reset-devices', { method: 'POST' });
+            showToast('Se liberaron los dispositivos de todas las personas');
+            setAbierto(false);
+            setTexto('');
+            cargar();
+        } catch (e: any) {
+            showToast(e.message || 'No se pudieron resetear los dispositivos', 'error');
+        } finally {
+            setEnviando(false);
+        }
+    };
+
+    return (
+        <Panel title="Dispositivos de fichado" description="Cada persona ficha desde el teléfono que validó la primera vez">
+            <div className="space-y-3">
+                <p className="text-sm text-foreground">
+                    {personas
+                        ? `${personas.conDispositivo} de ${personas.total} personas activas tienen un dispositivo validado.`
+                        : 'Contando dispositivos…'}
+                </p>
+                <p className="text-sm text-muted-foreground">
+                    Para liberar el teléfono de una sola persona (cambio de equipo, pérdida), usá "Resetear" en su edición, en Usuarios y accesos.
+                    Liberar todos obliga a cada persona a validar de nuevo su teléfono la próxima vez que ficha.
+                </p>
+                <Button variant="danger" icon={<Smartphone />} onClick={() => setAbierto(true)}>
+                    Liberar los dispositivos de todos
+                </Button>
+            </div>
+            <Dialog
+                open={abierto}
+                onClose={() => { if (!enviando) { setAbierto(false); setTexto(''); } }}
+                size="sm"
+                title="¿Liberar los dispositivos de todos?"
+                description="Cada persona va a tener que validar de nuevo su teléfono la próxima vez que fiche. Queda registrado en Auditoría."
+                footer={
+                    <>
+                        <Button variant="secondary" onClick={() => { setAbierto(false); setTexto(''); }} disabled={enviando}>Cancelar</Button>
+                        <Button variant="danger" onClick={resetear} isLoading={enviando} disabled={texto.trim().toUpperCase() !== PALABRA_CONFIRMACION}>
+                            Liberar todos
+                        </Button>
+                    </>
+                }
+            >
+                <Input label={`Escribí ${PALABRA_CONFIRMACION} para confirmar`} value={texto} onChange={(e) => setTexto(e.target.value)} autoComplete="off" />
+            </Dialog>
+        </Panel>
     );
 }
