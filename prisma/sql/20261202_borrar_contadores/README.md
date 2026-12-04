@@ -17,5 +17,7 @@ ya no las nombra (también se quitó la creación automática de `CuentaCorrient
 
 ## Despliegue
 
+> **Estado: aplicada en producción el 02/12/2026 (14:2x UTC)**, después del merge de #98 y del deploy. 9 tablas borradas; el numerador quedó con el mayor valor de cada serie (MOV 416, VTA 48, COT 27, TCK 12, REM 13, OPI 23, OT 3, CNT 3, PS 2, VJE 1; las de cuenta corriente estaban en 0).
+
 1. Mergear el PR y esperar el deploy.
 2. `psql "$DATABASE_URL" -f prisma/sql/20261202_borrar_contadores/up.sql`
