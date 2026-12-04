@@ -2,8 +2,10 @@
 
 import React from 'react';
 import { createPortal } from 'react-dom';
-import { FileText, Printer } from 'lucide-react';
-import { Button, Dialog } from '@/components/ui';
+import { FileSpreadsheet, FileText, Printer } from 'lucide-react';
+import { Button, Dialog, SegmentedControl } from '@/components/ui';
+import { showToast } from '@/components/Toast';
+import { exportarControlHorarioExcel } from '@/lib/controlHorarioExcel';
 import { formatDate } from '@/lib/formatDate';
 import {
     calcularTotales,
@@ -37,7 +39,22 @@ const PRINT_ROOT_ID = 'control-horario-print-root';
 
 export default function InformeControlHorario({ open, onClose, rows, filtros, emitidoPor }: Props) {
     const [mounted, setMounted] = React.useState(false);
+    const [formato, setFormato] = React.useState<'pdf' | 'excel'>('pdf');
+    const [exportando, setExportando] = React.useState(false);
     React.useEffect(() => setMounted(true), []);
+
+    const descargarExcel = async () => {
+        setExportando(true);
+        try {
+            await exportarControlHorarioExcel(rows, filtros, emitidoPor);
+            showToast('Informe descargado en Excel', 'success');
+        } catch (err) {
+            console.error(err);
+            showToast('No se pudo generar el Excel', 'error');
+        } finally {
+            setExportando(false);
+        }
+    };
 
     React.useEffect(() => {
         if (!open) return;
@@ -100,12 +117,26 @@ export default function InformeControlHorario({ open, onClose, rows, filtros, em
                 size="full"
                 icon={<div className="w-9 h-9 rounded-xl bg-brand-50 text-brand-700 dark:bg-brand-950 dark:text-brand-200 flex items-center justify-center"><FileText className="w-[18px] h-[18px]" /></div>}
                 title="Informe de control horario"
-                description="Vista previa del informe, lista para imprimir o guardar en PDF (A4 horizontal)."
+                description="Vista previa del informe. Elegí el formato: PDF (A4 horizontal) o Excel (total general y registro completo en hojas separadas)."
                 bodyClassName="bg-surface-sunken p-4 sm:p-6"
                 footer={
                     <>
+                        <SegmentedControl<'pdf' | 'excel'>
+                            label="Formato del informe"
+                            className="mr-auto"
+                            value={formato}
+                            onChange={setFormato}
+                            options={[
+                                { value: 'pdf', label: 'PDF', icon: <FileText /> },
+                                { value: 'excel', label: 'Excel', icon: <FileSpreadsheet /> },
+                            ]}
+                        />
                         <Button variant="secondary" onClick={onClose}>Cerrar</Button>
-                        <Button icon={<Printer />} onClick={() => window.print()}>Imprimir o guardar PDF</Button>
+                        {formato === 'pdf' ? (
+                            <Button icon={<Printer />} onClick={() => window.print()}>Imprimir o guardar PDF</Button>
+                        ) : (
+                            <Button icon={<FileSpreadsheet />} onClick={descargarExcel} isLoading={exportando}>Descargar Excel</Button>
+                        )}
                     </>
                 }
             >
