@@ -176,6 +176,9 @@ Pasan por el control de accesos:
   `presupuestos.ver` (admin, supervisor, qa), `presupuestos.gestionar`, `presupuestos.aprobar`,
   `presupuestos.convertir` y `ventas.mano_obra_gestionar` (admin y supervisor), y
   `proyectos.crear` (admin, supervisor, qa) para el asistente, el equipo asignado y las tareas.
+- Desempeño del personal (ver `docs/rrhh/DESEMPENO.md`): `rrhh.desempeno_ver` y `rrhh.desempeno_gestionar`
+  (admin y supervisor; a RRHH, como permiso especial). La propia persona ve solo sus llamados de atención y lo
+  compartido, aunque tenga las funciones, y nadie carga ni edita registros de desempeño propios.
 
 ### Funciones por API
 

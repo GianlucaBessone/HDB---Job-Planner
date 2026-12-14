@@ -145,6 +145,10 @@ export const FUNCIONES = [
     { id: 'rrhh.legajo_ver', label: 'Ver legajos del personal', description: 'Consultar datos personales, contacto de emergencia y documentos con vencimiento', grupo: 'Recursos Humanos', roles: ['admin', 'supervisor', 'qa'] },
     { id: 'rrhh.legajo_gestionar', label: 'Gestionar legajos', description: 'Editar datos del legajo y cargar, reemplazar o borrar documentos', grupo: 'Recursos Humanos', roles: ['admin', 'supervisor'] },
 
+    // ─ Recursos Humanos: desempeño (para RRHH, dar estas funciones como permiso especial) ─
+    { id: 'rrhh.desempeno_ver', label: 'Ver desempeño del personal', description: 'Consultar informes de desempeño, llamados de atención y notas de RRHH, también los internos', grupo: 'Recursos Humanos', roles: ['admin', 'supervisor'] },
+    { id: 'rrhh.desempeno_gestionar', label: 'Gestionar desempeño', description: 'Crear informes de desempeño con IA, registrar llamados de atención y notas de RRHH, editarlos y borrarlos', grupo: 'Recursos Humanos', roles: ['admin', 'supervisor'] },
+
     // ─ Recursos Humanos: EPP ─
     { id: 'rrhh.epp_ver', label: 'Ver EPP del personal', description: 'Consultar matriz, catálogo, kardex, solicitudes y legajo de EPP', grupo: 'Recursos Humanos', roles: ['admin', 'supervisor', 'qa'] },
     { id: 'rrhh.epp_gestionar', label: 'Gestionar EPP', description: 'Editar catálogo y stock, resolver solicitudes y administrar enlaces públicos de la matriz', grupo: 'Recursos Humanos', roles: ['admin', 'supervisor', 'qa'] },

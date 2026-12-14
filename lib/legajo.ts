@@ -171,8 +171,11 @@ export interface DatosDocumento {
     observaciones?: string | null;
 }
 
-/** Valida el archivo (tamaño, tipo y firma) y lo sube. Devuelve los datos para guardar. */
-async function subirArchivo(archivo: File) {
+/**
+ * Valida el archivo (tamaño, tipo y firma) y lo sube. Devuelve los datos para guardar. También lo usa el desempeño
+ * del personal (`rrhh/desempeno/…`).
+ */
+export async function subirArchivo(archivo: File, carpeta = 'rrhh/legajo') {
     if (!storageConfigurado()) throw new ErrorLegajo('El almacenamiento de archivos no está configurado; guardá el documento sin adjunto');
     if (archivo.size > ARCHIVO_LEGAJO_MAX_BYTES) throw new ErrorLegajo(`El archivo supera los ${ARCHIVO_LEGAJO_MAX_BYTES / (1024 * 1024)} MB`, 413);
     const ext = ARCHIVO_LEGAJO_TIPOS[archivo.type];
@@ -185,7 +188,7 @@ async function subirArchivo(archivo: File) {
         (ext === 'png' && cabecera.subarray(1, 4).toString('latin1') === 'PNG') ||
         (ext === 'webp' && cabecera.subarray(8, 12).toString('latin1') === 'WEBP');
     if (!firmaOk) throw new ErrorLegajo('El archivo no coincide con su tipo');
-    const archivoKey = `rrhh/legajo/${randomUUID()}.${ext}`;
+    const archivoKey = `${carpeta}/${randomUUID()}.${ext}`;
     await subirObjeto(archivoKey, datos, archivo.type);
     return { archivoKey, archivoNombre: (archivo.name || `documento.${ext}`).slice(0, 200), archivoTipo: archivo.type };
 }

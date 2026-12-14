@@ -6,7 +6,8 @@ import type { FichaPersona, SeccionFicha } from '@/lib/fichaPersonaTipos';
 
 /**
  * Ficha única de la persona (auditoría, P16): antes los datos de alguien estaban repartidos entre Usuarios (rol,
- * PIN), RRHH (EPP), Legajo, Calidad (competencias y capacitaciones), Asistencia (horas) y Viajes. La ficha los junta.
+ * PIN), RRHH (EPP), Legajo, Calidad (competencias y capacitaciones), Asistencia (horas) y Viajes. La ficha los junta,
+ * junto con el historial de desempeño (informes, llamados de atención y notas de RRHH).
  *
  * Cada sección se incluye solo si quien mira puede abrir el módulo de origen (igual que el menú). La persona ve su
  * propia ficha ("Mi ficha") en solo lectura: su legajo sin las observaciones internas, su EPP, su formación, sus
@@ -67,6 +68,8 @@ export async function fichaPersona(acceso: AccesoSesion, operatorId: string): Pr
     const editaLegajo = !propia && acceso.puede('rrhh.legajo_gestionar');
     const secciones: SeccionFicha[] = [];
     if (propia || acceso.puede('rrhh.legajo_ver') || acceso.puede('rrhh.legajo_gestionar')) secciones.push('legajo');
+    // Desempeño: la persona ve sus llamados de atención y lo compartido; lo interno, quien tiene rrhh.desempeno_ver
+    if (propia || acceso.puede('rrhh.desempeno_ver') || acceso.puede('rrhh.desempeno_gestionar')) secciones.push('desempeno');
     if (!propia && ve('/operators') && (acceso.puede('usuarios.gestionar') || acceso.puede('usuarios.accesos'))) secciones.push('accesos');
     if (propia || ve('/rrhh')) secciones.push('epp');
     if (propia || ve('/calidad/formacion')) secciones.push('formacion');
