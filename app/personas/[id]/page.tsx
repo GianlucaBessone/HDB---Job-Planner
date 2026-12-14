@@ -8,6 +8,7 @@ import ModuleHeader from '@/components/ModuleHeader';
 import { Badge, EmptyState, ErrorState, LoadingState, Panel, Stat } from '@/components/ui';
 import { api } from '@/components/presupuestosServicio/cliente';
 import LegajoFicha from '@/components/personas/LegajoFicha';
+import DesempenoFicha from '@/components/personas/desempeno/DesempenoFicha';
 import AccesosDialog from '@/components/operators/AccesosDialog';
 import { useHistoryStore } from '@/lib/store/useHistoryStore';
 import { useAccessStore } from '@/lib/store/useAccessStore';
@@ -15,7 +16,7 @@ import { antiguedad } from '@/lib/legajoTipos';
 import { ETIQUETA_SECCION, type FichaPersona, type SeccionFicha } from '@/lib/fichaPersonaTipos';
 
 /**
- * Ficha única de la persona (auditoría, P16): legajo, accesos, EPP, formación, horas y viajes en un solo lugar. Cada
+ * Ficha única de la persona (auditoría, P16): legajo, desempeño, accesos, EPP, formación, horas y viajes en un solo lugar. Cada
  * pestaña aparece solo si quien mira puede abrir ese módulo. `/personas/yo` es la propia ficha, en solo lectura.
  */
 type Tab = 'resumen' | SeccionFicha;
@@ -144,6 +145,8 @@ function Ficha() {
             )}
 
             {tab === 'legajo' && <LegajoFicha operatorId={p.id} gestiona={ficha.editaLegajo} propia={ficha.propia} />}
+
+            {tab === 'desempeno' && <DesempenoFicha operatorId={p.id} />}
 
             {tab === 'accesos' && ficha.accesos && (
                 <Panel title="Usuario y accesos" description="Rol, PIN y permisos especiales">

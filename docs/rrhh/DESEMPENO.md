@@ -1,0 +1,70 @@
+# Desempeño del personal
+
+Pestaña **Desempeño** de la ficha de la persona (`/personas/[id]?tab=desempeno`; la propia, en *Mi ficha*). Junta el
+historial de desempeño de cada persona:
+
+| Tipo | Quién lo ve | Contenido |
+|---|---|---|
+| Informe de desempeño | Interno o compartido con la persona | Período, datos del sistema, evaluación por criterio, calificación, análisis con IA, plan de mejora y comparación con el informe anterior. Escaneo firmado opcional. |
+| Llamado de atención | **Siempre** la persona | Motivo, fecha del hecho, gravedad (leve, moderada, grave) y descripción escrita **o** el escrito firmado escaneado (PDF o imagen). |
+| Nota de RRHH | Interna o compartida con la persona | Texto libre y escaneo opcional. |
+
+Los escaneos se ven dentro de la app (visor PDF o imagen) y se pueden abrir aparte.
+
+## Accesos
+
+| Función (`lib/permisos.ts`) | Por defecto | Permite |
+|---|---|---|
+| `rrhh.desempeno_ver` | admin, supervisor | Ver todo el historial de otras personas, también lo interno |
+| `rrhh.desempeno_gestionar` | admin, supervisor | Crear informes (con IA), llamados de atención y notas; editarlos y borrarlos |
+
+- **RRHH:** no hay un rol RRHH; a quien hace RRHH se le dan las dos funciones como permiso especial (Usuarios →
+  Accesos y permisos especiales). Para abrir la ficha de otra persona además necesita la vista Usuarios o Legajo.
+- **La propia persona** ve solo sus llamados de atención y lo compartido, aunque tenga las funciones: nadie ve lo
+  interno de sí mismo ni carga registros propios. Al abrir un registro deja constancia con **Tomé conocimiento**
+  (`conocidoAt`); quien gestiona ve si está leído o no.
+- Cuando se crea un llamado de atención, o algo se comparte (al crearlo o al pasarlo de interno a compartido), la
+  persona recibe un aviso en el centro de actividad que lleva a *Mi ficha → Desempeño*.
+
+## Informe asistido por IA
+
+1. **Período y datos.** Desde, hasta, hora de entrada de referencia (08:00) y tolerancia (15 min). *Recopilar datos*
+   trae del sistema (`recopilarMetricas`, `lib/rrhh/desempeno.ts`):
+   - Horas trabajadas, horas extra, días trabajados sobre días hábiles (sin vacaciones) y horas por mes (registro de
+     horas, sin las filas con causa).
+   - Faltas, carpetas médicas y otras causas: días con `TimeEntry.causaRegistro` (la causa que contiene "falta" o
+     "ausen" cuenta como falta; "médica" o "carpeta", como carpeta médica; el resto, por nombre).
+   - Llegadas tarde: días cuyo primer ingreso supera hora de entrada + tolerancia. El ingreso sale del ajuste validado
+     del control horario; si no hay, de la primera fichada GPS; si no, del registro de horas.
+   - Proyectos en los que participó (horas y días), tareas (completadas, a tiempo, vencidas sin completar),
+     capacitaciones y competencias, vacaciones, viajes, sugerencias presentadas, llamados de atención del período y
+     fichadas marcadas como sospechosas.
+2. **Evaluación.** Puntaje de 1 a 5 por criterio (asistencia, calidad, productividad, seguridad, equipo, iniciativa),
+   calificación general y observaciones del evaluador.
+3. **Análisis con IA** (`DESEMPENO_ANALISIS`, `lib/ai/prompts.ts`): resumen, fortalezas, aspectos a mejorar, alertas,
+   calificación sugerida, **plan de mejora** (objetivo, acciones, indicador medible, plazo, responsable) y
+   **comparación con el informe anterior** (tendencia, resumen de cambios, si se cumplió el plan anterior y tabla
+   antes/ahora). El anterior es el último informe cuyo período termina antes del actual. Todo es editable antes de
+   guardar; también se puede escribir sin IA.
+4. **Guardar.** Título, fecha, visibilidad y el informe firmado escaneado (opcional).
+
+Reglas del análisis: a la IA no le llegan nombre, DNI ni fechas de carpetas médicas (solo puesto, categoría,
+antigüedad y los números del período). Las carpetas médicas se informan como ausencias justificadas y no bajan la
+evaluación. Cada llamada queda en la Auditoría de IA.
+
+Los datos del período se recalculan en el servidor al guardar (no se toman del navegador) y quedan como foto en el
+informe: si después se corrigen horas o fichadas, el informe guardado no cambia salvo que se edite el período.
+
+## API
+
+| Ruta | Uso |
+|---|---|
+| `GET /api/rrhh/desempeno/[operatorId]` | Historial (filtrado para la propia persona) |
+| `POST /api/rrhh/desempeno/[operatorId]` | Alta (multipart: `datos` JSON y `archivo` opcional) |
+| `POST /api/rrhh/desempeno/[operatorId]/datos` | Datos del período e informe anterior, sin guardar |
+| `POST /api/rrhh/desempeno/[operatorId]/analizar` | Datos + análisis con IA, sin guardar |
+| `PATCH`, `DELETE /api/rrhh/desempeno/registros/[id]` | Editar (con `parametros` recalcula los datos) o borrar |
+| `GET /api/rrhh/desempeno/registros/[id]/archivo` | Escaneo (URL prefirmada, inline) |
+| `POST /api/rrhh/desempeno/registros/[id]/conocimiento` | La persona confirma la lectura |
+
+Todo queda en la auditoría (`RegistroDesempeno`). Tabla: `prisma/sql/20261214_desempeno`.

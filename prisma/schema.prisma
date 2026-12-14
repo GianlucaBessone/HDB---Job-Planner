@@ -217,10 +217,12 @@ model Operator {
   viajesParticipante ViajeParticipante[]
 
   // Legajo del personal
-  legajo           LegajoPersonal?
+  legajo             LegajoPersonal?
   // Vacaciones planificadas (bloquean la Agenda del equipo)
-  vacaciones       VacacionPeriodo[]
-  documentosLegajo DocumentoPersonal[]
+  vacaciones         VacacionPeriodo[]
+  documentosLegajo   DocumentoPersonal[]
+  // Desempeño: informes, llamados de atención y notas de RRHH (prisma/sql/20261214_desempeno)
+  registrosDesempeno RegistroDesempeno[]
 
   // Solicitudes y aprobaciones
   solicitudesHechas    Solicitud[] @relation("SolicitudSolicitante")
@@ -4297,6 +4299,45 @@ model DocumentoPersonal {
 
   @@index([operatorId])
   @@index([fechaVencimiento])
+}
+
+// ─── Desempeño del personal (prisma/sql/20261214_desempeno) ─────────────────────────────────────────────
+// Historial de desempeño de una persona: informes de desempeño (asistidos por IA), llamados de atención y notas de
+// RRHH. Los informes y las notas son internos (solo quien tiene rrhh.desempeno_ver) o compartidos con la persona;
+// los llamados de atención siempre los ve la persona. Cualquiera puede llevar un PDF o imagen escaneada.
+model RegistroDesempeno {
+  id                   String    @id @default(cuid())
+  operatorId           String
+  operator             Operator  @relation(fields: [operatorId], references: [id], onDelete: Cascade)
+  tipo                 String // informe | llamado_atencion | nota
+  titulo               String
+  fecha                String // YYYY-MM-DD: del informe, del hecho o de la nota
+  visibilidad          String    @default("interno") // interno | compartido (llamado_atencion: siempre compartido)
+  contenido            String?   @db.Text // texto escrito (puede reemplazarse por el archivo escaneado)
+  gravedad             String? // llamado_atencion: leve | moderada | grave
+  // Informe: período evaluado, parámetros, datos recopilados, puntajes del evaluador y análisis de la IA
+  periodoDesde         String? // YYYY-MM-DD
+  periodoHasta         String? // YYYY-MM-DD
+  calificacion         Int? // 1 a 5
+  criterios            Json? // [{ id, puntaje }]
+  metricas             Json? // foto de los datos del período al guardar (horas, faltas, carpetas médicas…)
+  analisis             Json? // resumen, fortalezas, aspectos a mejorar, plan de mejora y comparación
+  analizadoConIa       Boolean   @default(false)
+  informeAnteriorId    String? // informe con el que se comparó
+  // Archivo escaneado (rrhh/desempeno/<uuid>.<ext> en el almacenamiento de archivos)
+  archivoKey           String?
+  archivoNombre        String?
+  archivoTipo          String?
+  // La persona tomó conocimiento (solo lo que puede ver)
+  conocidoAt           DateTime?
+  creadoPorId          String?
+  creadoPorNombre      String?
+  actualizadoPorNombre String?
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
+
+  @@index([operatorId, fecha])
+  @@index([tipo])
 }
 
 // ─── Solicitudes y aprobaciones (auditoría, faltante / F8) ──────────────────────────────────────────────

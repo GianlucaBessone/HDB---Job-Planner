@@ -2,7 +2,7 @@
  * Tipos de la ficha única de la persona (sin dependencias de servidor; los usa la pantalla).
  */
 
-export type SeccionFicha = 'legajo' | 'accesos' | 'epp' | 'formacion' | 'horas' | 'viajes';
+export type SeccionFicha = 'legajo' | 'desempeno' | 'accesos' | 'epp' | 'formacion' | 'horas' | 'viajes';
 
 export interface FichaPersona {
     persona: {
@@ -58,6 +58,7 @@ export interface FichaPersona {
 export const ETIQUETA_SECCION: Record<SeccionFicha | 'resumen', string> = {
     resumen: 'Resumen',
     legajo: 'Legajo',
+    desempeno: 'Desempeño',
     accesos: 'Accesos',
     epp: 'EPP',
     formacion: 'Formación',
