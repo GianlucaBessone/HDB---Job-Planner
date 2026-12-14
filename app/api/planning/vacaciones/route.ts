@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
 import { logAudit } from '@/lib/audit';
 import { exigirAcceso } from '@/lib/permisosServer';
-import { deVacacionesEn, esTablaVacacionesFaltante, hoyArgentina, sumarDias } from '@/lib/vacaciones';
+import { deVacacionesEn, esTablaVacacionesFaltante, hoyArgentina, sumarDias, vacacionesEntre } from '@/lib/vacaciones';
 
 export const dynamic = 'force-dynamic';
 
@@ -23,6 +23,7 @@ const periodoSchema = z
 /**
  * GET /api/planning/vacaciones
  *   ?fecha=YYYY-MM-DD → quiénes están de vacaciones ese día (lo usa la Agenda para bloquearlos).
+ *   ?desde=&hasta=    → períodos que tocan el rango (lo usa la planificación semanal para la disponibilidad).
  *   sin fecha         → períodos vigentes y futuros; con ?pasadas=1, también los de los últimos 90 días.
  */
 export async function GET(req: Request) {
@@ -30,6 +31,16 @@ export async function GET(req: Request) {
     if (acceso instanceof NextResponse) return acceso;
 
     const url = new URL(req.url);
+    const desde = url.searchParams.get('desde');
+    const hasta = url.searchParams.get('hasta');
+    if (desde || hasta) {
+        if (!desde || !hasta || !FECHA.test(desde) || !FECHA.test(hasta) || desde > hasta) {
+            return NextResponse.json({ error: 'Rango de fechas inválido' }, { status: 400 });
+        }
+        const periodos = await vacacionesEntre(desde, hasta);
+        return NextResponse.json({ periodos });
+    }
+
     const fecha = url.searchParams.get('fecha');
     if (fecha) {
         if (!FECHA.test(fecha)) return NextResponse.json({ error: 'Fecha inválida' }, { status: 400 });
