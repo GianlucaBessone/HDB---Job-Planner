@@ -44,7 +44,11 @@ export function MetricasVista({ m }: { m: MetricasDesempeno }) {
                 <Stat
                     label="Llegadas tarde"
                     value={m.puntualidad.llegadasTarde}
-                    hint={`Después de ${m.parametros.horaEntrada} + ${m.parametros.toleranciaMin} min${m.puntualidad.llegadasTarde ? ` · ${m.puntualidad.minutosPromedioTarde} min de demora promedio` : ''}`}
+                    hint={
+                        m.puntualidad.marcadas !== undefined
+                            ? `${m.puntualidad.marcadas} marcadas en control horario${m.puntualidad.llegadasTarde ? ` · ${m.puntualidad.minutosPromedioTarde} min de demora promedio` : ''}`
+                            : `Después de ${m.parametros.horaEntrada} + ${m.parametros.toleranciaMin} min${m.puntualidad.llegadasTarde ? ` · ${m.puntualidad.minutosPromedioTarde} min de demora promedio` : ''}`
+                    }
                     tone={m.puntualidad.llegadasTarde ? 'warning' : 'success'}
                 />
                 <Stat
@@ -115,7 +119,12 @@ export function MetricasVista({ m }: { m: MetricasDesempeno }) {
                             <Fila k="Fichadas marcadas como sospechosas" v={m.fichadasObservadas} />
                         </dl>
                     </div>
-                    <Fechas titulo="Fechas de llegadas tarde" items={m.puntualidad.fechas.map((f) => `${fechaCorta(f.fecha)} · ${f.ingreso} (+${f.minutos} min)`)} />
+                    <Fechas
+                        titulo="Fechas de llegadas tarde"
+                        items={m.puntualidad.fechas.map(
+                            (f) => `${fechaCorta(f.fecha)} · ${f.ingreso} (+${f.minutos} min${f.origen === 'marcada' ? ', marcada' : f.origen === 'estimada' ? `, después de ${m.parametros.horaEntrada}` : ''})`
+                        )}
+                    />
                     <Fechas titulo="Fechas de faltas" items={m.ausencias.fechasFaltas.map(fechaCorta)} />
                     <Fechas titulo="Fechas de carpetas médicas" items={m.ausencias.fechasCarpetas.map(fechaCorta)} />
                     {m.llamadosAtencion.titulos.length > 0 && <Fechas titulo="Llamados de atención del período" items={m.llamadosAtencion.titulos} />}

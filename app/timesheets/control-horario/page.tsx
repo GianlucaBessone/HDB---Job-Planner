@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AsistenciaNav } from '@/components/asistencia/AsistenciaNav';
-import { AlertTriangle, Check, ClipboardCheck, FilterX, Loader2, MapPin, PenLine, Printer, RefreshCw, ShieldAlert, ClipboardList } from 'lucide-react';
+import { AlertTriangle, Check, ClipboardCheck, Clock, FilterX, Loader2, MapPin, PenLine, Printer, RefreshCw, ShieldAlert, ClipboardList } from 'lucide-react';
 import ModuleHeader from '@/components/ModuleHeader';
 import SearchableSelect from '@/components/ui/SearchableSelect';
 import { Badge, Button, Dialog, EmptyState, ErrorState, Field, LoadingState, Pagination, SegmentedControl, Stat, Textarea } from '@/components/ui';
@@ -24,7 +24,10 @@ import {
     formatHoras,
     formatRango,
     horasEntre,
+    minutosEntre,
+    TOLERANCIA_MINUTOS,
     type AjusteDia,
+    type LlegadaTardeDia,
     type ControlHorarioRow,
     type EstadoControl,
 } from '@/lib/controlHorario';
@@ -62,10 +65,11 @@ export default function ControlHorarioPage() {
         to: hoyAR(),
         operatorId: '',
         projectId: '',
-        vista: 'todas' as 'todas' | 'diferencias',
+        vista: 'todas' as 'todas' | 'diferencias' | 'tarde',
     });
     const [rows, setRows] = useState<ControlHorarioRow[]>([]);
     const [ajustesDisponibles, setAjustesDisponibles] = useState(true);
+    const [llegadasDisponibles, setLlegadasDisponibles] = useState(true);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
     const [operators, setOperators] = useState<{ id: string; nombre: string }[]>([]);
@@ -73,6 +77,7 @@ export default function ControlHorarioPage() {
     const [page, setPage] = useState(1);
     const [informeOpen, setInformeOpen] = useState(false);
     const [editing, setEditing] = useState<ControlHorarioRow | null>(null);
+    const [marcandoTarde, setMarcandoTarde] = useState<ControlHorarioRow | null>(null);
 
     useEffect(() => {
         try {
@@ -125,6 +130,7 @@ export default function ControlHorarioPage() {
             if (!res.ok) throw new Error(data?.error || 'No se pudo cargar el control horario');
             setRows(Array.isArray(data?.rows) ? data.rows : []);
             setAjustesDisponibles(data?.ajustesDisponibles !== false);
+            setLlegadasDisponibles(data?.llegadasDisponibles !== false);
             setPage(1);
         } catch (err: any) {
             setError(err?.message || 'No se pudo cargar el control horario');
@@ -137,10 +143,11 @@ export default function ControlHorarioPage() {
         if (allowed) load();
     }, [allowed, load]);
 
-    const visibles = useMemo(
-        () => (filters.vista === 'diferencias' ? rows.filter(r => evaluarFila(r).conDiferencia) : rows),
-        [rows, filters.vista]
-    );
+    const visibles = useMemo(() => {
+        if (filters.vista === 'diferencias') return rows.filter(r => evaluarFila(r).conDiferencia);
+        if (filters.vista === 'tarde') return rows.filter(r => r.llegadaTarde || evaluarFila(r).llegadaTardePosible);
+        return rows;
+    }, [rows, filters.vista]);
     const totales = useMemo(() => calcularTotales(rows), [rows]);
     const pageRows = visibles.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
     const hayFiltros = !!(filters.operatorId || filters.projectId || filters.vista !== 'todas');
@@ -152,6 +159,10 @@ export default function ControlHorarioPage() {
 
     const actualizarAjuste = (key: string, ajuste: AjusteDia | null) => {
         setRows(prev => prev.map(r => (r.key === key ? { ...r, ajuste } : r)));
+    };
+
+    const actualizarLlegadaTarde = (key: string, llegadaTarde: LlegadaTardeDia | null) => {
+        setRows(prev => prev.map(r => (r.key === key ? { ...r, llegadaTarde } : r)));
     };
 
     const registerCommand = useCommandStore(s => s.registerCommand);
@@ -252,6 +263,7 @@ export default function ControlHorarioPage() {
                             options={[
                                 { value: 'todas', label: 'Todas' },
                                 { value: 'diferencias', label: `Con diferencias (${totales.filasConDiferencia})` },
+                                { value: 'tarde', label: `Llegadas tarde (${totales.llegadasTarde + totales.llegadasTardeSinRevisar})` },
                             ]}
                         />
                         {hayFiltros && (
@@ -277,8 +289,17 @@ export default function ControlHorarioPage() {
                 </div>
             )}
 
+            {!llegadasDisponibles && (
+                <div className="surface p-4 flex items-start gap-3 border-warning-300 dark:border-warning-800 bg-warning-50 dark:bg-warning-950/40" role="status">
+                    <AlertTriangle className="w-4 h-4 mt-0.5 text-warning-700 dark:text-warning-300 shrink-0" />
+                    <p className="text-[13px] text-warning-800 dark:text-warning-200">
+                        Las llegadas tarde todavía no se pueden marcar: falta crear la tabla de llegadas tarde en la base de datos.
+                    </p>
+                </div>
+            )}
+
             {/* Indicadores */}
-            <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+            <div className="grid grid-cols-2 lg:grid-cols-6 gap-3">
                 <Stat label="Horas registro" value={formatHoras(totales.horasRegistro)} hint={`${formatHoras(totales.horasExtra)} extra · ${totales.dias} jornadas`} />
                 <Stat label="Horas fichada GPS" value={formatHoras(totales.horasGps)} hint={totales.gpsAbiertas ? `${totales.gpsAbiertas} sin cierre` : 'Fichadas cerradas'} />
                 <Stat
@@ -293,7 +314,13 @@ export default function ControlHorarioPage() {
                     hint={`${totales.sinGps} sin fichada · ${totales.sinRegistro} sin registro`}
                     tone={totales.filasConDiferencia > 0 ? 'warning' : 'success'}
                 />
-                <Stat label="Horas finales" value={formatHoras(totales.horasFinales)} hint={`${totales.ajustes} ${totales.ajustes === 1 ? 'ajuste' : 'ajustes'} cargados`} className="col-span-2 lg:col-span-1" />
+                <Stat
+                    label="Llegadas tarde"
+                    value={totales.llegadasTarde}
+                    hint={totales.llegadasTardeSinRevisar ? `${totales.llegadasTardeSinRevisar} por revisar` : 'Ninguna por revisar'}
+                    tone={totales.llegadasTardeSinRevisar > 0 ? 'warning' : 'neutral'}
+                />
+                <Stat label="Horas finales" value={formatHoras(totales.horasFinales)} hint={`${totales.ajustes} ${totales.ajustes === 1 ? 'ajuste' : 'ajustes'} cargados`} />
             </div>
 
             {/* Tabla */}
@@ -305,8 +332,14 @@ export default function ControlHorarioPage() {
                 ) : visibles.length === 0 ? (
                     <EmptyState
                         icon={<ClipboardCheck />}
-                        title={rows.length === 0 ? 'No hay jornadas en el período' : 'No hay jornadas con diferencias'}
-                        description={rows.length === 0 ? 'No hay registros de tiempo ni fichadas GPS con estos filtros.' : 'Todas las jornadas del período coinciden dentro de la tolerancia de 15 minutos.'}
+                        title={rows.length === 0 ? 'No hay jornadas en el período' : filters.vista === 'tarde' ? 'No hay llegadas tarde' : 'No hay jornadas con diferencias'}
+                        description={
+                            rows.length === 0
+                                ? 'No hay registros de tiempo ni fichadas GPS con estos filtros.'
+                                : filters.vista === 'tarde'
+                                    ? `Ninguna fichada GPS entra ${TOLERANCIA_MINUTOS} minutos o más después del ingreso registrado.`
+                                    : `Todas las jornadas del período difieren menos de ${TOLERANCIA_MINUTOS} minutos.`
+                        }
                         action={hayFiltros ? <Button variant="secondary" icon={<FilterX />} onClick={limpiarFiltros}>Limpiar filtros</Button> : undefined}
                     />
                 ) : (
@@ -331,8 +364,10 @@ export default function ControlHorarioPage() {
                                             key={row.key}
                                             row={row}
                                             ajustesDisponibles={ajustesDisponibles}
+                                            llegadasDisponibles={llegadasDisponibles}
                                             onSaved={a => actualizarAjuste(row.key, a)}
                                             onEdit={() => setEditing(row)}
+                                            onLlegadaTarde={() => setMarcandoTarde(row)}
                                         />
                                     ))}
                                 </tbody>
@@ -344,7 +379,8 @@ export default function ControlHorarioPage() {
             </div>
 
             <p className="text-caption text-slate-500 dark:text-slate-400">
-                Se marcan las jornadas cuyas horas GPS y de registro difieren en más de 15 minutos, o cuyo ingreso o egreso difiere en más de 15 minutos.
+                Se marcan para revisión las jornadas cuyas horas GPS y de registro difieren en 15 minutos o más, o cuyo ingreso o egreso difiere en 15 minutos o más.
+                Si la fichada GPS entra 15 minutos o más después del ingreso registrado, quien revisa puede marcar la jornada como llegada tarde: cuenta en el informe de desempeño.
                 El ajuste se guarda al salir del campo; las horas finales son las del ajuste o, si no hay, las del registro.
             </p>
 
@@ -352,6 +388,12 @@ export default function ControlHorarioPage() {
                 row={editing}
                 onClose={() => setEditing(null)}
                 onSaved={(key, a) => { actualizarAjuste(key, a); setEditing(null); }}
+            />
+
+            <LlegadaTardeDialog
+                row={marcandoTarde}
+                onClose={() => setMarcandoTarde(null)}
+                onSaved={(key, l) => { actualizarLlegadaTarde(key, l); setMarcandoTarde(null); }}
             />
 
             <InformeControlHorario
@@ -393,13 +435,17 @@ async function quitarAjuste(row: ControlHorarioRow): Promise<void> {
 function FilaControl({
     row,
     ajustesDisponibles,
+    llegadasDisponibles,
     onSaved,
     onEdit,
+    onLlegadaTarde,
 }: {
     row: ControlHorarioRow;
     ajustesDisponibles: boolean;
+    llegadasDisponibles: boolean;
     onSaved: (a: AjusteDia | null) => void;
     onEdit: () => void;
+    onLlegadaTarde: () => void;
 }) {
     const ev = evaluarFila(row);
     const { registro, gps, ajuste } = row;
@@ -512,6 +558,25 @@ function FilaControl({
                                 {gps.fichadas} fichadas{gps.abierta ? ' · una sin cierre' : ''}
                             </span>
                         )}
+                        {row.llegadaTarde ? (
+                            <button
+                                type="button"
+                                className="block mt-1 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default"
+                                title={[
+                                    `Ingreso registrado ${row.llegadaTarde.horaEsperada}, llegó ${row.llegadaTarde.horaLlegada}`,
+                                    row.llegadaTarde.marcadoPorNombre ? `Marcó ${row.llegadaTarde.marcadoPorNombre}` : '',
+                                    row.llegadaTarde.observacion || '',
+                                ].filter(Boolean).join(' · ')}
+                                disabled={!llegadasDisponibles}
+                                onClick={onLlegadaTarde}
+                            >
+                                <Badge tone="danger" dot>Llegada tarde · +{row.llegadaTarde.minutos} min</Badge>
+                            </button>
+                        ) : ev.llegadaTardePosible && llegadasDisponibles ? (
+                            <Button variant="ghost" size="sm" icon={<Clock />} className="mt-0.5 -ml-2" onClick={onLlegadaTarde}>
+                                Llegada tarde
+                            </Button>
+                        ) : null}
                     </>
                 ) : (
                     <span className="text-slate-400">—</span>
@@ -711,6 +776,151 @@ function AjusteDialog({
                     onChange={e => setObservacion(e.target.value)}
                     placeholder="Ej.: olvidó fichar la salida; confirmado con el supervisor de obra"
                 />
+            </div>
+        </Dialog>
+    );
+}
+
+// ── Llegada tarde ────────────────────────────────────────────────────
+
+async function guardarLlegadaTarde(row: ControlHorarioRow, horaEsperada: string, horaLlegada: string, observacion: string | null): Promise<LlegadaTardeDia> {
+    const res = await safeApiRequest('/api/control-horario/llegada-tarde', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ operatorId: row.operatorId, fecha: row.fecha, horaEsperada, horaLlegada, observacion }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data?.error || 'No se pudo marcar la llegada tarde');
+    if (res.headers.get('X-Offline-Response')) throw new Error('Sin conexión: la llegada tarde no se guardó.');
+    return data;
+}
+
+async function quitarLlegadaTarde(row: ControlHorarioRow): Promise<void> {
+    const params = new URLSearchParams({ operatorId: row.operatorId, fecha: row.fecha });
+    const res = await safeApiRequest(`/api/control-horario/llegada-tarde?${params.toString()}`, { method: 'DELETE' });
+    if (!res.ok) {
+        const data = await res.json().catch(() => null);
+        throw new Error(data?.error || 'No se pudo quitar la llegada tarde');
+    }
+}
+
+function LlegadaTardeDialog({
+    row,
+    onClose,
+    onSaved,
+}: {
+    row: ControlHorarioRow | null;
+    onClose: () => void;
+    onSaved: (key: string, l: LlegadaTardeDia | null) => void;
+}) {
+    const [esperada, setEsperada] = useState('');
+    const [llegada, setLlegada] = useState('');
+    const [observacion, setObservacion] = useState('');
+    const [saving, setSaving] = useState(false);
+
+    useEffect(() => {
+        if (!row) return;
+        setEsperada(row.llegadaTarde?.horaEsperada || row.registro?.ingreso || '');
+        setLlegada(row.llegadaTarde?.horaLlegada || row.gps?.ingreso || '');
+        setObservacion(row.llegadaTarde?.observacion || '');
+    }, [row]);
+
+    if (!row) return null;
+
+    const minutos = HORA.test(esperada) && HORA.test(llegada) ? minutosEntre(esperada, llegada) : null;
+    const valido = minutos !== null && minutos > 0;
+
+    const guardar = async () => {
+        if (!valido) return;
+        setSaving(true);
+        try {
+            const l = await guardarLlegadaTarde(row, esperada, llegada, observacion.trim() || null);
+            onSaved(row.key, l);
+            showToast(row.llegadaTarde ? 'Llegada tarde actualizada' : 'Llegada tarde marcada', 'success');
+        } catch (err: any) {
+            showToast(err?.message || 'No se pudo marcar la llegada tarde', 'error');
+        } finally {
+            setSaving(false);
+        }
+    };
+
+    const quitar = async () => {
+        setSaving(true);
+        try {
+            await quitarLlegadaTarde(row);
+            onSaved(row.key, null);
+            showToast('Llegada tarde quitada', 'success');
+        } catch (err: any) {
+            showToast(err?.message || 'No se pudo quitar la llegada tarde', 'error');
+        } finally {
+            setSaving(false);
+        }
+    };
+
+    return (
+        <Dialog
+            open={!!row}
+            onClose={onClose}
+            dismissible={!saving}
+            size="md"
+            title={row.llegadaTarde ? 'Llegada tarde' : 'Marcar llegada tarde'}
+            description={`${row.operatorName} · ${formatDate(row.fecha)}`}
+            footer={
+                <>
+                    {row.llegadaTarde && (
+                        <Button variant="danger-ghost" onClick={quitar} disabled={saving} className="sm:mr-auto">
+                            No fue llegada tarde
+                        </Button>
+                    )}
+                    <Button variant="secondary" onClick={onClose} disabled={saving}>Cancelar</Button>
+                    <Button onClick={guardar} isLoading={saving} disabled={!valido}>
+                        {row.llegadaTarde ? 'Guardar' : 'Marcar llegada tarde'}
+                    </Button>
+                </>
+            }
+        >
+            <div className="space-y-4">
+                <div className="grid grid-cols-2 gap-3 text-[13px]">
+                    <div className="rounded-xl border border-border p-3">
+                        <p className="text-caption text-slate-500 dark:text-slate-400">Registro</p>
+                        <p className="font-semibold tabular-nums text-slate-900 dark:text-slate-100">
+                            {row.registro ? formatRango(row.registro.ingreso, row.registro.egreso) : 'Sin registro'}
+                        </p>
+                    </div>
+                    <div className="rounded-xl border border-border p-3">
+                        <p className="text-caption text-slate-500 dark:text-slate-400">Fichada GPS</p>
+                        <p className="font-semibold tabular-nums text-slate-900 dark:text-slate-100">
+                            {row.gps ? formatRango(row.gps.ingreso, row.gps.egreso, row.gps.abierta) : 'Sin fichada'}
+                        </p>
+                    </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                    <Field label="Ingreso registrado" htmlFor="tarde-esperada" required>
+                        <input id="tarde-esperada" type="time" className="input tabular-nums" value={esperada} onChange={e => setEsperada(e.target.value)} />
+                    </Field>
+                    <Field
+                        label="Llegó"
+                        htmlFor="tarde-llegada"
+                        required
+                        hint={minutos !== null ? (minutos > 0 ? `${minutos} min tarde` : 'Tiene que ser después del ingreso registrado') : undefined}
+                    >
+                        <input id="tarde-llegada" type="time" className="input tabular-nums" value={llegada} onChange={e => setLlegada(e.target.value)} data-autofocus />
+                    </Field>
+                </div>
+
+                <Textarea
+                    label="Observación"
+                    hint="Opcional. La ve quien arme el informe de desempeño."
+                    value={observacion}
+                    maxLength={500}
+                    onChange={e => setObservacion(e.target.value)}
+                    placeholder="Ej.: avisó que había paro de transporte"
+                />
+
+                <p className="text-caption text-slate-500 dark:text-slate-400">
+                    Marcar la llegada tarde no cambia las horas del día. Si también hay que corregir las horas, cargá un ajuste.
+                </p>
             </div>
         </Dialog>
     );

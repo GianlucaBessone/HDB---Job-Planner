@@ -67,6 +67,7 @@ export async function exportarControlHorarioExcel(
         ['Sin fichada', totales.sinGps],
         ['Sin registro', totales.sinRegistro],
         ['Fichada sin cierre', totales.gpsAbiertas],
+        ['Llegadas tarde marcadas', totales.llegadasTarde],
         [],
         ['Totales por operador'],
     ];
@@ -103,7 +104,7 @@ export async function exportarControlHorarioExcel(
         'Ingreso registro', 'Egreso registro', 'H. registro', 'H. extra',
         'Ingreso GPS', 'Egreso GPS', 'Fichada sin cierre', 'H. GPS', 'Dif. GPS − reg.',
         'Ingreso ajuste', 'Egreso ajuste', 'H. ajuste', 'Ajustado por',
-        'H. finales', 'Estado', 'Causas', 'Observación',
+        'H. finales', 'Estado', 'Causas', 'Observación', 'Llegada tarde (min)',
     ]];
     const ordenadas = [...rows].sort((a, b) => a.operatorName.localeCompare(b.operatorName, 'es') || a.fecha.localeCompare(b.fecha));
     for (const r of ordenadas) {
@@ -131,6 +132,7 @@ export async function exportarControlHorarioExcel(
             ESTADO_LABEL[ev.estado],
             registro?.causas.join(', ') || null,
             ajuste?.observacion ?? null,
+            r.llegadaTarde ? r.llegadaTarde.minutos : null,
         ]);
     }
     detalle.push([
@@ -139,6 +141,7 @@ export async function exportarControlHorarioExcel(
         null, null, null, totales.horasGps, round2(totales.diferenciaNeta),
         null, null, totales.ajustes ? totales.horasAjustadas : null, null,
         totales.horasFinales, `${totales.filasConDiferencia} con diferencia`, null, null,
+        totales.llegadasTarde ? `${totales.llegadasTarde} llegadas tarde` : null,
     ]);
 
     const wsDetalle = XLSX.utils.aoa_to_sheet(detalle);
@@ -155,7 +158,7 @@ export async function exportarControlHorarioExcel(
         { wch: 9 }, { wch: 9 }, { wch: 10 }, { wch: 9 },
         { wch: 9 }, { wch: 9 }, { wch: 9 }, { wch: 9 }, { wch: 12 },
         { wch: 9 }, { wch: 9 }, { wch: 9 }, { wch: 20 },
-        { wch: 10 }, { wch: 16 }, { wch: 28 }, { wch: 32 },
+        { wch: 10 }, { wch: 16 }, { wch: 28 }, { wch: 32 }, { wch: 12 },
     ];
     wsDetalle['!autofilter'] = { ref: XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: detalle.length - 2, c: detalle[0].length - 1 } }) };
 

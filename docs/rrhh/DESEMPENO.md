@@ -34,8 +34,11 @@ Los escaneos se ven dentro de la app (visor PDF o imagen) y se pueden abrir apar
      horas, sin las filas con causa).
    - Faltas, carpetas médicas y otras causas: días con `TimeEntry.causaRegistro` (la causa que contiene "falta" o
      "ausen" cuenta como falta; "médica" o "carpeta", como carpeta médica; el resto, por nombre).
-   - Llegadas tarde: días cuyo primer ingreso supera hora de entrada + tolerancia. El ingreso sale del ajuste validado
-     del control horario; si no hay, de la primera fichada GPS; si no, del registro de horas.
+   - Llegadas tarde: primero, las que marcó quien revisó el control horario (`LlegadaTarde`, ver
+     [Control horario](#llegadas-tarde-en-el-control-horario)), con la demora contra el ingreso registrado. Para el resto
+     de los días se estima: el primer ingreso supera hora de entrada + tolerancia. Ese ingreso sale del ajuste validado
+     del control horario; si no hay, de la primera fichada GPS; si no, del registro de horas. Cada fecha indica si fue
+     marcada o estimada, y la IA recibe las dos cantidades por separado.
    - Proyectos en los que participó (horas y días), tareas (completadas, a tiempo, vencidas sin completar),
      capacitaciones y competencias, vacaciones, viajes, sugerencias presentadas, llamados de atención del período y
      fichadas marcadas como sospechosas.
@@ -54,6 +57,21 @@ evaluación. Cada llamada queda en la Auditoría de IA.
 
 Los datos del período se recalculan en el servidor al guardar (no se toman del navegador) y quedan como foto en el
 informe: si después se corrigen horas o fichadas, el informe guardado no cambia salvo que se edite el período.
+
+## Llegadas tarde en el control horario
+
+En `/timesheets/control-horario` se marcan para revisión las jornadas cuyo ingreso o egreso GPS difiere 15 minutos o
+más del registro (por ejemplo, registró 07:00–15:00 y la fichada GPS dice 07:15–15:05). Si la fichada entra 15 minutos
+o más después del ingreso registrado, la fila muestra el botón **Llegada tarde**: quien revisa confirma la hora de
+llegada (por defecto, la de la fichada), agrega una observación si hace falta y la marca. La jornada queda con la
+etiqueta "Llegada tarde · +N min"; tocándola se corrige o se quita ("No fue llegada tarde"). Marcarla no cambia las
+horas del día: para eso está el ajuste.
+
+- La vista **Llegadas tarde** del filtro muestra las marcadas y las posibles sin marcar; el indicador cuenta las
+  marcadas y cuántas quedan por revisar. El informe PDF/Excel las incluye.
+- API: `PUT /api/control-horario/llegada-tarde` (`operatorId`, `fecha`, `horaEsperada`, `horaLlegada`, `observacion`)
+  y `DELETE /api/control-horario/llegada-tarde?operatorId=&fecha=`. Pide `timesheets.control_horario` y queda en la
+  auditoría (`LLEGADA_TARDE`). Tabla: `prisma/sql/20261214_llegada_tarde`.
 
 ## API
 

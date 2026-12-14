@@ -296,8 +296,8 @@ function DocumentoControlHorario({
                     Fichada GPS: suma de las fichadas cerradas del día; las fichadas sin cierre no suman horas.
                 </p>
                 <p>
-                    Se marca una jornada cuando las horas GPS y las del registro difieren en más de {formatHoras(TOLERANCIA_HORAS)} h, cuando el ingreso o el egreso
-                    difieren en más de {TOLERANCIA_MINUTOS} minutos, o cuando falta una de las dos fuentes. Horas finales: las del ajuste del supervisor si existe; si no, las del registro.
+                    Se marca una jornada cuando las horas GPS y las del registro difieren en {formatHoras(TOLERANCIA_HORAS)} h o más, cuando el ingreso o el egreso
+                    difieren en {TOLERANCIA_MINUTOS} minutos o más, o cuando falta una de las dos fuentes. Las llegadas tarde las marca quien revisa. Horas finales: las del ajuste del supervisor si existe; si no, las del registro.
                 </p>
             </section>
 
@@ -394,6 +394,7 @@ function FilaDetalle({ row, mostrarOperador }: { row: ControlHorarioRow; mostrar
     const marcaHoras = ev.estado !== 'ok' && ev.estado !== 'gps_abierta' ? MARCA : '';
     const estado = [
         ev.estado !== 'ok' ? ESTADO_LABEL[ev.estado] : null,
+        row.llegadaTarde ? `Llegada tarde (+${row.llegadaTarde.minutos} min)` : null,
         registro?.causas.length ? registro.causas.join(', ') : null,
         ajuste?.observacion || null,
     ].filter(Boolean).join(' · ');
@@ -425,7 +426,7 @@ function ResumenTotales({ t, compacto = false }: { t: TotalesControl; compacto?:
         { label: `Horas ajustadas (${t.ajustes} ${t.ajustes === 1 ? 'ajuste' : 'ajustes'})`, valor: formatHoras(t.horasAjustadas) },
         { label: 'Horas finales', valor: formatHoras(t.horasFinales) },
     ];
-    const conteos = `Con diferencia: ${t.filasConDiferencia} · Sin fichada: ${t.sinGps} · Sin registro: ${t.sinRegistro} · Fichada sin cierre: ${t.gpsAbiertas}`;
+    const conteos = `Con diferencia: ${t.filasConDiferencia} · Sin fichada: ${t.sinGps} · Sin registro: ${t.sinRegistro} · Fichada sin cierre: ${t.gpsAbiertas} · Llegadas tarde: ${t.llegadasTarde}`;
     return (
         <div className="space-y-1.5">
             <div className={`grid ${compacto ? 'grid-cols-6' : 'grid-cols-3 sm:grid-cols-6'} border border-slate-300 dark:border-slate-600 divide-x divide-slate-300 dark:divide-slate-600`}>

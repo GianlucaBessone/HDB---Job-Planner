@@ -132,12 +132,22 @@ export async function GET(req: Request) {
             ajustesDisponibles = false;
         }
 
+        // Llegadas tarde marcadas (sin la tabla, el cruce funciona igual y no se pueden marcar)
+        let llegadasDisponibles = true;
+        let llegadas: Awaited<ReturnType<typeof prisma.llegadaTarde.findMany>> = [];
+        try {
+            llegadas = await prisma.llegadaTarde.findMany({ where: { fecha: fechaFilter, ...opFilter } });
+        } catch (err) {
+            if (!isMissingTable(err)) throw err;
+            llegadasDisponibles = false;
+        }
+
         const rows = new Map<string, ControlHorarioRow & { _proyectos: Set<string> }>();
         const getRow = (opId: string, fecha: string, nombre: string) => {
             const key = `${opId}|${fecha}`;
             let row = rows.get(key);
             if (!row) {
-                row = { key, operatorId: opId, operatorName: nombre, fecha, proyectos: [], registro: null, gps: null, ajuste: null, _proyectos: new Set() };
+                row = { key, operatorId: opId, operatorName: nombre, fecha, proyectos: [], registro: null, gps: null, ajuste: null, llegadaTarde: null, _proyectos: new Set() };
                 rows.set(key, row);
             }
             return row;
@@ -186,11 +196,24 @@ export async function GET(req: Request) {
             };
         }
 
+        for (const l of llegadas) {
+            const row = rows.get(`${l.operatorId}|${l.fecha}`);
+            if (!row) continue;
+            row.llegadaTarde = {
+                horaEsperada: l.horaEsperada,
+                horaLlegada: l.horaLlegada,
+                minutos: l.minutos,
+                observacion: l.observacion,
+                marcadoPorNombre: l.marcadoPorNombre,
+                updatedAt: l.updatedAt.toISOString(),
+            };
+        }
+
         const result: ControlHorarioRow[] = Array.from(rows.values())
             .map(({ _proyectos, ...row }) => ({ ...row, proyectos: Array.from(_proyectos).sort() }))
             .sort((a, b) => a.operatorName.localeCompare(b.operatorName, 'es') || a.fecha.localeCompare(b.fecha));
 
-        return NextResponse.json({ rows: result, ajustesDisponibles });
+        return NextResponse.json({ rows: result, ajustesDisponibles, llegadasDisponibles });
     } catch (error: any) {
         console.error('GET control-horario', error);
         return NextResponse.json({ error: error?.message || 'No se pudo cargar el control horario' }, { status: 500 });

@@ -223,6 +223,8 @@ model Operator {
   documentosLegajo   DocumentoPersonal[]
   // Desempeño: informes, llamados de atención y notas de RRHH (prisma/sql/20261214_desempeno)
   registrosDesempeno RegistroDesempeno[]
+  // Llegadas tarde marcadas al revisar el control horario (prisma/sql/20261214_llegada_tarde)
+  llegadasTarde      LlegadaTarde[]
 
   // Solicitudes y aprobaciones
   solicitudesHechas    Solicitud[] @relation("SolicitudSolicitante")
@@ -664,6 +666,27 @@ model ControlHorarioAjuste {
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+
+  @@unique([operatorId, fecha])
+  @@index([fecha])
+}
+
+// Llegada tarde marcada por quien revisa el control horario: el operador registró un ingreso y la fichada GPS
+// muestra que llegó más tarde (ej.: registro 07:00, GPS 07:15). Una por operador y día. La usa el informe de
+// desempeño (prisma/sql/20261214_llegada_tarde).
+model LlegadaTarde {
+  id               String   @id @default(cuid())
+  operatorId       String
+  operator         Operator @relation(fields: [operatorId], references: [id], onDelete: Cascade)
+  fecha            String // YYYY-MM-DD
+  horaEsperada     String // HH:mm: ingreso del registro de tiempos
+  horaLlegada      String // HH:mm: ingreso real (fichada GPS u otro dato que confirme quien revisa)
+  minutos          Int
+  observacion      String?  @db.Text
+  marcadoPorId     String?
+  marcadoPorNombre String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
 
   @@unique([operatorId, fecha])
   @@index([fecha])
