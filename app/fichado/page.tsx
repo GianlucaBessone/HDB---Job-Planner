@@ -46,6 +46,16 @@ interface DestinoCandidato {
     asignado: boolean;
 }
 
+interface Ubicacion {
+    lat: number;
+    lng: number;
+    precision: number; // radio de incertidumbre en metros (coords.accuracy)
+}
+
+// Por encima de este margen la lectura no alcanza para distinguir geovallas vecinas
+// (p. ej. la base y una obra lindera): se avisa antes de fichar.
+const PRECISION_MAXIMA_M = 50;
+
 export default function PunchInPage() {
     const [currentUser, setCurrentUser] = useState<any>(null);
     const [projects, setProjects] = useState<Project[]>([]);
@@ -54,9 +64,15 @@ export default function PunchInPage() {
     const [selectedProjectId, setSelectedProjectId] = useState<string>('');
     const [candidatos, setCandidatos] = useState<DestinoCandidato[]>([]);
     const [proyectosAsignadosHoy, setProyectosAsignadosHoy] = useState<string[]>([]);
-    const [location, setLocation] = useState<{ lat: number, lng: number } | null>(null);
+    const [location, setLocation] = useState<Ubicacion | null>(null);
     const [locationError, setLocationError] = useState<string | null>(null);
     const [isRefreshingLocation, setIsRefreshingLocation] = useState(false);
+    const watchIdRef = useRef<number | null>(null);
+    // Destino que el operador eligió a mano entre geovallas superpuestas: una lectura GPS nueva no lo pisa.
+    const eleccionManualRef = useRef<string | null>(null);
+    const ultimaUbicacionRef = useRef<Ubicacion | null>(null);
+    // El operador ya aceptó fichar con la lectura imprecisa (no saltea las demás confirmaciones).
+    const precisionAceptadaRef = useRef(false);
     const [deviceId, setDeviceId] = useState<string>('');
     const [filters, setFilters] = useViewState('fichado-filters', {
         validationMode: 'gps' as 'gps' | 'qr'
@@ -75,6 +91,7 @@ export default function PunchInPage() {
 
     // Custom modal states
     const [geoConfirmOpen, setGeoConfirmOpen] = useState(false);
+    const [precisionConfirmOpen, setPrecisionConfirmOpen] = useState(false);
     const [unassignedConfirmOpen, setUnassignedConfirmOpen] = useState(false);
     const [pendingPunchAction, setPendingPunchAction] = useState<{ action: 'IN' | 'OUT', entryId?: string, projId?: string } | null>(null);
     const [forceConfirmed, setForceConfirmed] = useState(false);
@@ -104,6 +121,7 @@ export default function PunchInPage() {
 
         // Get initial location
         refreshLocation();
+        return () => detenerSeguimiento();
     }, []);
 
     useEffect(() => {
@@ -153,28 +171,55 @@ export default function PunchInPage() {
         }
     };
 
+    const detenerSeguimiento = () => {
+        if (watchIdRef.current !== null && typeof navigator !== 'undefined' && navigator.geolocation) {
+            navigator.geolocation.clearWatch(watchIdRef.current);
+        }
+        watchIdRef.current = null;
+    };
+
+    // La primera lectura suele venir de wifi/antenas, con cientos de metros de error, y recién
+    // después llega el GPS. Por eso se sigue la posición mientras la pantalla está abierta y se
+    // usa la última lectura: el destino detectado se corrige solo a medida que mejora la señal.
     const refreshLocation = () => {
         if (!navigator.geolocation) {
             setLocationError("Geolocalización no soportada por este navegador");
             return;
         }
 
+        detenerSeguimiento();
         setIsRefreshingLocation(true);
         setLocationError(null);
+        setLocation(null);
+        ultimaUbicacionRef.current = null;
 
-        navigator.geolocation.getCurrentPosition(
+        watchIdRef.current = navigator.geolocation.watchPosition(
             (pos) => {
-                setLocation({ lat: pos.coords.latitude, lng: pos.coords.longitude });
+                const nueva = { lat: pos.coords.latitude, lng: pos.coords.longitude, precision: pos.coords.accuracy };
+                ultimaUbicacionRef.current = nueva;
+                setLocation(nueva);
+                setLocationError(null);
                 setIsRefreshingLocation(false);
             },
             (err) => {
                 console.error(err);
-                setLocationError("Error al obtener ubicación. Asegúrate de dar permisos de GPS.");
                 setIsRefreshingLocation(false);
+                if (err.code === err.PERMISSION_DENIED) {
+                    ultimaUbicacionRef.current = null;
+                    setLocation(null);
+                    setLocationError("Sin permiso de ubicación. Habilitá el GPS para esta app.");
+                    return;
+                }
+                // Un timeout con una lectura ya obtenida no invalida esa lectura.
+                if (!ultimaUbicacionRef.current) {
+                    setLocationError("Error al obtener ubicación. Asegúrate de dar permisos de GPS.");
+                }
             },
-            { enableHighAccuracy: true, timeout: 10000 }
+            { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 }
         );
     };
+
+    const precisionBaja = !!location && location.precision > PRECISION_MAXIMA_M;
 
 
     const getDistance = (lat1: number, lng1: number, lat2: number, lng2: number) => {
@@ -217,7 +262,13 @@ export default function PunchInPage() {
         encontrados.sort((a, b) => prioridad(a) - prioridad(b) || a.distancia - b.distancia);
 
         setCandidatos(encontrados);
-        setSelectedProjectId(encontrados[0]?.id ?? ''); // Fuera de toda geovalla = Base
+        const manual = eleccionManualRef.current;
+        if (manual !== null && encontrados.some(c => c.id === manual)) {
+            setSelectedProjectId(manual);
+        } else {
+            eleccionManualRef.current = null;
+            setSelectedProjectId(encontrados[0]?.id ?? ''); // Fuera de toda geovalla = Base
+        }
     }, [location, projects, systemSetting, validationMode, proyectosAsignadosHoy]);
 
     // Pre-validation: check geofence client-side before sending to backend
@@ -251,6 +302,13 @@ export default function PunchInPage() {
             if (validationMode === 'gps' && !location) {
                 showToast("Ubicación necesaria para fichar por GPS. Por favor refresca el GPS.", "info");
                 refreshLocation();
+                return;
+            }
+
+            // Lectura imprecisa: el destino detectado puede ser una geovalla vecina.
+            if (!isForced && !precisionAceptadaRef.current && validationMode === 'gps' && precisionBaja) {
+                setPendingPunchAction({ action, entryId, projId });
+                setPrecisionConfirmOpen(true);
                 return;
             }
 
@@ -329,6 +387,8 @@ export default function PunchInPage() {
             );
             setScannedToken('');
             setSelectedProjectId('');
+            eleccionManualRef.current = null;
+            precisionAceptadaRef.current = false;
             setForceConfirmed(false);
             await loadData(currentUser.id);
         } catch (err: any) {
@@ -412,8 +472,11 @@ export default function PunchInPage() {
                             {location ? 'Ubicación Obtenida' : 'Buscando GPS...'}
                         </p>
                         <p className="text-xs font-bold text-slate-600 dark:text-slate-300">
-                            {location ? `${location.lat.toFixed(5)}, ${location.lng.toFixed(5)}` : locationError || 'Obteniendo coordenadas...'}
+                            {location ? `${location.lat.toFixed(5)}, ${location.lng.toFixed(5)} · ±${Math.round(location.precision)} m` : locationError || 'Obteniendo coordenadas...'}
                         </p>
+                        {precisionBaja && (
+                            <p className="text-[11px] font-semibold text-amber-600">Precisión baja: esperá unos segundos a que mejore la señal.</p>
+                        )}
                     </div>
                 </div>
                 <button 
@@ -525,7 +588,7 @@ export default function PunchInPage() {
                                             type="button"
                                             role="radio"
                                             aria-checked={activo}
-                                            onClick={() => setSelectedProjectId(c.id)}
+                                            onClick={() => { eleccionManualRef.current = c.id; setSelectedProjectId(c.id); }}
                                             className={`w-full flex items-center justify-between gap-3 rounded-xl border px-4 py-3 text-left transition-colors ${activo ? 'border-primary bg-primary/10' : 'border-border bg-card hover:bg-muted'}`}
                                         >
                                             <span className="text-sm font-semibold text-foreground truncate">{c.nombre}</span>
@@ -640,6 +703,30 @@ export default function PunchInPage() {
                     setGeoConfirmOpen(false);
                     setPendingPunchAction(null);
                     setForceConfirmed(false);
+                    precisionAceptadaRef.current = false;
+                }}
+            />
+
+            {/* Modal: Ubicación imprecisa */}
+            <ConfirmDialog
+                isOpen={precisionConfirmOpen}
+                title="Ubicación imprecisa"
+                message={`El GPS todavía tiene un margen de ±${Math.round(location?.precision ?? 0)} m y el destino detectado puede no ser el correcto. Esperá unos segundos a que mejore la señal o fichá igualmente.`}
+                confirmLabel="Fichar Igualmente"
+                variant="warning"
+                onConfirm={() => {
+                    setPrecisionConfirmOpen(false);
+                    precisionAceptadaRef.current = true;
+                    if (pendingPunchAction) {
+                        setTimeout(() => {
+                            handlePunch(pendingPunchAction.action, pendingPunchAction.entryId, pendingPunchAction.projId);
+                        }, 100);
+                    }
+                }}
+                onCancel={() => {
+                    setPrecisionConfirmOpen(false);
+                    setPendingPunchAction(null);
+                    precisionAceptadaRef.current = false;
                 }}
             />
 
@@ -663,6 +750,7 @@ export default function PunchInPage() {
                     setUnassignedConfirmOpen(false);
                     setPendingPunchAction(null);
                     setForceConfirmed(false);
+                    precisionAceptadaRef.current = false;
                 }}
             />
         </div>
