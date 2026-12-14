@@ -31,6 +31,7 @@ import {
 } from 'lucide-react';
 import ConfirmDialog from '@/components/ConfirmDialog';
 import VacacionesPanel from '@/components/planning/VacacionesPanel';
+import SemanaPanel from '@/components/planning/SemanaPanel';
 
 import SearchableSelect from '@/components/SearchableSelect';
 import { Layout } from 'lucide-react';
@@ -57,15 +58,17 @@ export default function PlanningPage() {
     const [duplicateDate, setDuplicateDate] = useState('');
     const router = useRouter();
 
-    // Pestañas: la agenda del día y la planificación de vacaciones (?tab=vacaciones, lo usa el aviso a supervisores)
-    const [tab, setTab] = useState<'agenda' | 'vacaciones'>('agenda');
+    // Pestañas: la agenda del día, la planificación semanal (?tab=semana) y las vacaciones (?tab=vacaciones, lo usa el aviso a supervisores)
+    type Tab = 'agenda' | 'semana' | 'vacaciones';
+    const [tab, setTab] = useState<Tab>('agenda');
     useEffect(() => {
-        if (new URLSearchParams(window.location.search).get('tab') === 'vacaciones') setTab('vacaciones');
+        const t = new URLSearchParams(window.location.search).get('tab');
+        if (t === 'vacaciones' || t === 'semana') setTab(t);
     }, []);
-    const cambiarTab = (t: 'agenda' | 'vacaciones') => {
+    const cambiarTab = (t: Tab) => {
         setTab(t);
         const url = new URL(window.location.href);
-        if (t === 'vacaciones') url.searchParams.set('tab', 'vacaciones');
+        if (t !== 'agenda') url.searchParams.set('tab', t);
         else url.searchParams.delete('tab');
         window.history.replaceState(null, '', url.toString());
     };
@@ -405,14 +408,17 @@ export default function PlanningPage() {
                 icon={<CalendarIcon className="w-5 h-5" />}
                 tabs={[
                     { id: 'agenda', label: 'Agenda' },
+                    { id: 'semana', label: 'Semana' },
                     { id: 'vacaciones', label: 'Vacaciones' },
                 ]}
                 activeTabId={tab}
-                onTabChange={(id) => cambiarTab(id as 'agenda' | 'vacaciones')}
+                onTabChange={(id) => cambiarTab(id as Tab)}
             />
 
             {tab === 'vacaciones' ? (
                 <VacacionesPanel personas={operators} />
+            ) : tab === 'semana' ? (
+                <SemanaPanel personas={operators} proyectos={projects} />
             ) : (
             <>
 

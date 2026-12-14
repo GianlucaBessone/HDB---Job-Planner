@@ -43,6 +43,19 @@ export async function deVacacionesEn(fecha: string): Promise<Map<string, string>
     }
 }
 
+/** Períodos que tocan un rango (inclusive). Sin la tabla, ninguno. */
+export async function vacacionesEntre(desde: string, hasta: string): Promise<{ operatorId: string; desde: string; hasta: string }[]> {
+    try {
+        return await prisma.vacacionPeriodo.findMany({
+            where: { desde: { lte: hasta }, hasta: { gte: desde } },
+            select: { operatorId: true, desde: true, hasta: true },
+        });
+    } catch (e) {
+        if (esTablaVacacionesFaltante(e)) return [];
+        throw e;
+    }
+}
+
 /**
  * Personas de vacaciones asignadas en los bloques de una agenda. Devuelve sus nombres (vacío si no hay ninguna).
  */
