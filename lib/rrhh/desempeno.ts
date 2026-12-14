@@ -223,14 +223,15 @@ const seguro = async <T,>(p: Promise<T>, defecto: T): Promise<T> => {
 
 /**
  * Junta los datos de la persona en el período: horas, faltas, carpetas médicas y otras causas, llegadas tarde
- * (ingreso validado del control horario, si no la fichada GPS, si no el registro de horas), proyectos, tareas,
+ * (las marcadas en el control horario y, para el resto de los días, una estimación contra la hora de entrada de
+ * referencia con el ingreso validado del control horario, si no la fichada GPS, si no el registro de horas), proyectos, tareas,
  * formación, vacaciones, viajes, sugerencias y llamados de atención. Cada fuente que falla queda en cero.
  */
 export async function recopilarMetricas(operatorId: string, p: ParametrosInforme): Promise<MetricasDesempeno> {
     const { desde, hasta } = p;
     const rango = { gte: inicioDia(desde), lte: finDia(hasta) };
 
-    const [entradas, fichadas, ajustes, vacaciones, tareas, capacitaciones, competencias, viajes, sugerencias, llamados] = await Promise.all([
+    const [entradas, fichadas, ajustes, marcadas, vacaciones, tareas, capacitaciones, competencias, viajes, sugerencias, llamados] = await Promise.all([
         seguro(
             prisma.timeEntry.findMany({
                 where: { operatorId, fecha: { gte: desde, lte: hasta } },
@@ -241,6 +242,7 @@ export async function recopilarMetricas(operatorId: string, p: ParametrosInforme
         ),
         seguro(prisma.fichada.findMany({ where: { operatorId, fecha: { gte: desde, lte: hasta } }, select: { fecha: true, horaIngreso: true, isSuspicious: true }, take: 10_000 }), []),
         seguro(prisma.controlHorarioAjuste.findMany({ where: { operatorId, fecha: { gte: desde, lte: hasta } }, select: { fecha: true, horaIngreso: true } }), []),
+        seguro(prisma.llegadaTarde.findMany({ where: { operatorId, fecha: { gte: desde, lte: hasta } }, select: { fecha: true, horaLlegada: true, minutos: true } }), []),
         seguro(prisma.vacacionPeriodo.findMany({ where: { operatorId, desde: { lte: hasta }, hasta: { gte: desde } }, select: { desde: true, hasta: true } }), []),
         seguro(
             prisma.tarea.findMany({
@@ -319,13 +321,21 @@ export async function recopilarMetricas(operatorId: string, p: ParametrosInforme
         if (m !== null && (!ingresoGps.has(f.fecha) || m < ingresoGps.get(f.fecha)!)) ingresoGps.set(f.fecha, m);
     }
     const ingresoAjuste = new Map(ajustes.map((a) => [a.fecha, minutos(a.horaIngreso)] as const).filter((x): x is [string, number] => x[1] !== null));
-    const fechasIngreso = new Set([...Array.from(ingresoAjuste.keys()), ...Array.from(ingresoGps.keys()), ...Array.from(ingresoRegistro.keys())]);
+    const fechasIngreso = new Set([
+        ...Array.from(ingresoAjuste.keys()),
+        ...Array.from(ingresoGps.keys()),
+        ...Array.from(ingresoRegistro.keys()),
+        ...marcadas.map((l) => l.fecha),
+    ]);
     const limite = (minutos(p.horaEntrada) ?? 8 * 60) + p.toleranciaMin;
     const entrada = minutos(p.horaEntrada) ?? 8 * 60;
-    const tarde: { fecha: string; ingreso: string; minutos: number }[] = [];
+    // Las marcadas por quien revisó el control horario valen tal cual; el resto de los días se estima
+    const tarde: MetricasDesempeno['puntualidad']['fechas'] = marcadas.map((l) => ({ fecha: l.fecha, ingreso: l.horaLlegada, minutos: l.minutos, origen: 'marcada' as const }));
+    const fechasMarcadas = new Set(marcadas.map((l) => l.fecha));
     for (const f of Array.from(fechasIngreso)) {
-        const m = ingresoAjuste.get(f) ?? ingresoGps.get(f) ?? ingresoRegistro.get(f)!;
-        if (m > limite) tarde.push({ fecha: f, ingreso: `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`, minutos: m - entrada });
+        if (fechasMarcadas.has(f)) continue;
+        const m = ingresoAjuste.get(f) ?? ingresoGps.get(f) ?? ingresoRegistro.get(f);
+        if (m !== undefined && m > limite) tarde.push({ fecha: f, ingreso: `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`, minutos: m - entrada, origen: 'estimada' });
     }
     tarde.sort((a, b) => a.fecha.localeCompare(b.fecha));
 
@@ -372,6 +382,7 @@ export async function recopilarMetricas(operatorId: string, p: ParametrosInforme
         puntualidad: {
             diasConIngreso: fechasIngreso.size,
             llegadasTarde: tarde.length,
+            marcadas: marcadas.length,
             minutosPromedioTarde: tarde.length ? Math.round(tarde.reduce((a, t) => a + t.minutos, 0) / tarde.length) : 0,
             fechas: tarde.slice(-40),
         },

@@ -7,9 +7,9 @@
 // Los roles habilitados se declaran en lib/viewAccess.ts.
 export { CONTROL_HORARIO_ROLES, canUseControlHorario } from '@/lib/viewAccess';
 
-/** Diferencia de horas a partir de la cual se marca la fila (15 min). */
+/** Diferencia de horas a partir de la cual se marca la fila (15 min o más). */
 export const TOLERANCIA_HORAS = 0.25;
-/** Diferencia de horario (ingreso o egreso) a partir de la cual se marca (15 min). */
+/** Diferencia de horario (ingreso o egreso) a partir de la cual se marca (15 min o más: registro 07:00, GPS 07:15). */
 export const TOLERANCIA_MINUTOS = 15;
 
 export interface RegistroDia {
@@ -39,6 +39,16 @@ export interface AjusteDia {
     updatedAt: string;
 }
 
+/** Llegada tarde marcada por quien revisa (tabla LlegadaTarde). */
+export interface LlegadaTardeDia {
+    horaEsperada: string;
+    horaLlegada: string;
+    minutos: number;
+    observacion: string | null;
+    marcadoPorNombre: string | null;
+    updatedAt: string;
+}
+
 export interface ControlHorarioRow {
     key: string;
     operatorId: string;
@@ -48,6 +58,7 @@ export interface ControlHorarioRow {
     registro: RegistroDia | null;
     gps: GpsDia | null;
     ajuste: AjusteDia | null;
+    llegadaTarde?: LlegadaTardeDia | null;
 }
 
 export type EstadoControl = 'ok' | 'diferencia' | 'sin_gps' | 'sin_registro' | 'gps_abierta';
@@ -110,6 +121,10 @@ export interface EvaluacionFila {
     diferenciaAjuste: number | null;
     /** La fila tiene alguna diferencia a revisar. */
     conDiferencia: boolean;
+    /** Minutos que la fichada GPS entró después del ingreso registrado (null si no fue después o falta un dato). */
+    minutosTarde: number | null;
+    /** La fichada GPS entró 15 minutos o más después del ingreso registrado: quien revisa puede marcar llegada tarde. */
+    llegadaTardePosible: boolean;
 }
 
 export function evaluarFila(row: ControlHorarioRow): EvaluacionFila {
@@ -127,12 +142,15 @@ export function evaluarFila(row: ControlHorarioRow): EvaluacionFila {
         diferencia = gps.abierta ? null : round2(gps.horas - registro.horas);
         const dIn = minutosEntre(registro.ingreso, gps.ingreso);
         const dOut = minutosEntre(registro.egreso, gps.egreso);
-        ingresoDifiere = dIn !== null && Math.abs(dIn) > TOLERANCIA_MINUTOS;
-        egresoDifiere = !gps.abierta && dOut !== null && Math.abs(dOut) > TOLERANCIA_MINUTOS;
-        if (estado === 'ok' && (ingresoDifiere || egresoDifiere || (diferencia !== null && Math.abs(diferencia) > TOLERANCIA_HORAS))) {
+        ingresoDifiere = dIn !== null && Math.abs(dIn) >= TOLERANCIA_MINUTOS;
+        egresoDifiere = !gps.abierta && dOut !== null && Math.abs(dOut) >= TOLERANCIA_MINUTOS;
+        if (estado === 'ok' && (ingresoDifiere || egresoDifiere || (diferencia !== null && Math.abs(diferencia) >= TOLERANCIA_HORAS))) {
             estado = 'diferencia';
         }
     }
+
+    const dIngreso = registro && gps ? minutosEntre(registro.ingreso, gps.ingreso) : null;
+    const minutosTarde = dIngreso !== null && dIngreso > 0 ? dIngreso : null;
 
     const horasRegistro = registro?.horas ?? 0;
     const horasFinales = ajuste ? ajuste.horas : horasRegistro;
@@ -146,6 +164,8 @@ export function evaluarFila(row: ControlHorarioRow): EvaluacionFila {
         horasFinales,
         diferenciaAjuste,
         conDiferencia: estado !== 'ok',
+        minutosTarde,
+        llegadaTardePosible: minutosTarde !== null && minutosTarde >= TOLERANCIA_MINUTOS,
     };
 }
 
@@ -166,6 +186,10 @@ export interface TotalesControl {
     sinGps: number;
     sinRegistro: number;
     gpsAbiertas: number;
+    /** Llegadas tarde marcadas por quien revisa. */
+    llegadasTarde: number;
+    /** Jornadas con posible llegada tarde que todavía no se marcaron. */
+    llegadasTardeSinRevisar: number;
 }
 
 export function calcularTotales(rows: ControlHorarioRow[]): TotalesControl {
@@ -183,6 +207,8 @@ export function calcularTotales(rows: ControlHorarioRow[]): TotalesControl {
         sinGps: 0,
         sinRegistro: 0,
         gpsAbiertas: 0,
+        llegadasTarde: 0,
+        llegadasTardeSinRevisar: 0,
     };
     for (const r of rows) {
         const ev = evaluarFila(r);
@@ -196,6 +222,8 @@ export function calcularTotales(rows: ControlHorarioRow[]): TotalesControl {
         if (ev.estado === 'sin_gps') t.sinGps++;
         if (ev.estado === 'sin_registro') t.sinRegistro++;
         if (ev.estado === 'gps_abierta') t.gpsAbiertas++;
+        if (r.llegadaTarde) t.llegadasTarde++;
+        else if (ev.llegadaTardePosible) t.llegadasTardeSinRevisar++;
     }
     t.horasRegistro = round2(t.horasRegistro);
     t.horasExtra = round2(t.horasExtra);

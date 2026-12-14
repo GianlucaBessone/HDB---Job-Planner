@@ -88,8 +88,11 @@ export interface MetricasDesempeno {
         /** Días con hora de ingreso conocida. */
         diasConIngreso: number;
         llegadasTarde: number;
+        /** De ellas, las que marcó quien revisó el control horario (falta en informes anteriores a esa función). */
+        marcadas?: number;
         minutosPromedioTarde: number;
-        fechas: { fecha: string; ingreso: string; minutos: number }[];
+        /** origen: 'marcada' en el control horario o 'estimada' contra la hora de entrada de referencia. */
+        fechas: { fecha: string; ingreso: string; minutos: number; origen?: 'marcada' | 'estimada' }[];
     };
     proyectos: { nombre: string; codigo: string | null; horas: number; dias: number }[];
     tareas: { asignadas: number; completadas: number; aTiempo: number; vencidasSinCompletar: number };

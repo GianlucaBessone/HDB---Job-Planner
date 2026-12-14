@@ -53,6 +53,10 @@ function metricasParaIA(m: MetricasDesempeno) {
             toleranciaMinutos: m.parametros.toleranciaMin,
             diasConIngresoRegistrado: m.puntualidad.diasConIngreso,
             llegadasTarde: m.puntualidad.llegadasTarde,
+            ...(m.puntualidad.marcadas !== undefined && {
+                llegadasTardeConfirmadasEnControlHorario: m.puntualidad.marcadas,
+                llegadasTardeEstimadasContraHoraDeReferencia: m.puntualidad.llegadasTarde - m.puntualidad.marcadas,
+            }),
             minutosPromedioDeDemora: m.puntualidad.minutosPromedioTarde,
         },
         proyectos: m.proyectos.slice(0, 15).map((p) => ({ proyecto: p.codigo ? `${p.codigo} · ${p.nombre}` : p.nombre, horas: p.horas, dias: p.dias })),
