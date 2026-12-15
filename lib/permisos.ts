@@ -176,6 +176,11 @@ export const FUNCIONES = [
     { id: 'okr.ver', label: 'Ver OKR y KPI', description: 'Consultar OKR, KPI, mediciones, gráficos, planes de acción y tablero', grupo: 'OKR y KPI', roles: ['admin', 'supervisor', 'qa'] },
     { id: 'okr.gestionar', label: 'Gestionar OKR y KPI', description: 'Crear y editar OKR, KPI, gráficos y planes de acción; cargar y sincronizar mediciones', grupo: 'OKR y KPI', roles: ['admin', 'supervisor', 'qa'] },
 
+    // ─ Informes operativos ─
+    { id: 'informes_operativos.ver', label: 'Ver informes operativos', description: 'Consultar informes semanales y mensuales de producción, obras, personal y proyección, y su historial', grupo: 'Informes operativos', roles: ['admin', 'supervisor', 'qa'] },
+    { id: 'informes_operativos.gestionar', label: 'Generar informes operativos', description: 'Generar y recalcular informes, cargar observaciones y conclusiones, y pedir el borrador a la IA', grupo: 'Informes operativos', roles: ['admin', 'supervisor'] },
+    { id: 'informes_operativos.validar', label: 'Validar informes operativos', description: 'Validar un informe: queda sellado y ya no se modifica', grupo: 'Informes operativos', roles: ['admin'] },
+
     // ─ Datos ─
     { id: 'datasets.usar', label: 'Usar datasets', description: 'Consultar, previsualizar, probar y ejecutar datasets', grupo: 'Datos', roles: ['admin', 'supervisor', 'qa'] },
     { id: 'datasets.gestionar', label: 'Gestionar datasets', description: 'Crear, editar y eliminar datasets', grupo: 'Datos', roles: ['admin', 'supervisor'] },

@@ -4408,3 +4408,43 @@ model VacacionPeriodo {
   @@index([operatorId])
   @@index([desde, hasta])
 }
+
+// Informes operativos (Indicadores → Informes operativos, prisma/sql/20261215_informes_operativos). Un informe por
+// tipo y período. `datos` es la foto consolidada que se calcula desde los registros originales (horas, OT, OS,
+// tareas, materiales, bitácora); se recalcula mientras está en borrador y queda congelada al pasar a "generado".
+// Al validarlo se sella con `hashIntegridad` (SHA-256 de datos + observaciones + conclusiones) y ya no se modifica.
+// No tiene claves foráneas: guarda ids y nombres de quienes intervinieron, igual que otros registros de auditoría.
+model InformeOperativo {
+  id                   String    @id @default(cuid())
+  tipo                 String // semanal | mensual
+  periodoDesde         String // YYYY-MM-DD (lunes de la semana o día 1 del mes)
+  periodoHasta         String // YYYY-MM-DD (domingo o último día del mes)
+  etiqueta             String // "Semana 50 · 07/12 al 13/12/2026" | "Diciembre 2026"
+  estado               String    @default("borrador") // borrador | generado | validado
+  esquemaVersion       String    @default("1.0")
+  datos                Json // DatosInforme (lib/informesOperativos/tipos.ts)
+  resumen              Json? // KPI principales para el historial y la comparación, sin leer `datos`
+  datosCalculadosAt    DateTime  @default(now())
+  observaciones        String?   @db.Text // observaciones manuales
+  resumenEjecutivo     String?   @db.Text
+  conclusiones         String?   @db.Text
+  puntosAtencion       String?   @db.Text
+  analisisIa           Json? // última propuesta de la IA, tal como llegó (trazabilidad)
+  conclusionesConIa    Boolean   @default(false)
+  creadoPorId          String?
+  creadoPorNombre      String?
+  generadoPorId        String?
+  generadoPorNombre    String?
+  generadoAt           DateTime?
+  validadoPorId        String?
+  validadoPorNombre    String?
+  validadoAt           DateTime?
+  hashIntegridad       String?
+  actualizadoPorNombre String?
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
+
+  @@unique([tipo, periodoDesde])
+  @@index([tipo, periodoHasta])
+  @@index([estado])
+}
