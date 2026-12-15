@@ -53,6 +53,7 @@ const ROUTE_TABLE: Record<string, RouteConfig> = {
     'CV_PARSE':             { provider: 'gemini', model: 'gemini-2.5-flash' },
     'CV_MATCH':             { provider: 'gemini', model: 'gemini-2.5-flash' },
     'DESEMPENO_ANALISIS':   { provider: 'gemini', model: 'gemini-2.5-flash' },
+    'INFORME_OPERATIVO':    { provider: 'gemini', model: 'gemini-2.5-flash' },
 
     // VISION
     'IMAGE_ANALYSIS':       { provider: 'gemini', model: 'gemini-2.5-flash' },

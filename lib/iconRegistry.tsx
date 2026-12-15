@@ -6,12 +6,13 @@ import {
     BookOpen, Sparkles, Bell, Lightbulb, LifeBuoy, ListTodo,
     Target, Gauge, Receipt, FileBadge, HardHat, Shield,
     ShoppingCart, Boxes, Warehouse, CreditCard, Plane, Luggage, FileSearch,
-    Calculator, Wallet, Database, Table, Briefcase, FileText, Fingerprint, IdCard, ClipboardCheck, KeyRound,
+    Calculator, Wallet, Database, Table, Briefcase, FileText, Fingerprint, IdCard, ClipboardCheck, KeyRound, FileChartColumn,
     type LucideIcon
 } from 'lucide-react';
 
 const ICON_MAP: Record<string, LucideIcon> = {
     KeyRound,
+    FileChartColumn,
     Home,
     MapPin,
     ClipboardList,
