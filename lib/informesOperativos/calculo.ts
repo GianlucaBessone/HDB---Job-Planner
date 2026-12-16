@@ -465,7 +465,12 @@ export async function calcularInforme(periodo: Periodo, criterios?: Partial<Crit
         t.horas += h;
         t.obras.add(e.projectId);
         horasPorTipo.set(tipo, t);
-        if (!obra) { pa.sinProyecto += h; continue; }
+        if (!obra) {
+            // Proyecto interno (taller, capacitación…): son horas sin obra, igual que las que no tienen proyecto
+            pa.sinProyecto += h;
+            horasSinProyecto += h;
+            continue;
+        }
         pa.enObras += h;
         pa.obras.set(e.projectId, (pa.obras.get(e.projectId) || 0) + h);
         if (!e.proyectoTareaId) horasObraSinTarea += h;
