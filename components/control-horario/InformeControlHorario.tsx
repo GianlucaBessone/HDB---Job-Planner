@@ -14,6 +14,8 @@ import {
     formatDiferencia,
     formatHoras,
     formatRango,
+    formatTramos,
+    tramosAjuste,
     TOLERANCIA_HORAS,
     TOLERANCIA_MINUTOS,
     type ControlHorarioRow,
@@ -394,6 +396,7 @@ function FilaDetalle({ row, mostrarOperador }: { row: ControlHorarioRow; mostrar
     const marcaHoras = ev.estado !== 'ok' && ev.estado !== 'gps_abierta' ? MARCA : '';
     const estado = [
         ev.estado !== 'ok' ? ESTADO_LABEL[ev.estado] : null,
+        ev.corteDifiere ? 'Corte difiere' : null,
         row.llegadaTarde ? `Llegada tarde (+${row.llegadaTarde.minutos} min)` : null,
         registro?.causas.length ? registro.causas.join(', ') : null,
         ajuste?.observacion || null,
@@ -402,14 +405,14 @@ function FilaDetalle({ row, mostrarOperador }: { row: ControlHorarioRow; mostrar
         <tr>
             {mostrarOperador && <td className={TD}>{row.operatorName}</td>}
             <td className={TD}>{formatDate(row.fecha)}</td>
-            <td className={`${TD} tabular-nums ${ev.ingresoDifiere || ev.egresoDifiere ? MARCA : ''}`}>{registro ? formatRango(registro.ingreso, registro.egreso) : '—'}</td>
+            <td className={`${TD} tabular-nums ${ev.ingresoDifiere || ev.egresoDifiere ? MARCA : ''}`}>{registro ? (registro.tramos.length > 1 ? formatTramos(registro.tramos) : formatRango(registro.ingreso, registro.egreso)) : '—'}</td>
             <td className={`${TD} ${NUM}`}>{registro ? formatHoras(registro.horas) : '—'}</td>
             <td className={`${TD} tabular-nums ${ev.ingresoDifiere || ev.egresoDifiere || ev.estado === 'sin_gps' || ev.estado === 'gps_abierta' ? MARCA : ''}`}>
-                {gps ? formatRango(gps.ingreso, gps.egreso, gps.abierta) : '—'}
+                {gps ? (gps.tramos.length > 1 ? formatTramos(gps.tramos, true) : formatRango(gps.ingreso, gps.egreso, gps.abierta)) : '—'}
             </td>
             <td className={`${TD} ${NUM} ${marcaHoras}`}>{gps ? formatHoras(gps.horas) : '—'}</td>
             <td className={`${TD} ${NUM} ${marcaHoras} ${ev.conDiferencia ? 'font-semibold' : ''}`}>{formatDiferencia(ev.diferencia)}</td>
-            <td className={`${TD} tabular-nums`}>{ajuste ? formatRango(ajuste.horaIngreso, ajuste.horaEgreso) : '—'}</td>
+            <td className={`${TD} tabular-nums`}>{ajuste ? formatTramos(tramosAjuste(ajuste)) : '—'}</td>
             <td className={`${TD} ${NUM}`}>{ajuste ? formatHoras(ajuste.horas) : '—'}</td>
             <td className={`${TD} ${NUM} font-semibold`}>{formatHoras(ev.horasFinales)}</td>
             <td className="py-1 px-2 whitespace-normal min-w-[140px]">{estado}</td>

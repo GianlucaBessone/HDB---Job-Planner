@@ -12,6 +12,22 @@ export const TOLERANCIA_HORAS = 0.25;
 /** Diferencia de horario (ingreso o egreso) a partir de la cual se marca (15 min o más: registro 07:00, GPS 07:15). */
 export const TOLERANCIA_MINUTOS = 15;
 
+/** Un registro de tiempos o una fichada GPS del día, tal como se cargó. */
+export interface TramoDia {
+    ingreso: string | null;
+    /** null: fichada sin cierre (o registro sin egreso). */
+    egreso: string | null;
+    horas: number;
+    proyecto: string | null;
+    extra?: boolean;
+}
+
+/** Tramo de un ajuste (jornada cortada: uno por bloque trabajado). */
+export interface TramoHorario {
+    ingreso: string;
+    egreso: string;
+}
+
 export interface RegistroDia {
     ingreso: string | null;
     egreso: string | null;
@@ -19,6 +35,8 @@ export interface RegistroDia {
     horasExtra: number;
     registros: number;
     causas: string[];
+    /** Cada registro del día por separado, ordenados por ingreso. */
+    tramos: TramoDia[];
 }
 
 export interface GpsDia {
@@ -28,12 +46,19 @@ export interface GpsDia {
     fichadas: number;
     /** Hay al menos una fichada sin egreso. */
     abierta: boolean;
+    /** Cada fichada del día por separado, ordenadas por ingreso. */
+    tramos: TramoDia[];
 }
 
 export interface AjusteDia {
+    /** Ingreso del primer tramo. */
     horaIngreso: string;
+    /** Egreso del último tramo. */
     horaEgreso: string;
+    /** Suma de las horas de los tramos (sin el corte). */
     horas: number;
+    /** Tramos de una jornada cortada; null o vacío: un solo tramo de horaIngreso a horaEgreso. */
+    tramos?: TramoHorario[] | null;
     observacion: string | null;
     ajustadoPorNombre: string | null;
     updatedAt: string;
@@ -105,6 +130,78 @@ export function minutosEntre(a: string | null | undefined, b: string | null | un
     return mb - ma;
 }
 
+// ── Tramos y jornada cortada ─────────────────────────────────────────
+
+/** Tramos del ajuste: los guardados o, si no hay, uno solo de ingreso a egreso. */
+export function tramosAjuste(ajuste: AjusteDia | null | undefined): TramoHorario[] {
+    if (!ajuste) return [];
+    if (ajuste.tramos && ajuste.tramos.length > 0) return ajuste.tramos;
+    return [{ ingreso: ajuste.horaIngreso, egreso: ajuste.horaEgreso }];
+}
+
+/** Suma de horas de los tramos (cada uno puede cruzar la medianoche). */
+export function horasTramos(tramos: TramoHorario[]): number {
+    return round2(tramos.reduce((acc, t) => acc + horasEntre(t.ingreso, t.egreso), 0));
+}
+
+/**
+ * Valida los tramos de un ajuste: horarios completos, ingreso ≠ egreso, en orden y sin superponerse.
+ * Solo el último tramo puede cruzar la medianoche. Devuelve el error o null.
+ */
+export function validarTramos(tramos: TramoHorario[]): string | null {
+    if (tramos.length === 0) return 'Cargá al menos un tramo';
+    let previo: number | null = null;
+    for (let i = 0; i < tramos.length; i++) {
+        const a = toMinutes(tramos[i].ingreso);
+        const b = toMinutes(tramos[i].egreso);
+        const n = tramos.length > 1 ? ` (tramo ${i + 1})` : '';
+        if (a === null || b === null) return `Completá ingreso y egreso${n}`;
+        if (a === b) return `El ingreso y el egreso no pueden ser iguales${n}`;
+        if (previo !== null && a < previo) return `El tramo ${i + 1} empieza antes de que termine el anterior`;
+        if (b < a && i < tramos.length - 1) return 'Solo el último tramo puede pasar la medianoche';
+        previo = b;
+    }
+    return null;
+}
+
+export interface Bloque {
+    ingreso: string;
+    egreso: string | null;
+}
+
+/**
+ * Une los tramos contiguos o superpuestos (por ejemplo dos registros 08:00–12:00 y 12:00–17:00 en distintos
+ * proyectos) para quedarse con los bloques reales de trabajo: más de un bloque es una jornada cortada.
+ */
+export function bloques(tramos: { ingreso: string | null; egreso: string | null }[]): Bloque[] {
+    const orden = tramos
+        .filter(t => toMinutes(t.ingreso) !== null)
+        .sort((x, y) => toMinutes(x.ingreso)! - toMinutes(y.ingreso)!);
+    const out: Bloque[] = [];
+    for (const t of orden) {
+        const ult = out[out.length - 1];
+        const ini = toMinutes(t.ingreso)!;
+        const finUlt = ult ? toMinutes(ult.egreso) : null;
+        if (ult && (ult.egreso === null || (finUlt !== null && ini <= finUlt))) {
+            // Se superpone o es contiguo: extiende el bloque
+            if (ult.egreso !== null) {
+                const fin = toMinutes(t.egreso);
+                if (t.egreso === null) ult.egreso = null;
+                else if (fin !== null && finUlt !== null && fin > finUlt) ult.egreso = t.egreso;
+            }
+            continue;
+        }
+        out.push({ ingreso: t.ingreso!, egreso: t.egreso });
+    }
+    return out;
+}
+
+/** "08:00 – 12:00 / 14:00 – 18:00". */
+export function formatTramos(tramos: { ingreso: string | null; egreso: string | null }[], abierta = false): string {
+    if (tramos.length === 0) return '—';
+    return tramos.map(t => formatRango(t.ingreso, t.egreso, abierta && !t.egreso)).join(' / ');
+}
+
 // ── Evaluación de una fila ───────────────────────────────────────────
 
 export interface EvaluacionFila {
@@ -125,6 +222,12 @@ export interface EvaluacionFila {
     minutosTarde: number | null;
     /** La fichada GPS entró 15 minutos o más después del ingreso registrado: quien revisa puede marcar llegada tarde. */
     llegadaTardePosible: boolean;
+    /** El registro tiene más de un bloque de trabajo (jornada cortada). */
+    jornadaCortada: boolean;
+    /** Jornada cortada con la misma cantidad de bloques en registro y GPS: el horario del corte difiere 15 min o más. */
+    corteDifiere: boolean;
+    /** Horarios de la fichada GPS que difieren del registro (para resaltarlos en cada fichada). */
+    gpsMarcado: { ingresos: string[]; egresos: string[] };
 }
 
 export function evaluarFila(row: ControlHorarioRow): EvaluacionFila {
@@ -133,6 +236,9 @@ export function evaluarFila(row: ControlHorarioRow): EvaluacionFila {
     let diferencia: number | null = null;
     let ingresoDifiere = false;
     let egresoDifiere = false;
+    let corteDifiere = false;
+    const gpsMarcado: { ingresos: string[]; egresos: string[] } = { ingresos: [], egresos: [] };
+    const bloquesRegistro = registro ? bloques(registro.tramos ?? []) : [];
 
     if (registro && !gps) estado = 'sin_gps';
     else if (!registro && gps) estado = gps.abierta ? 'gps_abierta' : 'sin_registro';
@@ -144,7 +250,24 @@ export function evaluarFila(row: ControlHorarioRow): EvaluacionFila {
         const dOut = minutosEntre(registro.egreso, gps.egreso);
         ingresoDifiere = dIn !== null && Math.abs(dIn) >= TOLERANCIA_MINUTOS;
         egresoDifiere = !gps.abierta && dOut !== null && Math.abs(dOut) >= TOLERANCIA_MINUTOS;
-        if (estado === 'ok' && (ingresoDifiere || egresoDifiere || (diferencia !== null && Math.abs(diferencia) >= TOLERANCIA_HORAS))) {
+        if (ingresoDifiere && gps.ingreso) gpsMarcado.ingresos.push(gps.ingreso);
+        if (egresoDifiere && gps.egreso) gpsMarcado.egresos.push(gps.egreso);
+
+        // Jornada cortada: si los dos tienen los mismos bloques se compara también el horario del corte
+        const bloquesGps = bloques(gps.tramos ?? []);
+        if (bloquesRegistro.length > 1 && bloquesGps.length === bloquesRegistro.length) {
+            const difiere = (a: string | null, b: string | null) => {
+                const d = minutosEntre(a, b);
+                return d !== null && Math.abs(d) >= TOLERANCIA_MINUTOS;
+            };
+            for (let i = 0; i < bloquesRegistro.length; i++) {
+                const r = bloquesRegistro[i], g = bloquesGps[i];
+                if (i > 0 && difiere(r.ingreso, g.ingreso)) { corteDifiere = true; gpsMarcado.ingresos.push(g.ingreso); }
+                if (i < bloquesRegistro.length - 1 && difiere(r.egreso, g.egreso)) { corteDifiere = true; if (g.egreso) gpsMarcado.egresos.push(g.egreso); }
+            }
+        }
+
+        if (estado === 'ok' && (ingresoDifiere || egresoDifiere || corteDifiere || (diferencia !== null && Math.abs(diferencia) >= TOLERANCIA_HORAS))) {
             estado = 'diferencia';
         }
     }
@@ -166,6 +289,9 @@ export function evaluarFila(row: ControlHorarioRow): EvaluacionFila {
         conDiferencia: estado !== 'ok',
         minutosTarde,
         llegadaTardePosible: minutosTarde !== null && minutosTarde >= TOLERANCIA_MINUTOS,
+        jornadaCortada: bloquesRegistro.length > 1,
+        corteDifiere,
+        gpsMarcado,
     };
 }
 

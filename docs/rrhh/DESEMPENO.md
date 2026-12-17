@@ -61,11 +61,17 @@ informe: si después se corrigen horas o fichadas, el informe guardado no cambia
 ## Llegadas tarde en el control horario
 
 En `/timesheets/control-horario` se marcan para revisión las jornadas cuyo ingreso o egreso GPS difiere 15 minutos o
-más del registro (por ejemplo, registró 07:00–15:00 y la fichada GPS dice 07:15–15:05). Si la fichada entra 15 minutos
-o más después del ingreso registrado, la fila muestra el botón **Llegada tarde**: quien revisa confirma la hora de
-llegada (por defecto, la de la fichada), agrega una observación si hace falta y la marca. La jornada queda con la
-etiqueta "Llegada tarde · +N min"; tocándola se corrige o se quita ("No fue llegada tarde"). Marcarla no cambia las
-horas del día: para eso está el ajuste.
+más del registro (por ejemplo, registró 07:00–15:00 y la fichada GPS dice 07:15–15:05). Cualquier jornada se puede
+marcar como llegada tarde desde la columna de ajuste (botón del reloj, o "Marcar llegada tarde" en el diálogo de
+ajuste). Si la fichada entra 15 minutos o más después del ingreso registrado, la fila lo sugiere con la etiqueta
+"¿Llegada tarde? +N min". Quien revisa confirma a qué hora tenía que entrar y a qué hora llegó (se sugieren el ingreso
+de la fichada o del ajuste y, en una jornada cortada, la vuelta de cada corte), agrega una observación si hace falta y
+la marca. La jornada queda con la etiqueta "Llegada tarde · +N min"; tocándola se corrige o se quita ("No fue llegada
+tarde"). Marcarla no cambia las horas del día: para eso está el ajuste.
+
+En una **jornada cortada** (más de un registro o fichada en el día) cada registro y cada fichada se ven por separado.
+Si registro y GPS tienen los mismos tramos también se compara el horario del corte ("Corte difiere"). El ajuste lleva
+un ingreso y un egreso por tramo, y sus horas no cuentan el corte (columna `tramos`, `prisma/sql/20261217_ajuste_tramos`).
 
 - La vista **Llegadas tarde** del filtro muestra las marcadas y las posibles sin marcar; el indicador cuenta las
   marcadas y cuántas quedan por revisar. El informe PDF/Excel las incluye.
