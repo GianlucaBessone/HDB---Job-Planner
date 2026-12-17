@@ -660,6 +660,8 @@ model ControlHorarioAjuste {
   horaIngreso       String // HH:mm
   horaEgreso        String // HH:mm
   horas             Float
+  // Jornada cortada: [{ ingreso, egreso }] por bloque trabajado. null: un solo tramo de horaIngreso a horaEgreso
+  tramos            Json?
   observacion       String?  @db.Text
   ajustadoPorId     String?
   ajustadoPorNombre String?

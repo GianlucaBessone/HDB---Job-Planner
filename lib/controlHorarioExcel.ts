@@ -7,7 +7,9 @@ import {
     calcularTotales,
     ESTADO_LABEL,
     evaluarFila,
+    formatTramos,
     round2,
+    tramosAjuste,
     type ControlHorarioRow,
 } from '@/lib/controlHorario';
 
@@ -105,6 +107,7 @@ export async function exportarControlHorarioExcel(
         'Ingreso GPS', 'Egreso GPS', 'Fichada sin cierre', 'H. GPS', 'Dif. GPS − reg.',
         'Ingreso ajuste', 'Egreso ajuste', 'H. ajuste', 'Ajustado por',
         'H. finales', 'Estado', 'Causas', 'Observación', 'Llegada tarde (min)',
+        'Tramos registro', 'Tramos GPS', 'Tramos ajuste',
     ]];
     const ordenadas = [...rows].sort((a, b) => a.operatorName.localeCompare(b.operatorName, 'es') || a.fecha.localeCompare(b.fecha));
     for (const r of ordenadas) {
@@ -133,6 +136,10 @@ export async function exportarControlHorarioExcel(
             registro?.causas.join(', ') || null,
             ajuste?.observacion ?? null,
             r.llegadaTarde ? r.llegadaTarde.minutos : null,
+            // Jornada cortada: cada registro, fichada y tramo del ajuste por separado
+            registro ? formatTramos(registro.tramos) : null,
+            gps ? formatTramos(gps.tramos, true) : null,
+            ajuste ? formatTramos(tramosAjuste(ajuste)) : null,
         ]);
     }
     detalle.push([
@@ -142,6 +149,7 @@ export async function exportarControlHorarioExcel(
         null, null, totales.ajustes ? totales.horasAjustadas : null, null,
         totales.horasFinales, `${totales.filasConDiferencia} con diferencia`, null, null,
         totales.llegadasTarde ? `${totales.llegadasTarde} llegadas tarde` : null,
+        null, null, null,
     ]);
 
     const wsDetalle = XLSX.utils.aoa_to_sheet(detalle);
@@ -159,6 +167,7 @@ export async function exportarControlHorarioExcel(
         { wch: 9 }, { wch: 9 }, { wch: 9 }, { wch: 9 }, { wch: 12 },
         { wch: 9 }, { wch: 9 }, { wch: 9 }, { wch: 20 },
         { wch: 10 }, { wch: 16 }, { wch: 28 }, { wch: 32 }, { wch: 12 },
+        { wch: 30 }, { wch: 30 }, { wch: 30 },
     ];
     wsDetalle['!autofilter'] = { ref: XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: detalle.length - 2, c: detalle[0].length - 1 } }) };
 

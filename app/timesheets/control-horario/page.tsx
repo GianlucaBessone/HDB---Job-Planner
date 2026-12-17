@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AsistenciaNav } from '@/components/asistencia/AsistenciaNav';
-import { AlertTriangle, Check, ClipboardCheck, Clock, FilterX, Loader2, MapPin, PenLine, Printer, RefreshCw, ShieldAlert, ClipboardList } from 'lucide-react';
+import { AlertTriangle, Check, ClipboardCheck, Clock, FilterX, Loader2, MapPin, PenLine, Plus, Printer, RefreshCw, ShieldAlert, ClipboardList, X } from 'lucide-react';
 import ModuleHeader from '@/components/ModuleHeader';
 import SearchableSelect from '@/components/ui/SearchableSelect';
 import { Badge, Button, Dialog, EmptyState, ErrorState, Field, LoadingState, Pagination, SegmentedControl, Stat, Textarea } from '@/components/ui';
@@ -16,6 +16,7 @@ import { useHistoryStore } from '@/lib/store/useHistoryStore';
 import { useAccessStore } from '@/lib/store/useAccessStore';
 import InformeControlHorario from '@/components/control-horario/InformeControlHorario';
 import {
+    bloques,
     calcularTotales,
     canUseControlHorario,
     ESTADO_LABEL,
@@ -24,9 +25,14 @@ import {
     formatHoras,
     formatRango,
     horasEntre,
+    horasTramos,
     minutosEntre,
+    tramosAjuste,
+    validarTramos,
     TOLERANCIA_MINUTOS,
     type AjusteDia,
+    type TramoDia,
+    type TramoHorario,
     type LlegadaTardeDia,
     type ControlHorarioRow,
     type EstadoControl,
@@ -69,6 +75,7 @@ export default function ControlHorarioPage() {
     });
     const [rows, setRows] = useState<ControlHorarioRow[]>([]);
     const [ajustesDisponibles, setAjustesDisponibles] = useState(true);
+    const [tramosDisponibles, setTramosDisponibles] = useState(true);
     const [llegadasDisponibles, setLlegadasDisponibles] = useState(true);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
@@ -130,6 +137,7 @@ export default function ControlHorarioPage() {
             if (!res.ok) throw new Error(data?.error || 'No se pudo cargar el control horario');
             setRows(Array.isArray(data?.rows) ? data.rows : []);
             setAjustesDisponibles(data?.ajustesDisponibles !== false);
+            setTramosDisponibles(data?.tramosDisponibles !== false);
             setLlegadasDisponibles(data?.llegadasDisponibles !== false);
             setPage(1);
         } catch (err: any) {
@@ -364,6 +372,7 @@ export default function ControlHorarioPage() {
                                             key={row.key}
                                             row={row}
                                             ajustesDisponibles={ajustesDisponibles}
+                                            tramosDisponibles={tramosDisponibles}
                                             llegadasDisponibles={llegadasDisponibles}
                                             onSaved={a => actualizarAjuste(row.key, a)}
                                             onEdit={() => setEditing(row)}
@@ -380,14 +389,18 @@ export default function ControlHorarioPage() {
 
             <p className="text-caption text-slate-500 dark:text-slate-400">
                 Se marcan para revisión las jornadas cuyas horas GPS y de registro difieren en 15 minutos o más, o cuyo ingreso o egreso difiere en 15 minutos o más.
-                Si la fichada GPS entra 15 minutos o más después del ingreso registrado, quien revisa puede marcar la jornada como llegada tarde: cuenta en el informe de desempeño.
-                El ajuste se guarda al salir del campo; las horas finales son las del ajuste o, si no hay, las del registro.
+                En las jornadas cortadas cada registro y cada fichada se ven por separado y, si los dos tienen los mismos tramos, también se compara el horario del corte.
+                Desde la columna de ajuste se puede marcar cualquier jornada como llegada tarde (cuenta en el informe de desempeño); se sugiere cuando la fichada GPS entra 15 minutos o más después del ingreso registrado.
+                El ajuste se guarda al salir del campo; en una jornada cortada lleva un ingreso y un egreso por tramo, para no contar el corte. Las horas finales son las del ajuste o, si no hay, las del registro.
             </p>
 
             <AjusteDialog
                 row={editing}
+                tramosDisponibles={tramosDisponibles}
+                llegadasDisponibles={llegadasDisponibles}
                 onClose={() => setEditing(null)}
                 onSaved={(key, a) => { actualizarAjuste(key, a); setEditing(null); }}
+                onLlegadaTarde={r => { setEditing(null); setMarcandoTarde(r); }}
             />
 
             <LlegadaTardeDialog
@@ -409,11 +422,18 @@ export default function ControlHorarioPage() {
 
 // ── Persistencia del ajuste ──────────────────────────────────────────
 
-async function guardarAjuste(row: ControlHorarioRow, horaIngreso: string, horaEgreso: string, observacion: string | null): Promise<AjusteDia> {
+async function guardarAjuste(row: ControlHorarioRow, tramos: TramoHorario[], observacion: string | null): Promise<AjusteDia> {
     const res = await safeApiRequest('/api/control-horario', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ operatorId: row.operatorId, fecha: row.fecha, horaIngreso, horaEgreso, observacion }),
+        body: JSON.stringify({
+            operatorId: row.operatorId,
+            fecha: row.fecha,
+            horaIngreso: tramos[0]?.ingreso,
+            horaEgreso: tramos[tramos.length - 1]?.egreso,
+            tramos,
+            observacion,
+        }),
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data?.error || 'No se pudo guardar el ajuste');
@@ -430,11 +450,66 @@ async function quitarAjuste(row: ControlHorarioRow): Promise<void> {
     }
 }
 
+const TRAMO_VACIO: TramoHorario = { ingreso: '', egreso: '' };
+
+/** Bloques cerrados de una lista de registros o fichadas (une los contiguos). */
+function bloquesCerrados(tramos: TramoDia[] | undefined): TramoHorario[] {
+    return bloques(tramos ?? []).filter((b): b is TramoHorario => !!b.egreso);
+}
+
+/** Bloques reales de la jornada según el registro (o la fichada, si no hay registro). */
+function bloquesBase(row: ControlHorarioRow): TramoHorario[] {
+    return bloquesCerrados(row.registro?.tramos.length ? row.registro.tramos : row.gps?.tramos);
+}
+
+/** Tramos con los que arranca la celda de ajuste: los del ajuste o vacíos, tantos como bloques tenga la jornada. */
+function tramosIniciales(row: ControlHorarioRow, tramosDisponibles: boolean): TramoHorario[] {
+    if (row.ajuste) return tramosAjuste(row.ajuste);
+    const n = tramosDisponibles ? Math.max(1, bloquesBase(row).length) : 1;
+    return Array.from({ length: n }, () => ({ ...TRAMO_VACIO }));
+}
+
+/** Sin la columna de tramos el ajuste es uno solo: del primer ingreso al último egreso. */
+function unirSiHaceFalta(tramos: TramoHorario[], tramosDisponibles: boolean): TramoHorario[] {
+    if (tramosDisponibles || tramos.length <= 1) return tramos.map(t => ({ ...t }));
+    return [{ ingreso: tramos[0].ingreso, egreso: tramos[tramos.length - 1].egreso }];
+}
+
+const tramoCompleto = (t: TramoHorario) => HORA.test(t.ingreso) && HORA.test(t.egreso);
+const mismosTramos = (a: TramoHorario[], b: TramoHorario[]) =>
+    a.length === b.length && a.every((t, i) => t.ingreso === b[i].ingreso && t.egreso === b[i].egreso);
+
 // ── Fila ─────────────────────────────────────────────────────────────
+
+const MARCA_HORA = 'font-semibold text-warning-800 dark:text-warning-200';
+
+/** Un registro o una fichada del día, en su propio renglón. */
+function LineaTramo({
+    tramo,
+    marcaIngreso = false,
+    marcaEgreso = false,
+    mostrarHoras,
+}: {
+    tramo: TramoDia;
+    marcaIngreso?: boolean;
+    marcaEgreso?: boolean;
+    mostrarHoras: boolean;
+}) {
+    return (
+        <span className="block" title={tramo.proyecto || undefined}>
+            <span className={cn(marcaIngreso && MARCA_HORA)}>{tramo.ingreso || '—'}</span>
+            {' – '}
+            <span className={cn(marcaEgreso && MARCA_HORA, !tramo.egreso && 'text-info-700 dark:text-info-300')}>{tramo.egreso || 'sin cierre'}</span>
+            {mostrarHoras && tramo.egreso && <span className="text-xs font-normal text-slate-500 dark:text-slate-400"> · {formatHoras(tramo.horas)} h</span>}
+            {tramo.extra && <span className="text-xs font-normal text-slate-500 dark:text-slate-400"> · extra</span>}
+        </span>
+    );
+}
 
 function FilaControl({
     row,
     ajustesDisponibles,
+    tramosDisponibles,
     llegadasDisponibles,
     onSaved,
     onEdit,
@@ -442,6 +517,7 @@ function FilaControl({
 }: {
     row: ControlHorarioRow;
     ajustesDisponibles: boolean;
+    tramosDisponibles: boolean;
     llegadasDisponibles: boolean;
     onSaved: (a: AjusteDia | null) => void;
     onEdit: () => void;
@@ -449,33 +525,34 @@ function FilaControl({
 }) {
     const ev = evaluarFila(row);
     const { registro, gps, ajuste } = row;
-    const [ingreso, setIngreso] = useState(ajuste?.horaIngreso || '');
-    const [egreso, setEgreso] = useState(ajuste?.horaEgreso || '');
+    const claveInicial = JSON.stringify(tramosIniciales(row, tramosDisponibles));
+    const [tramos, setTramos] = useState<TramoHorario[]>(() => JSON.parse(claveInicial));
     const [estado, setEstado] = useState<'idle' | 'saving' | 'saved'>('idle');
 
     useEffect(() => {
-        setIngreso(ajuste?.horaIngreso || '');
-        setEgreso(ajuste?.horaEgreso || '');
-    }, [ajuste?.horaIngreso, ajuste?.horaEgreso]);
+        setTramos(JSON.parse(claveInicial));
+    }, [claveInicial]);
 
     const persistir = async () => {
-        const cambio = ingreso !== (ajuste?.horaIngreso || '') || egreso !== (ajuste?.horaEgreso || '');
-        if (!cambio || estado === 'saving') return;
+        if (estado === 'saving') return;
+        const vacios = tramos.every(t => !t.ingreso && !t.egreso);
         try {
-            if (!ingreso && !egreso) {
+            if (vacios) {
                 if (!ajuste) return;
                 setEstado('saving');
                 await quitarAjuste(row);
                 onSaved(null);
                 showToast('Ajuste quitado', 'success');
             } else {
-                if (!HORA.test(ingreso) || !HORA.test(egreso)) return; // espera a que estén los dos
-                if (ingreso === egreso) {
-                    showToast('El ingreso y el egreso no pueden ser iguales', 'error');
+                if (ajuste && mismosTramos(tramos, tramosAjuste(ajuste))) return;
+                if (!tramos.every(tramoCompleto)) return; // espera a que estén todos
+                const error = validarTramos(tramos);
+                if (error) {
+                    showToast(error, 'error');
                     return;
                 }
                 setEstado('saving');
-                const nuevo = await guardarAjuste(row, ingreso, egreso, ajuste?.observacion ?? null);
+                const nuevo = await guardarAjuste(row, tramos, ajuste?.observacion ?? null);
                 onSaved(nuevo);
             }
             setEstado('saved');
@@ -486,15 +563,23 @@ function FilaControl({
         }
     };
 
-    // Guardar cuando el foco sale de la celda (no al pasar de ingreso a egreso)
+    // Guardar cuando el foco sale de la celda (no al pasar de ingreso a egreso ni entre tramos)
     const onBlurCelda = (e: React.FocusEvent<HTMLDivElement>) => {
         if (e.currentTarget.contains(e.relatedTarget as Node)) return;
         persistir();
     };
 
+    const setTramo = (i: number, campo: keyof TramoHorario, valor: string) =>
+        setTramos(prev => prev.map((t, j) => (j === i ? { ...t, [campo]: valor } : t)));
+
     const marca = ev.conDiferencia && ev.estado !== 'gps_abierta';
-    const horasAjusteBorrador = HORA.test(ingreso) && HORA.test(egreso) && ingreso !== egreso ? horasEntre(ingreso, egreso) : null;
+    const borradorValido = tramos.every(tramoCompleto) && !validarTramos(tramos);
+    const horasAjusteBorrador = borradorValido ? horasTramos(tramos) : null;
     const ajusteDifiere = horasAjusteBorrador !== null && registro && Math.abs(horasAjusteBorrador - registro.horas) > 0.25;
+    const deshabilitado = !ajustesDisponibles || estado === 'saving';
+    const variosRegistros = (registro?.tramos.length ?? 0) > 1;
+    const variasFichadas = (gps?.tramos.length ?? 0) > 1;
+    const etiquetaDia = `${row.operatorName} el ${formatDate(row.fecha)}`;
 
     return (
         <tr className={cn(marca && 'bg-warning-50/70 dark:bg-warning-950/20')}>
@@ -521,12 +606,18 @@ function FilaControl({
             <td className="px-3 py-2 align-top whitespace-nowrap tabular-nums">
                 {registro ? (
                     <>
-                        <span>{formatRango(registro.ingreso, registro.egreso)}</span>
+                        {variosRegistros ? (
+                            registro.tramos.map((t, i) => <LineaTramo key={i} tramo={t} mostrarHoras />)
+                        ) : (
+                            <span>{formatRango(registro.ingreso, registro.egreso)}</span>
+                        )}
                         {registro.causas.length > 0 && (
                             <span className="block text-xs text-slate-500 dark:text-slate-400">{registro.causas.join(', ')}</span>
                         )}
-                        {registro.registros > 1 && (
-                            <span className="block text-xs text-slate-500 dark:text-slate-400">{registro.registros} registros</span>
+                        {variosRegistros && (
+                            <span className="block text-xs text-slate-500 dark:text-slate-400">
+                                {ev.jornadaCortada ? 'Jornada cortada · ' : ''}{registro.registros} registros
+                            </span>
                         )}
                     </>
                 ) : (
@@ -548,35 +639,30 @@ function FilaControl({
             <td className="px-3 py-2 align-top whitespace-nowrap tabular-nums">
                 {gps ? (
                     <>
-                        <span className={cn(ev.ingresoDifiere && 'font-semibold text-warning-800 dark:text-warning-200')}>{gps.ingreso || '—'}</span>
-                        {' – '}
-                        <span className={cn(ev.egresoDifiere && 'font-semibold text-warning-800 dark:text-warning-200', gps.abierta && !gps.egreso && 'text-info-700 dark:text-info-300')}>
-                            {gps.abierta && !gps.egreso ? 'sin cierre' : gps.egreso || '—'}
-                        </span>
-                        {gps.fichadas > 1 && (
+                        {variasFichadas ? (
+                            gps.tramos.map((t, i) => (
+                                <LineaTramo
+                                    key={i}
+                                    tramo={t}
+                                    mostrarHoras
+                                    marcaIngreso={!!t.ingreso && ev.gpsMarcado.ingresos.includes(t.ingreso)}
+                                    marcaEgreso={!!t.egreso && ev.gpsMarcado.egresos.includes(t.egreso)}
+                                />
+                            ))
+                        ) : (
+                            <>
+                                <span className={cn(ev.ingresoDifiere && MARCA_HORA)}>{gps.ingreso || '—'}</span>
+                                {' – '}
+                                <span className={cn(ev.egresoDifiere && MARCA_HORA, gps.abierta && !gps.egreso && 'text-info-700 dark:text-info-300')}>
+                                    {gps.abierta && !gps.egreso ? 'sin cierre' : gps.egreso || '—'}
+                                </span>
+                            </>
+                        )}
+                        {variasFichadas && (
                             <span className="block text-xs text-slate-500 dark:text-slate-400">
                                 {gps.fichadas} fichadas{gps.abierta ? ' · una sin cierre' : ''}
                             </span>
                         )}
-                        {row.llegadaTarde ? (
-                            <button
-                                type="button"
-                                className="block mt-1 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default"
-                                title={[
-                                    `Ingreso registrado ${row.llegadaTarde.horaEsperada}, llegó ${row.llegadaTarde.horaLlegada}`,
-                                    row.llegadaTarde.marcadoPorNombre ? `Marcó ${row.llegadaTarde.marcadoPorNombre}` : '',
-                                    row.llegadaTarde.observacion || '',
-                                ].filter(Boolean).join(' · ')}
-                                disabled={!llegadasDisponibles}
-                                onClick={onLlegadaTarde}
-                            >
-                                <Badge tone="danger" dot>Llegada tarde · +{row.llegadaTarde.minutos} min</Badge>
-                            </button>
-                        ) : ev.llegadaTardePosible && llegadasDisponibles ? (
-                            <Button variant="ghost" size="sm" icon={<Clock />} className="mt-0.5 -ml-2" onClick={onLlegadaTarde}>
-                                Llegada tarde
-                            </Button>
-                        ) : null}
                     </>
                 ) : (
                     <span className="text-slate-400">—</span>
@@ -587,45 +673,73 @@ function FilaControl({
             </td>
             <td className="px-3 py-2 align-top text-right whitespace-nowrap">
                 {ev.diferencia !== null && (
-                    <span className={cn('tabular-nums font-semibold', ev.estado === 'diferencia' ? 'text-warning-800 dark:text-warning-200' : 'text-slate-500 dark:text-slate-400')}>
+                    <span className={cn('block tabular-nums font-semibold', ev.estado === 'diferencia' ? 'text-warning-800 dark:text-warning-200' : 'text-slate-500 dark:text-slate-400')}>
                         {formatDiferencia(ev.diferencia)}
                     </span>
                 )}
+                {ev.corteDifiere && <Badge tone="warning" className="mt-1">Corte difiere</Badge>}
                 {ev.estado !== 'ok' && ev.estado !== 'diferencia' && (
                     <Badge tone={ESTADO_TONE[ev.estado]} className={ev.diferencia !== null ? 'mt-1' : undefined}>{ESTADO_LABEL[ev.estado]}</Badge>
                 )}
             </td>
             <td className="px-3 pr-4 py-1.5 align-top">
-                <div className="flex items-center gap-1.5" onBlur={onBlurCelda}>
-                    <input
-                        type="time"
-                        aria-label={`Ingreso ajustado de ${row.operatorName} el ${formatDate(row.fecha)}`}
-                        className="input h-8 w-[104px] px-2 tabular-nums"
-                        value={ingreso}
-                        disabled={!ajustesDisponibles || estado === 'saving'}
-                        onChange={e => setIngreso(e.target.value)}
-                        onKeyDown={e => { if (e.key === 'Enter') persistir(); }}
-                    />
-                    <input
-                        type="time"
-                        aria-label={`Egreso ajustado de ${row.operatorName} el ${formatDate(row.fecha)}`}
-                        className="input h-8 w-[104px] px-2 tabular-nums"
-                        value={egreso}
-                        disabled={!ajustesDisponibles || estado === 'saving'}
-                        onChange={e => setEgreso(e.target.value)}
-                        onKeyDown={e => { if (e.key === 'Enter') persistir(); }}
-                    />
+                <div className="flex items-start gap-1.5">
+                    <div className="space-y-1" onBlur={onBlurCelda}>
+                        {tramos.map((t, i) => (
+                            <div key={i} className="flex items-center gap-1.5">
+                                <input
+                                    type="time"
+                                    aria-label={`Ingreso ajustado${tramos.length > 1 ? ` del tramo ${i + 1}` : ''} de ${etiquetaDia}`}
+                                    className="input h-8 w-[104px] px-2 tabular-nums"
+                                    value={t.ingreso}
+                                    disabled={deshabilitado}
+                                    onChange={e => setTramo(i, 'ingreso', e.target.value)}
+                                    onKeyDown={e => { if (e.key === 'Enter') persistir(); }}
+                                />
+                                <input
+                                    type="time"
+                                    aria-label={`Egreso ajustado${tramos.length > 1 ? ` del tramo ${i + 1}` : ''} de ${etiquetaDia}`}
+                                    className="input h-8 w-[104px] px-2 tabular-nums"
+                                    value={t.egreso}
+                                    disabled={deshabilitado}
+                                    onChange={e => setTramo(i, 'egreso', e.target.value)}
+                                    onKeyDown={e => { if (e.key === 'Enter') persistir(); }}
+                                />
+                            </div>
+                        ))}
+                    </div>
                     <Button
                         variant="ghost"
                         size="icon-sm"
                         aria-label="Más opciones del ajuste"
-                        title={ajuste?.observacion ? `Observación: ${ajuste.observacion}` : 'Copiar horario, observación o quitar'}
-                        disabled={!ajustesDisponibles || estado === 'saving'}
+                        title={ajuste?.observacion ? `Observación: ${ajuste.observacion}` : 'Tramos, copiar horario, observación o quitar'}
+                        disabled={deshabilitado}
                         onClick={onEdit}
                     >
                         <PenLine className={cn(ajuste?.observacion && 'text-brand-600 dark:text-brand-300')} />
                     </Button>
-                    <span className="w-4 h-4 shrink-0 text-slate-400" aria-live="polite">
+                    {llegadasDisponibles && (
+                        <Button
+                            variant="ghost"
+                            size="icon-sm"
+                            aria-label={row.llegadaTarde ? 'Ver o quitar la llegada tarde' : 'Marcar llegada tarde'}
+                            title={
+                                row.llegadaTarde
+                                    ? `Llegada tarde: +${row.llegadaTarde.minutos} min`
+                                    : ev.llegadaTardePosible
+                                        ? `La fichada GPS entró ${ev.minutosTarde} min después del ingreso registrado: marcar llegada tarde`
+                                        : 'Marcar llegada tarde'
+                            }
+                            onClick={onLlegadaTarde}
+                        >
+                            <Clock
+                                className={cn(
+                                    row.llegadaTarde ? 'text-danger-600 dark:text-danger-400' : ev.llegadaTardePosible && 'text-warning-600 dark:text-warning-400'
+                                )}
+                            />
+                        </Button>
+                    )}
+                    <span className="w-4 h-4 mt-2 shrink-0 text-slate-400" aria-live="polite">
                         {estado === 'saving' && <Loader2 className="w-4 h-4 animate-spin" aria-label="Guardando" />}
                         {estado === 'saved' && <Check className="w-4 h-4 text-success-600 dark:text-success-400" aria-label="Guardado" />}
                     </span>
@@ -643,6 +757,30 @@ function FilaControl({
                         {ajuste?.ajustadoPorNombre && <span> · {ajuste.ajustadoPorNombre}</span>}
                     </p>
                 )}
+                {row.llegadaTarde ? (
+                    <button
+                        type="button"
+                        className="block mt-1 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default"
+                        title={[
+                            `Ingreso registrado ${row.llegadaTarde.horaEsperada}, llegó ${row.llegadaTarde.horaLlegada}`,
+                            row.llegadaTarde.marcadoPorNombre ? `Marcó ${row.llegadaTarde.marcadoPorNombre}` : '',
+                            row.llegadaTarde.observacion || '',
+                        ].filter(Boolean).join(' · ')}
+                        disabled={!llegadasDisponibles}
+                        onClick={onLlegadaTarde}
+                    >
+                        <Badge tone="danger" dot>Llegada tarde · +{row.llegadaTarde.minutos} min</Badge>
+                    </button>
+                ) : ev.llegadaTardePosible && llegadasDisponibles ? (
+                    <button
+                        type="button"
+                        className="block mt-1 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        title="La fichada GPS entró después del ingreso registrado. Tocá para marcar la llegada tarde."
+                        onClick={onLlegadaTarde}
+                    >
+                        <Badge tone="warning">¿Llegada tarde? +{ev.minutosTarde} min</Badge>
+                    </button>
+                ) : null}
             </td>
         </tr>
     );
@@ -652,35 +790,48 @@ function FilaControl({
 
 function AjusteDialog({
     row,
+    tramosDisponibles,
+    llegadasDisponibles,
     onClose,
     onSaved,
+    onLlegadaTarde,
 }: {
     row: ControlHorarioRow | null;
+    tramosDisponibles: boolean;
+    llegadasDisponibles: boolean;
     onClose: () => void;
     onSaved: (key: string, a: AjusteDia | null) => void;
+    onLlegadaTarde: (row: ControlHorarioRow) => void;
 }) {
-    const [ingreso, setIngreso] = useState('');
-    const [egreso, setEgreso] = useState('');
+    const [tramos, setTramos] = useState<TramoHorario[]>([{ ...TRAMO_VACIO }]);
     const [observacion, setObservacion] = useState('');
     const [saving, setSaving] = useState(false);
 
     useEffect(() => {
         if (!row) return;
-        setIngreso(row.ajuste?.horaIngreso || row.registro?.ingreso || row.gps?.ingreso || '');
-        setEgreso(row.ajuste?.horaEgreso || row.registro?.egreso || row.gps?.egreso || '');
+        const base = row.ajuste ? tramosAjuste(row.ajuste) : bloquesBase(row);
+        setTramos(base.length ? unirSiHaceFalta(base, tramosDisponibles) : [{ ...TRAMO_VACIO }]);
         setObservacion(row.ajuste?.observacion || '');
-    }, [row]);
+    }, [row, tramosDisponibles]);
 
     if (!row) return null;
 
-    const valido = HORA.test(ingreso) && HORA.test(egreso) && ingreso !== egreso;
-    const horas = valido ? horasEntre(ingreso, egreso) : null;
+    const error = tramos.every(tramoCompleto) ? validarTramos(tramos) : 'Completá ingreso y egreso';
+    const valido = !error;
+    const horas = valido ? horasTramos(tramos) : null;
+    const bloquesRegistro = bloquesCerrados(row.registro?.tramos);
+    const bloquesGps = row.gps?.abierta ? [] : bloquesCerrados(row.gps?.tramos);
+    const usar = (b: TramoHorario[]) => setTramos(unirSiHaceFalta(b, tramosDisponibles));
+    const ev = evaluarFila(row);
+
+    const setTramo = (i: number, campo: keyof TramoHorario, valor: string) =>
+        setTramos(prev => prev.map((t, j) => (j === i ? { ...t, [campo]: valor } : t)));
 
     const guardar = async () => {
         if (!valido) return;
         setSaving(true);
         try {
-            const a = await guardarAjuste(row, ingreso, egreso, observacion.trim() || null);
+            const a = await guardarAjuste(row, tramos, observacion.trim() || null);
             onSaved(row.key, a);
             showToast('Ajuste guardado', 'success');
         } catch (err: any) {
@@ -727,45 +878,113 @@ function AjusteDialog({
                 <div className="grid grid-cols-2 gap-3 text-[13px]">
                     <div className="rounded-xl border border-border p-3">
                         <p className="text-caption text-slate-500 dark:text-slate-400">Registro</p>
-                        <p className="font-semibold tabular-nums text-slate-900 dark:text-slate-100">
-                            {row.registro ? `${formatRango(row.registro.ingreso, row.registro.egreso)} · ${formatHoras(row.registro.horas)} h` : 'Sin registro'}
-                        </p>
+                        {row.registro ? (
+                            <div className="font-semibold tabular-nums text-slate-900 dark:text-slate-100">
+                                {row.registro.tramos.map((t, i) => <LineaTramo key={i} tramo={t} mostrarHoras={row.registro!.tramos.length > 1} />)}
+                                <span className="block text-xs font-normal text-slate-500 dark:text-slate-400">{formatHoras(row.registro.horas)} h en total</span>
+                            </div>
+                        ) : (
+                            <p className="font-semibold text-slate-900 dark:text-slate-100">Sin registro</p>
+                        )}
                         <Button
                             variant="ghost"
                             size="sm"
                             icon={<ClipboardList />}
                             className="mt-1 -ml-2"
-                            disabled={!row.registro?.ingreso || !row.registro?.egreso}
-                            onClick={() => { setIngreso(row.registro?.ingreso || ''); setEgreso(row.registro?.egreso || ''); }}
+                            disabled={bloquesRegistro.length === 0}
+                            onClick={() => usar(bloquesRegistro)}
                         >
                             Usar este horario
                         </Button>
                     </div>
                     <div className="rounded-xl border border-border p-3">
                         <p className="text-caption text-slate-500 dark:text-slate-400">Fichada GPS</p>
-                        <p className="font-semibold tabular-nums text-slate-900 dark:text-slate-100">
-                            {row.gps ? `${formatRango(row.gps.ingreso, row.gps.egreso, row.gps.abierta)} · ${formatHoras(row.gps.horas)} h` : 'Sin fichada'}
-                        </p>
+                        {row.gps ? (
+                            <div className="font-semibold tabular-nums text-slate-900 dark:text-slate-100">
+                                {row.gps.tramos.map((t, i) => <LineaTramo key={i} tramo={t} mostrarHoras={row.gps!.tramos.length > 1} />)}
+                                <span className="block text-xs font-normal text-slate-500 dark:text-slate-400">{formatHoras(row.gps.horas)} h en total</span>
+                            </div>
+                        ) : (
+                            <p className="font-semibold text-slate-900 dark:text-slate-100">Sin fichada</p>
+                        )}
                         <Button
                             variant="ghost"
                             size="sm"
                             icon={<MapPin />}
                             className="mt-1 -ml-2"
-                            disabled={!row.gps?.ingreso || !row.gps?.egreso}
-                            onClick={() => { setIngreso(row.gps?.ingreso || ''); setEgreso(row.gps?.egreso || ''); }}
+                            disabled={bloquesGps.length === 0}
+                            onClick={() => usar(bloquesGps)}
                         >
                             Usar este horario
                         </Button>
                     </div>
                 </div>
 
-                <div className="grid grid-cols-2 gap-3">
-                    <Field label="Ingreso" htmlFor="ajuste-ingreso" required>
-                        <input id="ajuste-ingreso" type="time" className="input tabular-nums" value={ingreso} onChange={e => setIngreso(e.target.value)} data-autofocus />
-                    </Field>
-                    <Field label="Egreso" htmlFor="ajuste-egreso" required hint={horas !== null ? `${formatHoras(horas)} h` : undefined}>
-                        <input id="ajuste-egreso" type="time" className="input tabular-nums" value={egreso} onChange={e => setEgreso(e.target.value)} />
-                    </Field>
+                <div className="space-y-2">
+                    {tramos.map((t, i) => (
+                        <div key={i} className="grid grid-cols-[1fr_1fr_auto] gap-3 items-start">
+                            <Field label={tramos.length > 1 ? `Ingreso tramo ${i + 1}` : 'Ingreso'} htmlFor={`ajuste-ingreso-${i}`} required>
+                                <input
+                                    id={`ajuste-ingreso-${i}`}
+                                    type="time"
+                                    className="input tabular-nums"
+                                    value={t.ingreso}
+                                    onChange={e => setTramo(i, 'ingreso', e.target.value)}
+                                    data-autofocus={i === 0 ? true : undefined}
+                                />
+                            </Field>
+                            <Field
+                                label={tramos.length > 1 ? `Egreso tramo ${i + 1}` : 'Egreso'}
+                                htmlFor={`ajuste-egreso-${i}`}
+                                required
+                                hint={tramoCompleto(t) && t.ingreso !== t.egreso ? `${formatHoras(horasEntre(t.ingreso, t.egreso))} h` : undefined}
+                            >
+                                <input id={`ajuste-egreso-${i}`} type="time" className="input tabular-nums" value={t.egreso} onChange={e => setTramo(i, 'egreso', e.target.value)} />
+                            </Field>
+                            {tramos.length > 1 ? (
+                                <Button
+                                    variant="ghost"
+                                    size="icon"
+                                    aria-label={`Quitar tramo ${i + 1}`}
+                                    title="Quitar tramo"
+                                    className="mt-6"
+                                    onClick={() => setTramos(prev => prev.filter((_, j) => j !== i))}
+                                >
+                                    <X />
+                                </Button>
+                            ) : (
+                                <span className="w-9" aria-hidden="true" />
+                            )}
+                        </div>
+                    ))}
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                        {tramosDisponibles ? (
+                            <Button
+                                variant="ghost"
+                                size="sm"
+                                icon={<Plus />}
+                                className="-ml-2"
+                                disabled={tramos.length >= 6}
+                                onClick={() => setTramos(prev => [...prev, { ...TRAMO_VACIO }])}
+                            >
+                                Agregar tramo (jornada cortada)
+                            </Button>
+                        ) : (
+                            <p className="text-caption text-slate-500 dark:text-slate-400">
+                                Para ajustar jornadas cortadas por tramos falta crear la columna de tramos en la base de datos.
+                            </p>
+                        )}
+                        <p className="text-[13px] tabular-nums text-slate-700 dark:text-slate-200">
+                            {horas !== null ? (
+                                <>
+                                    <span className="font-semibold">{formatHoras(horas)} h</span>
+                                    {tramos.length > 1 ? ' sin contar el corte' : ''}
+                                </>
+                            ) : (
+                                <span className="text-slate-500 dark:text-slate-400">{error}</span>
+                            )}
+                        </p>
+                    </div>
                 </div>
 
                 <Textarea
@@ -776,6 +995,24 @@ function AjusteDialog({
                     onChange={e => setObservacion(e.target.value)}
                     placeholder="Ej.: olvidó fichar la salida; confirmado con el supervisor de obra"
                 />
+
+                {llegadasDisponibles && (
+                    <div className="rounded-xl border border-border p-3 flex flex-wrap items-center justify-between gap-2">
+                        <div className="text-[13px]">
+                            <p className="font-medium text-slate-900 dark:text-slate-100">Llegada tarde</p>
+                            <p className="text-caption text-slate-500 dark:text-slate-400">
+                                {row.llegadaTarde
+                                    ? `Marcada: ingreso registrado ${row.llegadaTarde.horaEsperada}, llegó ${row.llegadaTarde.horaLlegada} (+${row.llegadaTarde.minutos} min).`
+                                    : ev.llegadaTardePosible
+                                        ? `La fichada GPS entró ${ev.minutosTarde} min después del ingreso registrado.`
+                                        : 'No está marcada. Cuenta en el informe de desempeño.'}
+                            </p>
+                        </div>
+                        <Button variant="secondary" size="sm" icon={<Clock />} disabled={saving} onClick={() => onLlegadaTarde(row)}>
+                            {row.llegadaTarde ? 'Ver o quitar' : 'Marcar llegada tarde'}
+                        </Button>
+                    </div>
+                )}
             </div>
         </Dialog>
     );
@@ -804,6 +1041,37 @@ async function quitarLlegadaTarde(row: ControlHorarioRow): Promise<void> {
     }
 }
 
+interface SugerenciaTarde {
+    esperada: string;
+    llegada: string;
+    minutos: number;
+    fuente: string;
+}
+
+/**
+ * Llegadas tarde posibles: al inicio de la jornada y, en una jornada cortada, a la vuelta de cada corte
+ * (cuando la fichada GPS o el ajuste tienen los mismos tramos que el registro).
+ */
+function sugerenciasTarde(row: ControlHorarioRow): SugerenciaTarde[] {
+    const reg = bloquesCerrados(row.registro?.tramos);
+    const fuentes: { fuente: string; tramos: { ingreso: string }[] }[] = [];
+    if (row.ajuste) fuentes.push({ fuente: 'ajuste', tramos: tramosAjuste(row.ajuste) });
+    if (row.gps) fuentes.push({ fuente: 'GPS', tramos: bloques(row.gps.tramos) });
+    const out: SugerenciaTarde[] = [];
+    for (const { fuente, tramos } of fuentes) {
+        reg.forEach((r, i) => {
+            // Sin los mismos tramos solo se compara el primer ingreso del día
+            if (i > 0 && tramos.length !== reg.length) return;
+            const llegada = tramos[i]?.ingreso;
+            const minutos = llegada ? minutosEntre(r.ingreso, llegada) : null;
+            if (!llegada || minutos === null || minutos <= 0) return;
+            if (out.some(s => s.esperada === r.ingreso && s.llegada === llegada)) return;
+            out.push({ esperada: r.ingreso, llegada, minutos, fuente: reg.length > 1 ? `${fuente}, ${i === 0 ? 'ingreso' : `vuelta del corte ${i}`}` : fuente });
+        });
+    }
+    return out;
+}
+
 function LlegadaTardeDialog({
     row,
     onClose,
@@ -820,8 +1088,9 @@ function LlegadaTardeDialog({
 
     useEffect(() => {
         if (!row) return;
-        setEsperada(row.llegadaTarde?.horaEsperada || row.registro?.ingreso || '');
-        setLlegada(row.llegadaTarde?.horaLlegada || row.gps?.ingreso || '');
+        const primera = sugerenciasTarde(row)[0];
+        setEsperada(row.llegadaTarde?.horaEsperada || primera?.esperada || row.registro?.ingreso || '');
+        setLlegada(row.llegadaTarde?.horaLlegada || primera?.llegada || '');
         setObservacion(row.llegadaTarde?.observacion || '');
     }, [row]);
 
@@ -857,6 +1126,13 @@ function LlegadaTardeDialog({
         }
     };
 
+    const fuentes: { label: string; tramos: TramoDia[] | null; vacio: string }[] = [
+        { label: 'Registro', tramos: row.registro?.tramos ?? null, vacio: 'Sin registro' },
+        { label: 'Fichada GPS', tramos: row.gps?.tramos ?? null, vacio: 'Sin fichada' },
+        ...(row.ajuste ? [{ label: 'Ajuste', tramos: tramosAjuste(row.ajuste).map(t => ({ ...t, horas: 0, proyecto: null })), vacio: '' }] : []),
+    ];
+    const sugerencias = sugerenciasTarde(row);
+
     return (
         <Dialog
             open={!!row}
@@ -880,23 +1156,36 @@ function LlegadaTardeDialog({
             }
         >
             <div className="space-y-4">
-                <div className="grid grid-cols-2 gap-3 text-[13px]">
-                    <div className="rounded-xl border border-border p-3">
-                        <p className="text-caption text-slate-500 dark:text-slate-400">Registro</p>
-                        <p className="font-semibold tabular-nums text-slate-900 dark:text-slate-100">
-                            {row.registro ? formatRango(row.registro.ingreso, row.registro.egreso) : 'Sin registro'}
-                        </p>
-                    </div>
-                    <div className="rounded-xl border border-border p-3">
-                        <p className="text-caption text-slate-500 dark:text-slate-400">Fichada GPS</p>
-                        <p className="font-semibold tabular-nums text-slate-900 dark:text-slate-100">
-                            {row.gps ? formatRango(row.gps.ingreso, row.gps.egreso, row.gps.abierta) : 'Sin fichada'}
-                        </p>
-                    </div>
+                <div className={cn('grid gap-3 text-[13px]', fuentes.length === 3 ? 'grid-cols-1 sm:grid-cols-3' : 'grid-cols-2')}>
+                    {fuentes.map(f => (
+                        <div key={f.label} className="rounded-xl border border-border p-3">
+                            <p className="text-caption text-slate-500 dark:text-slate-400">{f.label}</p>
+                            <div className="font-semibold tabular-nums text-slate-900 dark:text-slate-100">
+                                {f.tramos?.length ? f.tramos.map((t, i) => <LineaTramo key={i} tramo={t} mostrarHoras={false} />) : f.vacio}
+                            </div>
+                        </div>
+                    ))}
                 </div>
 
+                {sugerencias.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-caption text-slate-500 dark:text-slate-400">Usar:</span>
+                        {sugerencias.map(s => (
+                            <Button
+                                key={`${s.esperada}-${s.llegada}`}
+                                variant={s.esperada === esperada && s.llegada === llegada ? 'secondary' : 'ghost'}
+                                size="sm"
+                                onClick={() => { setEsperada(s.esperada); setLlegada(s.llegada); }}
+                            >
+                                <span className="tabular-nums">{s.esperada} → {s.llegada}</span>
+                                <span className="text-slate-500 dark:text-slate-400">+{s.minutos} min ({s.fuente})</span>
+                            </Button>
+                        ))}
+                    </div>
+                )}
+
                 <div className="grid grid-cols-2 gap-3">
-                    <Field label="Ingreso registrado" htmlFor="tarde-esperada" required>
+                    <Field label="Tenía que entrar" htmlFor="tarde-esperada" required hint="Ingreso registrado o vuelta del corte">
                         <input id="tarde-esperada" type="time" className="input tabular-nums" value={esperada} onChange={e => setEsperada(e.target.value)} />
                     </Field>
                     <Field
