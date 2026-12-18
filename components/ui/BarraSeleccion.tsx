@@ -14,6 +14,8 @@ interface BarraSeleccionProps {
     children?: React.ReactNode;
     /** "tarea"/"tareas", "persona"/"personas"… */
     unidad: [singular: string, plural: string];
+    /** Género de la unidad, para "seleccionadas"/"seleccionados" y "las"/"los". Por defecto, femenino. */
+    genero?: 'f' | 'm';
     className?: string;
 }
 
@@ -22,7 +24,7 @@ interface BarraSeleccionProps {
  * masivas de la pantalla. Las acciones se aplican con `enLote` (`lib/lote.ts`), que usa la misma API que la acción
  * individual, así valen los mismos permisos y la auditoría.
  */
-export function BarraSeleccion({ total, seleccionadas, onTodas, onNinguna, children, unidad, className }: BarraSeleccionProps) {
+export function BarraSeleccion({ total, seleccionadas, onTodas, onNinguna, children, unidad, genero = 'f', className }: BarraSeleccionProps) {
     const ref = useRef<HTMLInputElement>(null);
     const todas = total > 0 && seleccionadas === total;
     useEffect(() => {
@@ -30,6 +32,8 @@ export function BarraSeleccion({ total, seleccionadas, onTodas, onNinguna, child
     }, [seleccionadas, todas]);
     if (total === 0) return null;
     const [singular, plural] = unidad;
+    const m = genero === 'm';
+    const elegida = seleccionadas === 1 ? (m ? 'seleccionado' : 'seleccionada') : m ? 'seleccionados' : 'seleccionadas';
 
     return (
         <div
@@ -44,8 +48,8 @@ export function BarraSeleccion({ total, seleccionadas, onTodas, onNinguna, child
             <label className="flex items-center gap-2 text-[13px] text-foreground cursor-pointer select-none">
                 <input ref={ref} type="checkbox" className="w-4 h-4 accent-primary" checked={todas} onChange={() => (todas ? onNinguna() : onTodas())} />
                 {seleccionadas > 0
-                    ? `${seleccionadas} ${seleccionadas === 1 ? singular : plural} ${seleccionadas === 1 ? 'seleccionada' : 'seleccionadas'}`
-                    : `Seleccionar ${total === 1 ? `la ${singular}` : `las ${total} ${plural}`}`}
+                    ? `${seleccionadas} ${seleccionadas === 1 ? singular : plural} ${elegida}`
+                    : `Seleccionar ${total === 1 ? `${m ? 'el' : 'la'} ${singular}` : `${m ? 'los' : 'las'} ${total} ${plural}`}`}
             </label>
             {seleccionadas > 0 && (
                 <>

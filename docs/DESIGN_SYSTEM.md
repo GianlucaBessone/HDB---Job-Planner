@@ -98,7 +98,7 @@ Las sombras de color (`shadow-primary/20`) no tienen efecto: los tokens de sombr
 Importá desde `@/components/ui`:
 
 ```tsx
-import { Button, Input, Select, Badge, Panel, Stat, Dialog, EmptyState, Tabs, Pagination, PageHeader } from '@/components/ui';
+import { Button, Input, Select, Badge, Panel, Stat, Dialog, EmptyState, Tabs, Pagination, PageHeader, DataTable, FilterBar } from '@/components/ui';
 ```
 
 ### 2.1 Button
@@ -210,9 +210,61 @@ La acción `primary` se ubica siempre última. Un `h1` por vista: el del encabez
 - Hover de fila: fondo `slate-50` (en oscuro, gris translúcido).
 - Para listas de más de 50 elementos, paginar o filtrar; no usar tarjetas para datos tabulares.
 
+**`DataTable`** (sobre TanStack Table 9, sin estilos propios) resuelve todo lo anterior. Úsala para toda lista nueva de datos:
+
+```tsx
+const columnas: ColumnaTabla<Dataset>[] = [
+  { id: 'codigo', encabezado: 'Código', valor: d => d.codigo, ancho: 96, ocultable: false },
+  { id: 'nombre', encabezado: 'Nombre', valor: d => d.nombre, celda: d => <b>{d.nombre}</b> },
+  { id: 'ultima', encabezado: 'Última ejecución', valor: d => d.ultimaEjecucion, alinear: 'fin' },
+];
+<DataTable etiqueta="Datasets" datos={filtrados} columnas={columnas} idFila={d => d.id}
+  unidad={['dataset', 'datasets']} claveVista="datasets" ordenInicial={{ id: 'codigo' }}
+  agrupar={{ clave: d => d.categoria, sinGrupo: 'Sin categoría' }} exportar="datasets"
+  seleccion={seleccion} accionesSeleccion={…} onFila={abrir} filaActiva={abierto?.id} />
+```
+
+| Prop | Qué hace |
+|---|---|
+| `valor` / `celda` | `valor` es el dato plano (ordena, exporta, agrupa); `celda` lo dibuja. Sin `celda` se muestra el valor formateado: fechas `dd/MM/aaaa HH:mm`, números es-AR, vacíos "—" |
+| Orden | Clic en el encabezado: ascendente → descendente → sin orden. Siempre empieza ascendente; los vacíos quedan al final en los dos sentidos. Con `claveVista` se recuerda en la sesión |
+| `claveVista` | Muestra "Columnas" (mostrar, ocultar, reordenar) y guarda la elección por usuario (`useConfigurableColumns`). `ocultable: false` deja una columna fija; `oculta: true` la oculta al entrar |
+| `agrupar` | Grupos plegables con cantidad y `resumen` opcional; orden por `orden` y luego alfabético; "Sin grupo" al final |
+| `seleccion` | Recibe `useSeleccion()`. Casilla por fila, Shift + clic marca el rango **en el orden en pantalla**, la del encabezado marca todo. Con algo marcado, la barra superior pasa a `BarraSeleccion` con `accionesSeleccion` |
+| `onFila` | Clic o Enter en la fila; los clics en botones, enlaces y campos de la fila no la disparan |
+| `exportar` | Botón "Exportar": CSV con `;`, coma decimal y BOM (se abre bien en Excel), las columnas visibles y **todas** las filas filtradas en el orden en pantalla. Los textos que empiezan con `=`, `+`, `-` o `@` se escapan |
+| Estados | `cargando` (esqueleto sin datos, atenuado con datos), `error` + `onReintentar`, `vacio` (estado vacío propio; por defecto "Sin resultados") |
+| `altoMaximo` | Área con scroll y encabezado fijo |
+
+La lógica pura vive en `lib/tablas/` (`valores`, `agrupar`, `csv`, `seleccion`, `filtrar`) y tiene pruebas en `tests-unit/`.
+
 ### 2.14 Gráficos
 
 Paleta de series (ECharts), en este orden: marca `#2F74DA`, éxito `#10B981`, atención `#F59E0B`, peligro `#EF4444`, acento `#8B5CF6`, neutro `#5A6372`. Ejes y grilla en `#E1E4E9` / `#EEF0F3`, etiquetas en `#5A6372`. Sin degradados salvo el área bajo una línea de tendencia (25 % → 0 %).
+
+- **Tema único** en `lib/graficos/tema.ts`, registrado una vez como `sgi-claro` y `sgi-oscuro`; `useTemaGraficos()` devuelve el que corresponde y cambia en vivo con el modo oscuro. Trae la paleta, ejes tenues, tooltip con fondo de `popover`, IBM Plex Sans, leyenda de 12 px, barras con radio de 3 px y **sin animación de entrada**. La opción de cada gráfico no repite colores, fuentes ni grilla. `COLOR_ESTADO` da los colores de cumple / en riesgo / no cumple / sin datos para series de estado; `formatoEje()` formatea ejes (1.234,5 · 25,3 mil · 1,5 M).
+- **`PanelGrafico`** (importarlo directo, `@/components/ui/PanelGrafico`, para no sumar ECharts a cada pantalla): título de 13 px, `subtitulo`, `ayuda` (ícono con tooltip), `acciones` a la derecha, menú con "Ver detalle" (`onDetalle`) y "Descargar imagen", y alto fijo `S` 180 / `M` 240 / `L` 320 px. Estados `cargando`, `error`, `vacio`. Con `opcion` dibuja ECharts; con `children`, otro contenido del mismo tamaño.
+
+### 2.15 Filtros: `FilterBar`, `FilterSelect`, `useFiltros`
+
+- `FilterBar`: búsqueda en vivo, un `FilterSelect` por filtro, chips de lo elegido (cada uno se quita con su ×) y "Limpiar filtros" cuando hay algo activo. `extra` queda a la derecha (orden, vista, agrupar).
+- `FilterSelect`: botón con el nombre y, si hay elegidos, la cantidad; lista con casillas y la cantidad de elementos por opción; con más de 8 opciones, buscador. `multiple: false` lo convierte en selección única (el botón muestra "Área: Producción").
+- `useFiltros(clave)`: búsqueda y valores recordados en la sesión. Para filtrar: `coincideBusqueda(texto, campos)` (cada palabra, sin tildes) y `coincideFiltro(elegidos, valor)`; `opcionesDesde(filas, valorDe)` arma las opciones con su cantidad.
+
+### 2.16 Indicadores: `EstadoCumplimiento`, `BarraAvance`, `Sparkline`, `IndicadorCabecera`
+
+| Componente | Uso |
+|---|---|
+| `EstadoCumplimiento` | Cumple (éxito) · En riesgo (atención) · No cumple (peligro) · Sin datos (neutro) · Pendiente (info). Un único mapeo, en `lib/indicadores/estados.ts`. Acepta los valores que ya guarda la base ("En Riesgo", "Verde"…). `variante="punto"` para celdas |
+| `BarraAvance` | Barra de 4 px con el porcentaje; el tono sale del `estado` o, si no hay, del porcentaje. `role="progressbar"` |
+| `Sparkline` | Tendencia de 6–12 valores en 64×20 px con objetivo punteado. SVG puro: no montar un ECharts por fila |
+| `IndicadorCabecera` | Indicador de tablero de 64 px: rótulo, valor, variación (verde si mejora según `sentido`: `mayor`, `menor` o `neutro`), `detalle` y tendencia. Con `onClick` es un botón (p. ej. filtra la tabla). En móvil la tendencia se oculta y el valor nunca se recorta |
+
+Usá `IndicadorCabecera` en tableros y `Stat` en el resto de las vistas.
+
+### 2.17 Eliminación con historia: `ConfirmarEliminacion`
+
+Para eliminar algo con datos relacionados (un KPI con registros, un OKR con indicadores). Nombra el elemento y su código, lista lo que se afecta (`afectados`), explica qué pasa después (`consecuencia`), pide el **motivo** (queda en la auditoría) y, con `exigirCodigo`, que se escriba el código. El foco empieza en "Cancelar". Para borrar algo simple sigue valiendo `ConfirmDialogBase`.
 
 ---
 
@@ -222,9 +274,9 @@ Paleta de series (ECharts), en este orden: marca `#2F74DA`, éxito `#10B981`, at
 |---|---|
 | Crear | Botón primario "Nuevo X" en el encabezado → diálogo o vista de formulario → toast de éxito → el nuevo elemento visible en la lista |
 | Editar | Acción de fila o clic en la fila → mismo formulario precargado |
-| Eliminar | Acción `danger-ghost` → `ConfirmDialog` que nombra el elemento → toast |
+| Eliminar | Acción `danger-ghost` → `ConfirmDialog` que nombra el elemento → toast. Si tiene historia, `ConfirmarEliminacion` (motivo y código) |
 | Buscar | Campo de búsqueda en el encabezado; filtra en vivo |
-| Filtrar | Controles en `toolbar` del encabezado o fila de filtros sobre la tabla; mostrar "Limpiar filtros" cuando hay alguno activo |
+| Filtrar | `FilterBar` sobre la tabla (o controles en `toolbar` del encabezado); chips de lo elegido y "Limpiar filtros" cuando hay alguno activo |
 | Navegar a detalle | Migas de pan actualizadas; "Volver" respeta el historial |
 | Acción global | Registrarla en `useCommandStore` para que aparezca en `Ctrl K` |
 
