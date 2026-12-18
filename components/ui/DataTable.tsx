@@ -89,6 +89,15 @@ export interface DataTableProps<T> {
     agrupar?: AgrupacionTabla<T> | null;
     /** Selección múltiple (de `useSeleccion`). Con selección aparece la casilla de cada fila. */
     seleccion?: Seleccion;
+    /** Filas que se pueden seleccionar (por defecto, todas). Las demás muestran la casilla deshabilitada. */
+    seleccionable?: (fila: T) => boolean;
+    /** Motivo que se muestra en la casilla deshabilitada. */
+    motivoNoSeleccionable?: (fila: T) => string | undefined;
+    /**
+     * Conserva las filas elegidas aunque dejen de verse por un filtro (para armar una selección
+     * buscando de a una). La pantalla limpia la selección cuando cambia de contexto.
+     */
+    conservarSeleccion?: boolean;
     /** Acciones masivas que se muestran con filas seleccionadas. */
     accionesSeleccion?: React.ReactNode;
     /** Clic o Enter en la fila. Los clics en botones, enlaces y campos de la fila no lo disparan. */
@@ -125,12 +134,23 @@ const ALINEAR = { inicio: 'text-left', centro: 'text-center', fin: 'text-right' 
 const JUSTIFICAR = { inicio: 'justify-start', centro: 'justify-center', fin: 'justify-end' } as const;
 const INTERACTIVO = 'button, a, input, select, textarea, label, [role="menuitem"], [data-sin-clic-fila]';
 
-function Casilla({ checked, indeterminate, onChange, etiqueta }: { checked: boolean; indeterminate?: boolean; onChange: (e: React.ChangeEvent<HTMLInputElement>) => void; etiqueta: string }) {
+function Casilla({ checked, indeterminate, onChange, etiqueta, disabled, title }: { checked: boolean; indeterminate?: boolean; onChange: (e: React.ChangeEvent<HTMLInputElement>) => void; etiqueta: string; disabled?: boolean; title?: string }) {
     const ref = useRef<HTMLInputElement>(null);
     useEffect(() => {
         if (ref.current) ref.current.indeterminate = !!indeterminate && !checked;
     }, [indeterminate, checked]);
-    return <input ref={ref} type="checkbox" className="w-4 h-4 align-middle accent-primary" checked={checked} onChange={onChange} aria-label={etiqueta} />;
+    return (
+        <input
+            ref={ref}
+            type="checkbox"
+            className="w-4 h-4 align-middle accent-primary disabled:opacity-40 disabled:cursor-not-allowed"
+            checked={checked}
+            onChange={onChange}
+            aria-label={etiqueta}
+            disabled={disabled}
+            title={title}
+        />
+    );
 }
 
 /**
@@ -150,6 +170,9 @@ export function DataTable<T>({
     ordenInicial,
     agrupar,
     seleccion,
+    seleccionable,
+    motivoNoSeleccionable,
+    conservarSeleccion = false,
     accionesSeleccion,
     onFila,
     filaActiva,
@@ -226,9 +249,9 @@ export function DataTable<T>({
     const seleccionRef = useRef(seleccion);
     seleccionRef.current = seleccion;
     useEffect(() => {
-        seleccionRef.current?.recortar(datos.map(idFila));
+        if (!conservarSeleccion) seleccionRef.current?.recortar(datos.map(idFila));
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [datos]);
+    }, [datos, conservarSeleccion]);
 
     const filas = table.getRowModel().rows;
     const visibles = table.getVisibleLeafColumns();
@@ -258,17 +281,23 @@ export function DataTable<T>({
 
     // Selección: casilla por fila, Shift + clic marca el rango visible y la del encabezado, todo.
     const ancla = useRef<string | null>(null);
+    const idsDatos = useMemo(
+        () => (seleccionable ? datos.filter(seleccionable) : datos).map(idFila),
+        [datos, idFila, seleccionable]
+    );
     const alternarFila = (id: string, e: React.ChangeEvent<HTMLInputElement>) => {
         if (!seleccion) return;
         const marcar = !seleccion.ids.has(id);
         const conShift = !!(e.nativeEvent as MouseEvent).shiftKey;
-        const ids = conShift ? rangoEntre(ordenVisible.map(r => r.id), ancla.current, id) : [id];
+        const elegibles = new Set(idsDatos);
+        const ids = conShift ? rangoEntre(ordenVisible.map(r => r.id), ancla.current, id).filter(i => elegibles.has(i)) : [id];
         seleccion.poner(aplicarSeleccion(seleccion.ids, ids, marcar));
         ancla.current = id;
     };
-    const idsDatos = useMemo(() => datos.map(idFila), [datos, idFila]);
     const seleccionadasVisibles = seleccion ? idsDatos.filter(id => seleccion.ids.has(id)).length : 0;
     const todasMarcadas = idsDatos.length > 0 && seleccionadasVisibles === idsDatos.length;
+    // Marca o desmarca las filas visibles sin tocar las elegidas que un filtro esconde.
+    const marcarVisibles = (marcar: boolean) => seleccion?.poner(aplicarSeleccion(seleccion.ids, idsDatos, marcar));
 
     const exportarCSV = () => {
         const exportables = visibles.map(c => porId.get(c.id)!).filter(c => c && (c.exportable ?? !!c.valor));
@@ -289,6 +318,7 @@ export function DataTable<T>({
         const id = row.id;
         const activa = filaActiva === id;
         const seleccionada = !!seleccion?.ids.has(id);
+        const elegible = !seleccionable || seleccionable(row.original);
         return (
             <tr
                 key={id}
@@ -306,7 +336,13 @@ export function DataTable<T>({
             >
                 {seleccion && (
                     <td className="w-10 text-center" data-sin-clic-fila>
-                        <Casilla checked={seleccionada} onChange={e => alternarFila(id, e)} etiqueta={`Seleccionar ${nombreFila ? nombreFila(row.original) : 'fila'}`} />
+                        <Casilla
+                            checked={seleccionada}
+                            onChange={e => alternarFila(id, e)}
+                            etiqueta={`${elegible ? 'Seleccionar' : 'No se puede seleccionar'} ${nombreFila ? nombreFila(row.original) : 'fila'}`}
+                            disabled={!elegible}
+                            title={elegible ? undefined : motivoNoSeleccionable?.(row.original)}
+                        />
                     </td>
                 )}
                 {row.getVisibleCells().map(cell => {
@@ -388,9 +424,9 @@ export function DataTable<T>({
         <div className={cn('surface overflow-hidden flex flex-col', className)}>
             {mostrarBarra ? (
                 <BarraSeleccion
-                    total={cantidad}
+                    total={idsDatos.length}
                     seleccionadas={seleccionadas}
-                    onTodas={() => seleccion.poner(idsDatos)}
+                    onTodas={() => marcarVisibles(true)}
                     onNinguna={() => seleccion.limpiar()}
                     unidad={unidad}
                     genero={genero ?? (unidad[0] === 'fila' ? 'f' : 'm')}
@@ -439,7 +475,8 @@ export function DataTable<T>({
                     )}
                 </div>
             )}
-            <div className="overflow-auto" style={altoMaximo ? { maxHeight: altoMaximo } : undefined}>
+            {/* min-h-0 + flex-1: si la tabla ocupa un alto fijo (className="flex-1"), el scroll queda adentro. */}
+            <div className="min-h-0 flex-1 overflow-auto" style={altoMaximo ? { maxHeight: altoMaximo } : undefined}>
                 <table className={cn('w-full border-collapse', cargando && cantidad > 0 && 'opacity-60')} aria-label={etiqueta} aria-busy={cargando || undefined}>
                     <thead>
                         <tr>
@@ -448,8 +485,9 @@ export function DataTable<T>({
                                     <Casilla
                                         checked={todasMarcadas}
                                         indeterminate={seleccionadasVisibles > 0}
-                                        onChange={() => (todasMarcadas ? seleccion.limpiar() : seleccion.poner(idsDatos))}
+                                        onChange={() => marcarVisibles(!todasMarcadas)}
                                         etiqueta="Seleccionar todas las filas"
+                                        disabled={idsDatos.length === 0}
                                     />
                                 </th>
                             )}

@@ -569,7 +569,7 @@ export default function DatasetFormModal({ dataset, operators, onClose, onSave }
                         className="h-9 px-4 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-sm font-semibold transition-colors disabled:opacity-50 flex items-center gap-2"
                     >
                         <Save className="w-4 h-4" /> 
-                        <span>{saving ? 'Guardando...' : (dataset ? 'Actualizar' : 'Guardar Dataset')}</span>
+                        <span>{saving ? 'Guardando...' : (dataset?.id ? 'Actualizar' : 'Guardar Dataset')}</span>
                         <kbd className="hidden sm:inline-flex items-center text-[11px] bg-indigo-700/60 text-indigo-100 px-1.5 py-0.5 rounded border border-indigo-500/40 font-mono">
                             Ctrl+S
                         </kbd>

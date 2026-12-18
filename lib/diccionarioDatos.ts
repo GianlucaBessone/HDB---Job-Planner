@@ -129,7 +129,8 @@ export async function syncTable(nombreTabla: string): Promise<{ camposActualizad
             data: {
                 cantidadRegistros,
                 ultimaActualizacion: new Date(),
-                oculta: esOculta,
+                // Respeta la tabla que alguien ocultó a mano; las internas quedan siempre ocultas.
+                oculta: tablaRecord.oculta || esOculta,
             },
         });
     } else {

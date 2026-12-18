@@ -104,6 +104,24 @@ Se conserva la pantalla (lista de tablas a la izquierda, detalle a la derecha). 
 - Se corrige "Invalid Date" [F11]. Se descarta agregar más (perfilado de datos, diagramas): el editor ya muestra
   datos reales al probar.
 
+**Implementado (fase 2).** Diferencias con el boceto:
+
+- "Solo claves" quedó como filtro **Clave** (primaria, foránea, sin clave), igual que el de **Tipo**: mismo
+  componente, con cantidades.
+- "Abrir en editor" se llama **Crear dataset** (solo con `datasets.gestionar`) y abre el formulario actual de
+  Datasets completado con un borrador en `sessionStorage` (`lib/datos/borradorDataset.ts`); no guarda nada hasta
+  confirmar. En la fase 4a apunta al editor en página.
+- La búsqueda de la izquierda ordena primero por nombre de tabla (exacto, empieza, contiene), después descripción y
+  al final las tablas que solo tienen un campo que coincide, con esos campos debajo del nombre. Al abrir una tabla
+  encontrada por un campo, el campo queda filtrado.
+- La columna **Ejemplo** está oculta por defecto ("Columnas" la muestra). El CSV exporta los campos visibles.
+- Solo `diccionario.editar` ve Sincronizar, Ocultar y la edición de descripciones; `diccionario.ver` consulta y copia.
+- Backend: `PUT /api/diccionario-datos/[id]` valida con Zod y solo toca campos de esa tabla (antes aceptaba ids de
+  cualquier tabla); la sincronización ya no vuelve a mostrar una tabla ocultada a mano; `GET` devuelve
+  `referenciaTablaId` por campo y `referenciadaPor`.
+- `useViewState` devuelve un setter estable entre renders (antes cambiaba en cada render y un efecto que lo usara
+  como dependencia se repetía sin fin).
+
 ---
 
 ## 4. Datasets: listado, categorías, historial y alertas (fase 3)

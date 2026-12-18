@@ -231,10 +231,12 @@ const columnas: ColumnaTabla<Dataset>[] = [
 | `claveVista` | Muestra "Columnas" (mostrar, ocultar, reordenar) y guarda la elección por usuario (`useConfigurableColumns`). `ocultable: false` deja una columna fija; `oculta: true` la oculta al entrar |
 | `agrupar` | Grupos plegables con cantidad y `resumen` opcional; orden por `orden` y luego alfabético; "Sin grupo" al final |
 | `seleccion` | Recibe `useSeleccion()`. Casilla por fila, Shift + clic marca el rango **en el orden en pantalla**, la del encabezado marca todo. Con algo marcado, la barra superior pasa a `BarraSeleccion` con `accionesSeleccion` |
+| `seleccionable` | Filas que se pueden marcar; las demás muestran la casilla deshabilitada con `motivoNoSeleccionable` como ayuda. "Todas", el encabezado y Shift + clic las saltean |
+| `conservarSeleccion` | Mantiene marcadas las filas que un filtro esconde (armar una selección buscando de a una, como los campos del diccionario). Sin esta opción, al filtrar o recargar se quitan. La pantalla limpia la selección al cambiar de contexto |
 | `onFila` | Clic o Enter en la fila; los clics en botones, enlaces y campos de la fila no la disparan |
 | `exportar` | Botón "Exportar": CSV con `;`, coma decimal y BOM (se abre bien en Excel), las columnas visibles y **todas** las filas filtradas en el orden en pantalla. Los textos que empiezan con `=`, `+`, `-` o `@` se escapan |
 | Estados | `cargando` (esqueleto sin datos, atenuado con datos), `error` + `onReintentar`, `vacio` (estado vacío propio; por defecto "Sin resultados") |
-| `altoMaximo` | Área con scroll y encabezado fijo |
+| `altoMaximo` | Área con scroll y encabezado fijo. Dentro de un contenedor flex de alto fijo, `className="flex-1"` hace lo mismo ocupando el alto disponible |
 
 La lógica pura vive en `lib/tablas/` (`valores`, `agrupar`, `csv`, `seleccion`, `filtrar`) y tiene pruebas en `tests-unit/`.
 
