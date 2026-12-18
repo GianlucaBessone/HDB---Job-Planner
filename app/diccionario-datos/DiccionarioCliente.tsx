@@ -1,374 +1,751 @@
 'use client';
-import ModuleHeader from '@/components/ModuleHeader';
 
-import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { Database, RefreshCw, Search, Eye, EyeOff, Edit2, X, Table as TableIcon, Key } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useRouter } from 'next/navigation';
+import {
+    ArrowLeft, ArrowUpRight, Copy, Database, DatabaseZap, Eye, EyeOff, KeyRound, Link2, Lock, Pencil, RefreshCw, Search, Table as TableIcon,
+} from 'lucide-react';
+import ModuleHeader from '@/components/ModuleHeader';
 import { showToast } from '@/components/Toast';
+import {
+    Badge, BarraAvance, Button, DataTable, EmptyState, ErrorState, FilterBar, Panel, Skeleton, Tooltip, useSeleccion,
+} from '@/components/ui';
+import type { ColumnaTabla, DefinicionFiltro, ValoresFiltro } from '@/components/ui';
+import { cn } from '@/lib/cn';
+import { formatDateTimeInline } from '@/lib/formatDate';
 import { useViewState } from '@/lib/hooks/useViewState';
 import { useCommandStore } from '@/lib/store/useCommandStore';
+import { useAcceso } from '@/lib/store/useAccessStore';
+import { coincideBusqueda, coincideFiltro, normalizarTexto, opcionesDesde } from '@/lib/tablas/filtrar';
+import { CATEGORIAS_TIPO, generarSelect, ordenarComoLista, tipoLegible, type CategoriaTipo } from '@/lib/datos/diccionarioSQL';
+import { guardarBorradorDataset } from '@/lib/datos/borradorDataset';
 
-export default function DiccionarioCliente({ user }: { user: any }) {
-    const [tablas, setTablas] = useState<any[]>([]);
-    const [loading, setLoading] = useState(true);
-    const [syncing, setSyncing] = useState(false);
-    
-    const [filters, setFilters] = useViewState('diccionario-datos-filters', {
+interface TablaResumen {
+    id: string;
+    nombreTabla: string;
+    descripcion: string | null;
+    cantidadRegistros: number | null;
+    ultimaActualizacion: string | null;
+    oculta: boolean;
+    protegida: boolean;
+    motivoProteccion: string | null;
+    _count?: { campos: number };
+    nombresCampos?: string[];
+}
+
+interface Campo {
+    id: string;
+    nombreCampo: string;
+    tipoDato: string;
+    longitud: number | null;
+    permiteNulos: boolean;
+    esClavePrimaria: boolean;
+    esClaveForanea: boolean;
+    referenciaTabla: string | null;
+    referenciaCampo: string | null;
+    referenciaTablaId: string | null;
+    descripcion: string | null;
+    ejemploValor: string | null;
+    protegida: boolean;
+    motivoProteccion: string | null;
+}
+
+interface Referencia {
+    tablaId: string;
+    tabla: string;
+    tablaOculta: boolean;
+    campo: string;
+    referenciaCampo: string | null;
+}
+
+interface TablaDetalle extends Omit<TablaResumen, '_count' | 'nombresCampos'> {
+    campos: Campo[];
+    referenciadaPor: Referencia[];
+}
+
+type Progreso = { actual: number; total: number; tabla: string };
+
+const FILTROS_CAMPOS_VACIOS = { busqueda: '', valores: {} as ValoresFiltro };
+const CLAVES: Record<string, string> = { pk: 'Clave primaria', fk: 'Clave foránea', no: 'Sin clave' };
+const claveDe = (c: Campo) => (c.esClavePrimaria ? 'pk' : c.esClaveForanea ? 'fk' : 'no');
+const numero = (n: number | null | undefined) => (n ?? 0).toLocaleString('es-AR');
+
+async function leerError(res: Response, porDefecto: string) {
+    try {
+        const data = await res.json();
+        return typeof data?.error === 'string' ? data.error : porDefecto;
+    } catch {
+        return porDefecto;
+    }
+}
+
+export default function DiccionarioCliente() {
+    const router = useRouter();
+    const acceso = useAcceso();
+    const puedeEditar = acceso.cargado && acceso.puede('diccionario.editar');
+    const puedeCrearDataset = acceso.cargado && acceso.puede('datasets.gestionar');
+
+    const [vista, setVista] = useViewState('diccionario-datos-filters', {
         search: '',
-        incluirOcultas: false
+        incluirOcultas: false,
+        tablaId: null as string | null,
     });
-    const { search, incluirOcultas } = filters;
-    const setSearch = (val: string) => setFilters({ search: val });
-    const setIncluirOcultas = (val: boolean) => setFilters({ incluirOcultas: val });
+    const { search, incluirOcultas } = vista;
+    const tablaId = vista.tablaId ?? null;
 
-    const [selectedTabla, setSelectedTabla] = useState<any | null>(null);
-    const [loadingDetalle, setLoadingDetalle] = useState(false);
-    const [editingCampo, setEditingCampo] = useState<any | null>(null);
-    const [syncProgress, setSyncProgress] = useState<{ actual: number; total: number; tablaActual: string } | null>(null);
+    const [tablas, setTablas] = useState<TablaResumen[]>([]);
+    const [cargando, setCargando] = useState(true);
+    const [errorLista, setErrorLista] = useState<string | null>(null);
 
-    const registerCommand = useCommandStore((state) => state.registerCommand);
-    const unregisterCommand = useCommandStore((state) => state.unregisterCommand);
-    const latestActions = useRef({ fetchTablas: () => {} });
+    const [detalle, setDetalle] = useState<TablaDetalle | null>(null);
+    const [cargandoDetalle, setCargandoDetalle] = useState(false);
+    const [errorDetalle, setErrorDetalle] = useState<string | null>(null);
 
-    const fetchTablas = useCallback(async () => {
-        setLoading(true);
+    const [filtrosCampos, setFiltrosCampos] = useState(FILTROS_CAMPOS_VACIOS);
+    const seleccion = useSeleccion();
+    const [editandoCampo, setEditandoCampo] = useState<string | null>(null);
+    const [descripcionTabla, setDescripcionTabla] = useState('');
+    const [verTodasReferencias, setVerTodasReferencias] = useState(false);
+    const [progreso, setProgreso] = useState<Progreso | null>(null);
+
+    // ── Datos ──────────────────────────────────────────────────────────────
+    const cargarTablas = useCallback(async () => {
+        setCargando(true);
+        setErrorLista(null);
         try {
-            const res = await fetch(`/api/diccionario-datos?incluirOcultas=${incluirOcultas}`);
-            if (res.ok) setTablas(await res.json());
-        } catch (err) { console.error(err); }
-        finally { setLoading(false); }
+            const res = await fetch(`/api/diccionario-datos?incluirOcultas=${incluirOcultas}&nombresCampos=true`);
+            if (!res.ok) throw new Error(await leerError(res, 'No se pudo cargar el diccionario'));
+            setTablas(await res.json());
+        } catch (err) {
+            setErrorLista(err instanceof Error ? err.message : 'No se pudo cargar el diccionario');
+        } finally {
+            setCargando(false);
+        }
     }, [incluirOcultas]);
 
-    useEffect(() => {
-        fetchTablas();
-    }, [fetchTablas]);
+    // Solo vale la respuesta del último pedido: si se cambia de tabla rápido, una respuesta
+    // atrasada no puede pisar la tabla abierta (ni recibir sus cambios).
+    const ultimoPedido = useRef(0);
+    const cargarDetalle = useCallback(async (id: string) => {
+        const pedido = ++ultimoPedido.current;
+        const vigente = () => pedido === ultimoPedido.current;
+        setCargandoDetalle(true);
+        setErrorDetalle(null);
+        try {
+            const res = await fetch(`/api/diccionario-datos/${id}`);
+            if (!vigente()) return;
+            if (res.status === 404) {
+                setDetalle(null);
+                setVista({ tablaId: null });
+                return;
+            }
+            if (!res.ok) throw new Error(await leerError(res, 'No se pudo cargar la tabla'));
+            const data: TablaDetalle = await res.json();
+            if (!vigente()) return;
+            setDetalle(data);
+            setDescripcionTabla(data.descripcion ?? '');
+        } catch (err) {
+            if (vigente()) setErrorDetalle(err instanceof Error ? err.message : 'No se pudo cargar la tabla');
+        } finally {
+            if (vigente()) setCargandoDetalle(false);
+        }
+    }, [setVista]);
 
     useEffect(() => {
-        latestActions.current = { fetchTablas };
-    });
+        cargarTablas();
+    }, [cargarTablas]);
 
+    useEffect(() => {
+        if (tablaId) cargarDetalle(tablaId);
+        else setDetalle(null);
+    }, [tablaId, cargarDetalle]);
+
+    // Atajo del buscador global.
+    const registerCommand = useCommandStore(s => s.registerCommand);
+    const unregisterCommand = useCommandStore(s => s.unregisterCommand);
+    const ultimas = useRef({ cargarTablas });
+    ultimas.current = { cargarTablas };
     useEffect(() => {
         registerCommand({
             id: 'diccionario-refresh',
-            label: 'Actualizar Diccionario',
+            label: 'Actualizar diccionario',
             category: 'Contextual',
             keys: ['ctrl', 'r'],
-            action: () => latestActions.current.fetchTablas()
+            action: () => ultimas.current.cargarTablas(),
         });
         return () => unregisterCommand('diccionario-refresh');
     }, [registerCommand, unregisterCommand]);
 
-    const handleSync = async () => {
-        setSyncing(true);
-        setSyncProgress({ actual: 0, total: 0, tablaActual: 'Iniciando...' });
+    // ── Lista de tablas ────────────────────────────────────────────────────
+    const consulta = normalizarTexto(search);
+    // Primero las tablas cuyo nombre coincide (exacto, empieza, contiene), después por descripción
+    // y al final las que solo tienen un campo con ese nombre.
+    const tablasFiltradas = useMemo(() => {
+        if (!consulta) return tablas.map(t => ({ tabla: t, camposCoincidentes: [] as string[] }));
+        const encontradas: { tabla: TablaResumen; camposCoincidentes: string[]; rango: number }[] = [];
+        for (const t of tablas) {
+            const nombre = normalizarTexto(t.nombreTabla);
+            const rango = nombre === consulta ? 0 : nombre.startsWith(consulta) ? 1 : nombre.includes(consulta) ? 2 : coincideBusqueda(search, [t.descripcion]) ? 3 : 4;
+            const camposCoincidentes = rango < 4 ? [] : (t.nombresCampos ?? []).filter(c => normalizarTexto(c).includes(consulta));
+            if (rango === 4 && camposCoincidentes.length === 0) continue;
+            encontradas.push({ tabla: t, camposCoincidentes, rango });
+        }
+        return encontradas.sort((a, b) => a.rango - b.rango);
+    }, [tablas, search, consulta]);
+
+    const abrirTabla = (id: string, buscarCampo = '') => {
+        if (id !== tablaId) {
+            seleccion.limpiar();
+            setEditandoCampo(null);
+            setVerTodasReferencias(false);
+            setFiltrosCampos({ busqueda: buscarCampo, valores: {} });
+        }
+        setVista({ tablaId: id });
+    };
+
+    // ── Sincronización (sync-start → sync-table por tabla → sync-finish) ──
+    const sincronizar = async () => {
+        setProgreso({ actual: 0, total: 0, tabla: 'Leyendo el esquema…' });
+        const fallidas: string[] = [];
         try {
-            // Fase 1: Obtener lista de tablas
-            const resStart = await fetch('/api/diccionario-datos', {
+            const inicio = await fetch('/api/diccionario-datos', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ action: 'sync-start' }),
             });
-            const dataStart = await resStart.json();
-            
-            if (!dataStart.tables) {
-                throw new Error(dataStart.error || 'Error al iniciar sincronización');
-            }
-            
-            const tablasASincronizar: string[] = dataStart.tables;
-            const totalTablas = tablasASincronizar.length;
-            let actual = 0;
-            
-            // Fase 2: Sincronizar tabla por tabla
-            for (const tabla of tablasASincronizar) {
-                actual++;
-                setSyncProgress({ actual, total: totalTablas, tablaActual: tabla });
-                
-                await fetch('/api/diccionario-datos', {
+            if (!inicio.ok) throw new Error(await leerError(inicio, 'No se pudo leer el esquema'));
+            const { tables } = (await inicio.json()) as { tables: string[] };
+
+            for (let i = 0; i < tables.length; i++) {
+                setProgreso({ actual: i, total: tables.length, tabla: tables[i] });
+                const res = await fetch('/api/diccionario-datos', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ action: 'sync-table', tabla }),
+                    body: JSON.stringify({ action: 'sync-table', tabla: tables[i] }),
                 });
+                if (!res.ok) fallidas.push(tables[i]);
             }
-            
-            // Fase 3: Finalizar y limpiar
-            setSyncProgress({ actual: totalTablas, total: totalTablas, tablaActual: 'Limpiando datos huérfanos...' });
-            const resFinish = await fetch('/api/diccionario-datos', {
+
+            setProgreso({ actual: tables.length, total: tables.length, tabla: 'Quitando tablas que ya no existen…' });
+            const fin = await fetch('/api/diccionario-datos', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ action: 'sync-finish', validTables: tablasASincronizar }),
+                body: JSON.stringify({ action: 'sync-finish', validTables: tables }),
             });
-            
-            const dataFinish = await resFinish.json();
-            if (dataFinish.success) {
-                showToast('Sincronización completada con éxito', 'success');
-                fetchTablas();
+            if (!fin.ok) throw new Error(await leerError(fin, 'No se pudo terminar la sincronización'));
+
+            if (fallidas.length) {
+                showToast(`Sincronización terminada con ${fallidas.length} tabla(s) sin actualizar: ${fallidas.slice(0, 3).join(', ')}${fallidas.length > 3 ? '…' : ''}`, 'info');
             } else {
-                throw new Error(dataFinish.error || 'Error en la limpieza');
+                showToast(`Diccionario sincronizado: ${tables.length} tablas`, 'success');
             }
-
-        } catch (err: any) { 
-            console.error(err); 
-            showToast(err.message || 'Error de conexión durante la sincronización', 'error');
-        }
-        finally { 
-            setSyncing(false); 
-            setSyncProgress(null);
+            await cargarTablas();
+            if (tablaId) await cargarDetalle(tablaId);
+        } catch (err) {
+            showToast(err instanceof Error ? err.message : 'Se cortó la conexión durante la sincronización', 'error');
+        } finally {
+            setProgreso(null);
         }
     };
 
-    const handleSelectTabla = async (tablaId: string) => {
-        setLoadingDetalle(true);
+    // ── Edición ───────────────────────────────────────────────────────────
+    const guardar = async (cambios: { descripcion?: string; oculta?: boolean; campos?: { id: string; descripcion: string }[] }, ok?: string) => {
+        if (!detalle || detalle.id !== tablaId) return false;
         try {
-            const res = await fetch(`/api/diccionario-datos/${tablaId}`);
-            if (res.ok) setSelectedTabla(await res.json());
-        } catch (err) { console.error(err); }
-        finally { setLoadingDetalle(false); }
-    };
-
-    const handleToggleOculta = async (tablaId: string, ocultaActual: boolean) => {
-        try {
-            const res = await fetch(`/api/diccionario-datos/${tablaId}`, {
+            const res = await fetch(`/api/diccionario-datos/${detalle.id}`, {
                 method: 'PUT',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ oculta: !ocultaActual }),
+                body: JSON.stringify(cambios),
             });
-            if (res.ok) {
-                fetchTablas();
-                if (selectedTabla?.id === tablaId) {
-                    setSelectedTabla(await res.json());
-                }
+            if (!res.ok) throw new Error(await leerError(res, 'No se pudo guardar'));
+            const data: TablaDetalle = await res.json();
+            setDetalle(actual => (actual?.id === data.id ? data : actual));
+            setDescripcionTabla(actual => (detalleId.current === data.id ? data.descripcion ?? '' : actual));
+            if (cambios.descripcion !== undefined || cambios.oculta !== undefined) {
+                setTablas(prev => prev.map(t => (t.id === data.id ? { ...t, descripcion: data.descripcion, oculta: data.oculta } : t)));
             }
-        } catch (err) { console.error(err); }
+            if (ok) showToast(ok, 'success');
+            return true;
+        } catch (err) {
+            showToast(err instanceof Error ? err.message : 'No se pudo guardar', 'error');
+            return false;
+        }
     };
 
-    const handleUpdateDescripcionTabla = async (tablaId: string, descripcion: string) => {
+    const guardarDescripcionTabla = () => {
+        if (!detalle || descripcionTabla.trim() === (detalle.descripcion ?? '').trim()) return;
+        guardar({ descripcion: descripcionTabla }, 'Descripción guardada');
+    };
+
+    const guardarDescripcionCampo = async (campo: Campo, texto: string) => {
+        if (texto.trim() === (campo.descripcion ?? '').trim()) {
+            setEditandoCampo(null);
+            return;
+        }
+        if (await guardar({ campos: [{ id: campo.id, descripcion: texto }] })) setEditandoCampo(null);
+    };
+
+    const alternarOculta = () => {
+        if (!detalle) return;
+        const oculta = !detalle.oculta;
+        guardar({ oculta }, oculta ? 'Tabla oculta: ya no aparece en el editor de datasets' : 'Tabla visible');
+    };
+
+    // ── Campos de la tabla abierta ────────────────────────────────────────
+    const detalleId = useRef<string | null>(null);
+    detalleId.current = detalle?.id ?? null;
+    const campos = detalle?.campos ?? [];
+    const filtrosDef: DefinicionFiltro[] = useMemo(
+        () => [
+            { id: 'tipo', etiqueta: 'Tipo', opciones: opcionesDesde(campos, c => tipoLegible(c.tipoDato).categoria, v => CATEGORIAS_TIPO[v as CategoriaTipo] ?? v) },
+            { id: 'clave', etiqueta: 'Clave', opciones: opcionesDesde(campos, claveDe, v => CLAVES[v] ?? v) },
+        ],
+        [campos]
+    );
+    const camposVisibles = useMemo(
+        () =>
+            campos.filter(
+                c =>
+                    coincideBusqueda(filtrosCampos.busqueda, [c.nombreCampo, c.descripcion]) &&
+                    coincideFiltro(filtrosCampos.valores.tipo, tipoLegible(c.tipoDato).categoria) &&
+                    coincideFiltro(filtrosCampos.valores.clave, claveDe(c))
+            ),
+        [campos, filtrosCampos]
+    );
+
+    // SELECT de los campos marcados, en el orden de la tabla (no en el de los clics).
+    const sql = useMemo(() => {
+        if (!detalle || seleccion.ids.size === 0) return '';
+        const elegidos = detalle.campos.filter(c => seleccion.ids.has(c.id) && !c.protegida).map(c => c.nombreCampo);
+        return generarSelect(detalle.nombreTabla, ordenarComoLista(elegidos, detalle.campos.map(c => c.nombreCampo)));
+    }, [detalle, seleccion.ids]);
+
+    const copiarSQL = async () => {
         try {
-            const res = await fetch(`/api/diccionario-datos/${tablaId}`, {
-                method: 'PUT',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ descripcion }),
-            });
-            if (res.ok) {
-                fetchTablas();
-                if (selectedTabla?.id === tablaId) {
-                    setSelectedTabla(await res.json());
-                }
-            }
-        } catch (err) { console.error(err); }
+            await navigator.clipboard.writeText(sql);
+            showToast('SQL copiado', 'success');
+        } catch {
+            showToast('No se pudo copiar: seleccioná el texto y copialo a mano', 'error');
+        }
     };
 
-    const handleSaveCampoDescripcion = async (campoId: string, descripcion: string) => {
-        if (!selectedTabla) return;
-        try {
-            const res = await fetch(`/api/diccionario-datos/${selectedTabla.id}`, {
-                method: 'PUT',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ campos: [{ id: campoId, descripcion }] }),
-            });
-            if (res.ok) {
-                setSelectedTabla(await res.json());
-                setEditingCampo(null);
-            }
-        } catch (err) { console.error(err); }
+    const crearDataset = () => {
+        if (!detalle || !sql) return;
+        guardarBorradorDataset({
+            nombre: `Consulta de ${detalle.nombreTabla}`,
+            descripcion: detalle.descripcion ?? '',
+            modoConsulta: 'SQL',
+            consultaSQL: sql,
+        });
+        router.push('/datasets?borrador=1');
     };
 
-    const filteredTablas = tablas.filter(t => t.nombreTabla.toLowerCase().includes(search.toLowerCase()) || (t.descripcion && t.descripcion.toLowerCase().includes(search.toLowerCase())));
-
-    return (
-        <div className="space-y-6">
-            <ModuleHeader
-                title="Diccionario de datos"
-                description="Metadatos e introspección de la base de datos para la generación de Datasets."
-                icon={<Database className="w-5 h-5" />}
-                toolbar={
-                <div className="flex flex-col items-end gap-2">
-                    <button 
-                        onClick={handleSync} 
-                        disabled={syncing}
-                        className="flex items-center gap-2 h-10 px-5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-bold transition-all disabled:opacity-50"
+    const columnas: ColumnaTabla<Campo>[] = [
+        {
+            id: 'clave',
+            encabezado: 'Clave',
+            ancho: 64,
+            alinear: 'centro',
+            valor: c => (c.esClavePrimaria ? 'PK' : c.esClaveForanea ? 'FK' : null),
+            celda: c =>
+                c.esClavePrimaria ? (
+                    <Tooltip content="Clave primaria">
+                        <KeyRound className="w-4 h-4 text-warning-600 dark:text-warning-400" aria-label="Clave primaria" />
+                    </Tooltip>
+                ) : c.esClaveForanea ? (
+                    <Tooltip content="Clave foránea">
+                        <Link2 className="w-4 h-4 text-info-600 dark:text-info-400" aria-label="Clave foránea" />
+                    </Tooltip>
+                ) : null,
+            ocultable: false,
+        },
+        {
+            id: 'campo',
+            encabezado: 'Campo',
+            valor: c => c.nombreCampo,
+            celda: c => (
+                <span className="inline-flex items-center gap-2 min-w-0">
+                    <span className="font-mono text-[13px] font-medium truncate">{c.nombreCampo}</span>
+                    {c.protegida && (
+                        <Tooltip content={`No se puede consultar en datasets: ${c.motivoProteccion}`}>
+                            <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+                                <Lock className="w-3 h-3" aria-hidden="true" /> Protegida
+                            </span>
+                        </Tooltip>
+                    )}
+                </span>
+            ),
+            ocultable: false,
+        },
+        {
+            id: 'tipo',
+            encabezado: 'Tipo',
+            valor: c => tipoLegible(c.tipoDato).texto,
+            ayuda: 'Pasá el mouse para ver el tipo en PostgreSQL.',
+            celda: c => (
+                <Tooltip content={`PostgreSQL: ${c.tipoDato}${c.longitud ? `(${c.longitud})` : ''}`}>
+                    <span className="whitespace-nowrap text-[13px]">
+                        {tipoLegible(c.tipoDato).texto}
+                        {!c.permiteNulos && !c.esClavePrimaria && <span className="text-muted-foreground"> · obligatorio</span>}
+                    </span>
+                </Tooltip>
+            ),
+        },
+        {
+            id: 'relacion',
+            encabezado: 'Relación',
+            valor: c => (c.referenciaTabla ? `${c.referenciaTabla}.${c.referenciaCampo ?? ''}` : null),
+            celda: c => {
+                if (!c.referenciaTabla) return null;
+                const texto = `${c.referenciaTabla}.${c.referenciaCampo ?? ''}`;
+                return c.referenciaTablaId ? (
+                    <button
+                        type="button"
+                        className="btn-icon-inline inline-flex items-center gap-1 font-mono text-[13px] text-primary hover:underline"
+                        onClick={() => abrirTabla(c.referenciaTablaId!)}
+                        title={`Abrir ${c.referenciaTabla}`}
                     >
-                        <RefreshCw className={`w-4 h-4 ${syncing ? 'animate-spin' : ''}`} />
-                        {syncing ? 'Sincronizando...' : 'Sincronizar Esquema'}
+                        {texto}
+                        <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
                     </button>
-                    {syncing && syncProgress && syncProgress.total > 0 && (
-                        <div className="w-full max-w-xs flex flex-col items-end gap-1">
-                            <span className="text-xs text-slate-500 truncate max-w-[200px]">Analizando {syncProgress.tablaActual}</span>
-                            <div className="w-full h-1.5 bg-slate-200 dark:bg-slate-700 rounded-full overflow-hidden">
-                                <div 
-                                    className="h-full bg-indigo-600 transition-all duration-300"
-                                    style={{ width: `${(syncProgress.actual / syncProgress.total) * 100}%` }}
-                                />
-                            </div>
+                ) : (
+                    <span className="font-mono text-[13px] text-muted-foreground">{texto}</span>
+                );
+            },
+        },
+        {
+            id: 'descripcion',
+            encabezado: 'Descripción',
+            valor: c => c.descripcion,
+            clase: 'w-full max-w-0',
+            celda: c => {
+                if (editandoCampo === c.id) {
+                    return (
+                        <input
+                            type="text"
+                            autoFocus
+                            defaultValue={c.descripcion ?? ''}
+                            maxLength={2000}
+                            aria-label={`Descripción de ${c.nombreCampo}`}
+                            className="input h-8 w-full text-[13px]"
+                            onKeyDown={e => {
+                                if (e.key === 'Enter') guardarDescripcionCampo(c, e.currentTarget.value);
+                                if (e.key === 'Escape') setEditandoCampo(null);
+                            }}
+                            onBlur={e => guardarDescripcionCampo(c, e.target.value)}
+                        />
+                    );
+                }
+                if (!puedeEditar) {
+                    return c.descripcion ? <span className="block truncate text-[13px]" title={c.descripcion}>{c.descripcion}</span> : null;
+                }
+                return (
+                    <button
+                        type="button"
+                        onClick={() => setEditandoCampo(c.id)}
+                        className="btn-icon-inline group/desc flex w-full min-w-0 items-center gap-2 text-left text-[13px]"
+                        title={c.descripcion ?? undefined}
+                    >
+                        <span className={cn('truncate', !c.descripcion && 'text-muted-foreground')}>{c.descripcion || 'Agregar descripción'}</span>
+                        <Pencil className="w-3 h-3 shrink-0 text-muted-foreground opacity-0 group-hover/desc:opacity-100 group-focus-visible/desc:opacity-100" aria-hidden="true" />
+                    </button>
+                );
+            },
+        },
+        {
+            id: 'ejemplo',
+            encabezado: 'Ejemplo',
+            valor: c => c.ejemploValor,
+            oculta: true,
+            celda: c => (c.ejemploValor ? <span className="block max-w-[220px] truncate font-mono text-xs text-muted-foreground" title={c.ejemploValor}>{c.ejemploValor}</span> : null),
+        },
+    ];
+
+    // Tablas que apuntan a esta, una vez por tabla.
+    const referencias = useMemo(() => {
+        const porTabla = new Map<string, { tablaId: string; tabla: string; campos: string[] }>();
+        for (const r of detalle?.referenciadaPor ?? []) {
+            const actual = porTabla.get(r.tablaId) ?? { tablaId: r.tablaId, tabla: r.tabla, campos: [] };
+            actual.campos.push(r.campo);
+            porTabla.set(r.tablaId, actual);
+        }
+        return Array.from(porTabla.values());
+    }, [detalle]);
+    const referenciasVisibles = verTodasReferencias ? referencias : referencias.slice(0, 8);
+
+    const sincronizando = !!progreso;
+
+    // ── Render ────────────────────────────────────────────────────────────
+    const lista = (
+        <section aria-label="Tablas" className={cn('surface flex min-h-0 flex-col overflow-hidden max-lg:max-h-[70vh]', tablaId && 'max-lg:hidden')}>
+            <div className="space-y-2 border-b border-border p-3">
+                <div className="relative">
+                    <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
+                    <input
+                        type="search"
+                        value={search}
+                        onChange={e => setVista({ search: e.target.value })}
+                        placeholder="Buscar tabla o campo…"
+                        aria-label="Buscar tabla o campo"
+                        className="input w-full !pl-9"
+                    />
+                </div>
+                <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                    <label className="flex cursor-pointer items-center gap-2">
+                        <input type="checkbox" className="h-4 w-4 accent-primary" checked={incluirOcultas} onChange={e => setVista({ incluirOcultas: e.target.checked })} />
+                        Mostrar ocultas
+                    </label>
+                    <span className="tabular-nums" aria-live="polite">
+                        {cargando ? 'Cargando…' : consulta ? `${tablasFiltradas.length} de ${tablas.length} tablas` : `${tablas.length} tablas`}
+                    </span>
+                </div>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto">
+                {errorLista ? (
+                    <ErrorState description={errorLista} onRetry={cargarTablas} />
+                ) : cargando && tablas.length === 0 ? (
+                    <div className="space-y-3 p-3">
+                        {Array.from({ length: 8 }, (_, i) => <Skeleton key={i} className="h-8 w-full" />)}
+                    </div>
+                ) : tablas.length === 0 ? (
+                    <EmptyState
+                        compact
+                        icon={<Database />}
+                        title="El diccionario está vacío"
+                        description={puedeEditar ? 'Sincronizá para leer las tablas de la base.' : 'Pedile a un responsable de datos que lo sincronice.'}
+                        action={puedeEditar ? <Button size="sm" icon={<RefreshCw />} onClick={sincronizar} disabled={sincronizando}>Sincronizar</Button> : undefined}
+                    />
+                ) : tablasFiltradas.length === 0 ? (
+                    <EmptyState compact icon={<Search />} title="Sin resultados" description={`Ninguna tabla ni campo coincide con “${search}”.`} />
+                ) : (
+                    <ul className="py-1">
+                        {tablasFiltradas.map(({ tabla: t, camposCoincidentes }) => {
+                            const activa = t.id === tablaId;
+                            return (
+                                <li key={t.id}>
+                                    <button
+                                        type="button"
+                                        onClick={() => abrirTabla(t.id, camposCoincidentes.length ? search : '')}
+                                        aria-current={activa || undefined}
+                                        className={cn(
+                                            'flex w-full items-start gap-2 px-3 py-2 text-left transition-colors duration-100',
+                                            activa ? 'bg-brand-50 dark:bg-brand-950/40' : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'
+                                        )}
+                                    >
+                                        <TableIcon className={cn('mt-0.5 h-4 w-4 shrink-0', activa ? 'text-primary' : 'text-muted-foreground')} aria-hidden="true" />
+                                        <span className="min-w-0 flex-1">
+                                            <span className="flex items-center gap-1.5">
+                                                <span className={cn('truncate text-[13px] font-medium', activa ? 'text-primary' : 'text-foreground')}>{t.nombreTabla}</span>
+                                                {t.oculta && <EyeOff className="h-3 w-3 shrink-0 text-muted-foreground" aria-label="Oculta" />}
+                                                {t.protegida && <Lock className="h-3 w-3 shrink-0 text-muted-foreground" aria-label="Protegida" />}
+                                            </span>
+                                            <span className="block truncate text-xs text-muted-foreground">
+                                                {camposCoincidentes.length ? (
+                                                    <>
+                                                        <span className="font-mono">{camposCoincidentes.slice(0, 3).join(', ')}</span>
+                                                        {camposCoincidentes.length > 3 && ` +${camposCoincidentes.length - 3}`}
+                                                    </>
+                                                ) : (
+                                                    t.descripcion || 'Sin descripción'
+                                                )}
+                                            </span>
+                                        </span>
+                                        <span className="shrink-0 text-right text-xs tabular-nums text-muted-foreground">
+                                            {t._count?.campos ?? 0} campos
+                                        </span>
+                                    </button>
+                                </li>
+                            );
+                        })}
+                    </ul>
+                )}
+            </div>
+        </section>
+    );
+
+    let panelDetalle: React.ReactNode;
+    if (!tablaId) {
+        panelDetalle = (
+            <div className="surface flex flex-1 items-center justify-center">
+                <EmptyState
+                    icon={<TableIcon />}
+                    title="Elegí una tabla"
+                    description="Vas a ver sus campos, tipos y relaciones. Marcá campos para armar un SELECT listo para copiar."
+                />
+            </div>
+        );
+    } else if (errorDetalle) {
+        panelDetalle = (
+            <div className="surface">
+                <ErrorState description={errorDetalle} onRetry={() => cargarDetalle(tablaId)} />
+            </div>
+        );
+    } else if (!detalle || (cargandoDetalle && detalle.id !== tablaId)) {
+        panelDetalle = (
+            <div className="surface space-y-3 p-4">
+                <Skeleton className="h-5 w-48" />
+                <Skeleton className="h-3 w-72" />
+                {Array.from({ length: 8 }, (_, i) => <Skeleton key={i} className="h-7 w-full" />)}
+            </div>
+        );
+    } else {
+        panelDetalle = (
+            <>
+                <section className="surface shrink-0 p-4" aria-label={`Tabla ${detalle.nombreTabla}`}>
+                    <div className="flex flex-wrap items-start gap-3">
+                        <button type="button" className="btn btn-ghost btn-sm lg:hidden" onClick={() => setVista({ tablaId: null })}>
+                            <ArrowLeft aria-hidden="true" /> Tablas
+                        </button>
+                        <div className="min-w-0 flex-1">
+                            <h2 className="flex flex-wrap items-center gap-2 text-[15px] font-semibold text-foreground">
+                                <span className="truncate">{detalle.nombreTabla}</span>
+                                {detalle.oculta && <Badge>Oculta</Badge>}
+                                {detalle.protegida && (
+                                    <Tooltip content={`No se puede consultar en datasets: ${detalle.motivoProteccion}`}>
+                                        <Badge tone="warning"><Lock className="h-3 w-3" aria-hidden="true" /> Protegida</Badge>
+                                    </Tooltip>
+                                )}
+                            </h2>
+                            <p className="mt-0.5 text-xs text-muted-foreground tabular-nums">
+                                {detalle.campos.length} campos · {numero(detalle.cantidadRegistros)} filas ·{' '}
+                                {detalle.ultimaActualizacion ? `sincronizada el ${formatDateTimeInline(detalle.ultimaActualizacion)}` : 'sin sincronizar'}
+                            </p>
+                        </div>
+                        {puedeEditar && (
+                            <button
+                                type="button"
+                                className="btn btn-ghost btn-sm"
+                                onClick={alternarOculta}
+                                title={detalle.oculta ? 'Volver a mostrarla en el listado y en el editor de datasets' : 'Las tablas ocultas no aparecen en el listado ni en el editor de datasets'}
+                            >
+                                {detalle.oculta ? <Eye aria-hidden="true" /> : <EyeOff aria-hidden="true" />}
+                                {detalle.oculta ? 'Mostrar' : 'Ocultar'}
+                            </button>
+                        )}
+                    </div>
+
+                    {puedeEditar ? (
+                        <textarea
+                            value={descripcionTabla}
+                            onChange={e => setDescripcionTabla(e.target.value)}
+                            onBlur={guardarDescripcionTabla}
+                            maxLength={2000}
+                            rows={2}
+                            placeholder="Para qué sirve esta tabla y qué guarda cada fila…"
+                            aria-label="Descripción de la tabla"
+                            className="input mt-3 !min-h-[56px] w-full resize-none text-[13px]"
+                        />
+                    ) : (
+                        <p className={cn('mt-3 text-[13px]', !detalle.descripcion && 'text-muted-foreground')}>{detalle.descripcion || 'Sin descripción'}</p>
+                    )}
+
+                    {referencias.length > 0 && (
+                        <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+                            <span className="text-muted-foreground">Referenciada por {referencias.length === 1 ? '1 tabla' : `${referencias.length} tablas`}:</span>
+                            {referenciasVisibles.map(r => (
+                                <button
+                                    key={r.tablaId}
+                                    type="button"
+                                    className="btn-icon-inline font-mono text-primary hover:underline"
+                                    onClick={() => abrirTabla(r.tablaId)}
+                                    title={r.campos.map(c => `${r.tabla}.${c}`).join(', ')}
+                                >
+                                    {r.tabla}
+                                </button>
+                            ))}
+                            {referencias.length > 8 && (
+                                <button type="button" className="btn-icon-inline text-muted-foreground hover:text-foreground" onClick={() => setVerTodasReferencias(v => !v)}>
+                                    {verTodasReferencias ? 'Ver menos' : `Ver las ${referencias.length}`}
+                                </button>
+                            )}
                         </div>
                     )}
-                </div>
+                </section>
+
+                <FilterBar
+                    className="shrink-0"
+                    busqueda={filtrosCampos.busqueda}
+                    onBusqueda={busqueda => setFiltrosCampos(f => ({ ...f, busqueda }))}
+                    placeholder="Buscar campo…"
+                    filtros={filtrosDef}
+                    valores={filtrosCampos.valores}
+                    onCambio={(id, valores) => setFiltrosCampos(f => ({ ...f, valores: { ...f.valores, [id]: valores } }))}
+                    onLimpiar={() => setFiltrosCampos(FILTROS_CAMPOS_VACIOS)}
+                />
+
+                <DataTable<Campo>
+                    etiqueta={`Campos de ${detalle.nombreTabla}`}
+                    className="lg:min-h-[200px] lg:flex-1"
+                    datos={camposVisibles}
+                    columnas={columnas}
+                    idFila={c => c.id}
+                    unidad={['campo', 'campos']}
+                    genero="m"
+                    nombreFila={c => c.nombreCampo}
+                    claveVista="diccionario-campos"
+                    seleccion={seleccion}
+                    seleccionable={c => !c.protegida}
+                    motivoNoSeleccionable={c => `Columna protegida: ${c.motivoProteccion}`}
+                    conservarSeleccion
+                    onFila={c => { if (!c.protegida) seleccion.alternar(c.id); }}
+                    cargando={cargandoDetalle}
+                    exportar={`diccionario-${detalle.nombreTabla}`}
+                    vacio={<EmptyState compact icon={<Search />} title="Ningún campo coincide" description="Probá con otra búsqueda o quitá los filtros." />}
+                />
+
+                {sql && (
+                    <Panel
+                        className="shrink-0"
+                        title="SQL generado"
+                        description="Los campos van en el orden de la tabla. Las columnas protegidas no se pueden consultar."
+                        padded={false}
+                        actions={
+                            <>
+                                <Button size="sm" variant="secondary" icon={<Copy />} onClick={copiarSQL}>Copiar</Button>
+                                {puedeCrearDataset && (
+                                    <Button size="sm" variant="primary" icon={<DatabaseZap />} onClick={crearDataset}>Crear dataset</Button>
+                                )}
+                            </>
+                        }
+                    >
+                        <pre className="max-h-36 overflow-auto bg-surface-sunken px-4 py-3 font-mono text-[13px] leading-relaxed text-foreground" aria-label="SQL generado">{sql}</pre>
+                    </Panel>
+                )}
+            </>
+        );
+    }
+
+    return (
+        <div className="flex flex-col">
+            <ModuleHeader
+                title="Diccionario de datos"
+                description="Tablas y campos de la base, con sus tipos y relaciones. Marcá campos para generar el SELECT de un dataset."
+                icon={<Database className="w-5 h-5" />}
+                actions={
+                    puedeEditar
+                        ? [{ id: 'sincronizar', label: sincronizando ? 'Sincronizando…' : 'Sincronizar', icon: <RefreshCw className={cn('w-4 h-4', sincronizando && 'animate-spin')} />, onClick: sincronizar, variant: 'secondary', disabled: sincronizando }]
+                        : undefined
                 }
             />
 
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-                {/* Lista de tablas */}
-                <div className="lg:col-span-1 flex flex-col h-[calc(100vh-12rem)] bg-card text-card-foreground rounded-2xl shadow-sm border border-slate-200 dark:border-slate-700 overflow-hidden">
-                    <div className="p-4 border-b border-slate-200 dark:border-slate-700 space-y-3">
-                        <div className="relative">
-                            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                            <input
-                                type="text"
-                                placeholder="Buscar tablas..."
-                                value={search}
-                                onChange={e => setSearch(e.target.value)}
-                                className="w-full h-10 pl-9 pr-3 bg-card text-foreground border border-slate-200 dark:border-slate-700 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
-                            />
-                        </div>
-                        <label className="flex items-center gap-2 text-sm text-slate-600 dark:text-slate-300 cursor-pointer">
-                            <input 
-                                type="checkbox" 
-                                checked={incluirOcultas} 
-                                onChange={e => setIncluirOcultas(e.target.checked)}
-                                className="rounded text-indigo-600"
-                            />
-                            Mostrar tablas ocultas
-                        </label>
-                    </div>
-                    
-                    <div className="flex-1 overflow-y-auto p-2 space-y-1">
-                        {loading ? (
-                            <div className="flex items-center justify-center h-32"><div className="w-6 h-6 border-2 border-indigo-200 border-t-indigo-600 rounded-full animate-spin" /></div>
-                        ) : filteredTablas.length === 0 ? (
-                            <div className="text-center p-6 text-sm text-slate-400">No se encontraron tablas.</div>
-                        ) : (
-                            filteredTablas.map(tabla => (
-                                <button
-                                    key={tabla.id}
-                                    onClick={() => handleSelectTabla(tabla.id)}
-                                    className={`w-full text-left p-3 rounded-xl flex items-center justify-between transition-all ${
-                                        selectedTabla?.id === tabla.id 
-                                            ? 'bg-indigo-50 dark:bg-indigo-900/30 border-indigo-200 dark:border-indigo-800' 
-                                            : 'hover:bg-slate-50 dark:hover:bg-slate-750 border-transparent'
-                                    } border`}
-                                >
-                                    <div className="min-w-0 flex-1">
-                                        <div className="flex items-center gap-2">
-                                            <TableIcon className={`w-4 h-4 ${selectedTabla?.id === tabla.id ? 'text-indigo-600' : 'text-slate-400'}`} />
-                                            <span className={`font-bold truncate text-sm ${selectedTabla?.id === tabla.id ? 'text-indigo-900 dark:text-indigo-100' : 'text-slate-700 dark:text-slate-200'}`}>
-                                                {tabla.nombreTabla}
-                                            </span>
-                                            {tabla.oculta && <EyeOff className="w-3 h-3 text-rose-500 shrink-0" />}
-                                        </div>
-                                        <div className="text-xs text-slate-400 mt-1 truncate">
-                                            {tabla.descripcion || 'Sin descripción'}
-                                        </div>
-                                    </div>
-                                    <span className="text-[11px] font-bold bg-muted text-slate-500 px-2 py-1 rounded-lg shrink-0 ml-2">
-                                        {tabla._count?.campos || 0} cols
-                                    </span>
-                                </button>
-                            ))
-                        )}
-                    </div>
+            {progreso && (
+                <div className="surface mb-3 flex flex-wrap items-center gap-3 px-4 py-2.5" role="status">
+                    <span className="min-w-0 flex-1 truncate text-[13px] text-foreground">
+                        {progreso.total > 0 ? `Sincronizando ${Math.min(progreso.actual + 1, progreso.total)} de ${progreso.total} · ` : ''}
+                        <span className="font-mono text-muted-foreground">{progreso.tabla}</span>
+                    </span>
+                    <BarraAvance
+                        className="w-full sm:w-64"
+                        porcentaje={progreso.total ? (progreso.actual / progreso.total) * 100 : 0}
+                        tono="info"
+                        etiqueta="Avance de la sincronización"
+                    />
                 </div>
+            )}
 
-                {/* Detalle de la tabla */}
-                <div className="lg:col-span-2 flex flex-col h-[calc(100vh-12rem)] bg-card text-card-foreground rounded-2xl shadow-sm border border-slate-200 dark:border-slate-700 overflow-hidden">
-                    {loadingDetalle ? (
-                        <div className="flex-1 flex items-center justify-center"><div className="w-8 h-8 border-4 border-indigo-200 border-t-indigo-600 rounded-full animate-spin" /></div>
-                    ) : !selectedTabla ? (
-                        <div className="flex-1 flex flex-col items-center justify-center text-slate-400 p-8 text-center">
-                            <TableIcon className="w-16 h-16 mb-4 text-slate-200 dark:text-slate-700" />
-                            <h3 className="text-lg font-bold text-slate-600 dark:text-slate-300">Seleccione una tabla</h3>
-                            <p className="text-sm mt-1">Elija una tabla del listado para ver y editar su diccionario de datos.</p>
-                        </div>
-                    ) : (
-                        <>
-                            <div className="p-6 border-b border-slate-200 dark:border-slate-700">
-                                <div className="flex justify-between items-start mb-4">
-                                    <div>
-                                        <h2 className="text-xl font-bold text-slate-800 dark:text-slate-100 flex items-center gap-2">
-                                            <TableIcon className="w-6 h-6 text-indigo-600" /> {selectedTabla.nombreTabla}
-                                        </h2>
-                                        <div className="text-xs text-slate-400 mt-1">Última sincronización: {new Date(selectedTabla.ultimaSincronizacion).toLocaleString()}</div>
-                                    </div>
-                                    <button
-                                        onClick={() => handleToggleOculta(selectedTabla.id, selectedTabla.oculta)}
-                                        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
-                                            selectedTabla.oculta 
-                                                ? 'bg-rose-100 text-rose-700 hover:bg-rose-200 dark:bg-rose-900/30 dark:text-rose-400' 
-                                                : 'bg-emerald-100 text-emerald-700 hover:bg-emerald-200 dark:bg-emerald-900/30 dark:text-emerald-400'
-                                        }`}
-                                    >
-                                        {selectedTabla.oculta ? <><EyeOff className="w-3.5 h-3.5" /> Oculta</> : <><Eye className="w-3.5 h-3.5" /> Visible</>}
-                                    </button>
-                                </div>
-                                <div className="relative group">
-                                    <textarea
-                                        value={selectedTabla.descripcion || ''}
-                                        onChange={e => setSelectedTabla({ ...selectedTabla, descripcion: e.target.value })}
-                                        onBlur={e => handleUpdateDescripcionTabla(selectedTabla.id, e.target.value)}
-                                        placeholder="Añadir una descripción para esta tabla (recomendado)..."
-                                        className="w-full px-3 py-2 bg-card text-foreground border border-slate-200 dark:border-slate-700 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:bg-white dark:focus:bg-slate-900 transition-all resize-none"
-                                        rows={2}
-                                    />
-                                    <Edit2 className="w-3 h-3 text-slate-400 absolute top-3 right-3 opacity-0 group-hover:opacity-100 transition-opacity" />
-                                </div>
-                            </div>
-                            
-                            <div className="flex-1 overflow-y-auto">
-                                <table className="w-full text-left text-sm whitespace-nowrap">
-                                    <thead className="bg-background text-foreground sticky top-0 z-10 shadow-sm">
-                                        <tr>
-                                            <th className="px-4 py-3 font-bold text-slate-500 uppercase text-[11px] tracking-wider w-10">PK/FK</th>
-                                            <th className="px-4 py-3 font-bold text-slate-500 uppercase text-[11px] tracking-wider">Columna</th>
-                                            <th className="px-4 py-3 font-bold text-slate-500 uppercase text-[11px] tracking-wider">Tipo SQL</th>
-                                            <th className="px-4 py-3 font-bold text-slate-500 uppercase text-[11px] tracking-wider w-full">Descripción (Alias)</th>
-                                        </tr>
-                                    </thead>
-                                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                                        {selectedTabla.campos.map((campo: any) => (
-                                            <tr key={campo.id} className={`hover:bg-slate-50/50 dark:hover:bg-slate-800/50 ${campo.esClavePrimaria ? 'bg-indigo-50/30 dark:bg-indigo-900/10' : ''}`}>
-                                                <td className="px-4 py-3">
-                                                    {campo.esClavePrimaria && <span title="Primary Key"><Key className="w-4 h-4 text-amber-500" /></span>}
-                                                    {campo.esClaveForanea && <span title={`Foreign Key: ${campo.tablaReferenciada}`}><Key className="w-4 h-4 text-indigo-400" /></span>}
-                                                </td>
-                                                <td className="px-4 py-3 font-mono text-xs font-bold text-slate-700 dark:text-slate-300">
-                                                    {campo.nombreCampo}
-                                                    {!campo.permiteNulos && <span className="text-rose-500 ml-1" title="Not Null">*</span>}
-                                                </td>
-                                                <td className="px-4 py-3 font-mono text-[11px] text-slate-500">
-                                                    {campo.tipoDato}
-                                                </td>
-                                                <td className="px-4 py-3">
-                                                    {editingCampo === campo.id ? (
-                                                        <div className="flex items-center gap-2">
-                                                            <input
-                                                                type="text"
-                                                                autoFocus
-                                                                defaultValue={campo.descripcion || ''}
-                                                                onKeyDown={e => {
-                                                                    if (e.key === 'Enter') handleSaveCampoDescripcion(campo.id, e.currentTarget.value);
-                                                                    if (e.key === 'Escape') setEditingCampo(null);
-                                                                }}
-                                                                onBlur={e => handleSaveCampoDescripcion(campo.id, e.target.value)}
-                                                                className="w-full h-8 px-2 text-xs border border-indigo-300 rounded focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
-                                                            />
-                                                        </div>
-                                                    ) : (
-                                                        <div 
-                                                            className="flex items-center justify-between group/desc cursor-pointer"
-                                                            onClick={() => setEditingCampo(campo.id)}
-                                                        >
-                                                            <span className={`text-xs truncate ${campo.descripcion ? 'text-slate-600 dark:text-slate-300' : 'text-slate-400 italic'}`}>
-                                                                {campo.descripcion || 'Sin descripción'}
-                                                            </span>
-                                                            <Edit2 className="w-3 h-3 text-slate-300 opacity-0 group-hover/desc:opacity-100 transition-opacity shrink-0 ml-2" />
-                                                        </div>
-                                                    )}
-                                                </td>
-                                            </tr>
-                                        ))}
-                                    </tbody>
-                                </table>
-                            </div>
-                        </>
-                    )}
-                </div>
+            <div className="grid grid-cols-1 gap-3 lg:h-[calc(100vh-11rem)] lg:grid-cols-[300px_minmax(0,1fr)] xl:grid-cols-[340px_minmax(0,1fr)]">
+                {lista}
+                <div className={cn('flex min-h-0 min-w-0 flex-col gap-3', !tablaId && 'max-lg:hidden')}>{panelDetalle}</div>
             </div>
         </div>
     );

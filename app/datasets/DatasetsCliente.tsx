@@ -11,6 +11,7 @@ import {
 import DatasetFormModal from './DatasetFormModal';
 import DatasetPreviewModal from './DatasetPreviewModal';
 import DatasetHistoryModal from './DatasetHistoryModal';
+import { tomarBorradorDataset } from '@/lib/datos/borradorDataset';
 import { showToast } from '@/components/Toast';
 import ConfirmModal from '@/components/ConfirmModal';
 
@@ -54,6 +55,20 @@ export default function DatasetsCliente({ user }: { user: any }) {
     useEffect(() => {
         fetchData();
     }, [fetchData]);
+
+    // Borrador que deja el diccionario de datos ("Crear dataset"): abre el formulario completado,
+    // sin guardar nada hasta que la persona confirme.
+    useEffect(() => {
+        const params = new URLSearchParams(window.location.search);
+        if (params.get('borrador') !== '1') return;
+        params.delete('borrador');
+        const resto = params.toString();
+        window.history.replaceState(null, '', `${window.location.pathname}${resto ? `?${resto}` : ''}`);
+        const borrador = tomarBorradorDataset();
+        if (!borrador) return;
+        setEditingDataset(borrador);
+        setShowFormModal(true);
+    }, []);
 
     const handleSaveDataset = async (data: any) => {
         const isEditing = editingDataset && editingDataset.id;

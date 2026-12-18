@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { exigirAcceso } from '@/lib/permisosServer';
 import { logAudit } from '@/lib/audit';
-import { ejecutarDataset } from '@/lib/datasetEngine';
+import { ejecutarDataset, ErrorConsultaDataset } from '@/lib/datasetEngine';
 
 export const dynamic = 'force-dynamic';
 
@@ -30,6 +30,9 @@ export async function POST(req: NextRequest, { params: paramsPromise }: { params
 
         return NextResponse.json(resultado);
     } catch (error: any) {
+        if (error instanceof ErrorConsultaDataset) {
+            return NextResponse.json({ error: error.errores.join(' '), detalles: error.errores }, { status: 400 });
+        }
         console.error('Error ejecutando dataset:', error);
         return NextResponse.json({
             error: error.message || 'Error al ejecutar el dataset',

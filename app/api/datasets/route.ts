@@ -4,6 +4,8 @@ import { exigirAcceso } from '@/lib/permisosServer';
 import { logAudit } from '@/lib/audit';
 import { generateCodigoDataset } from '@/lib/codeGenerator';
 import { validarSQL, calcularProximaEjecucion, construirSQLDesdeVisual, DefinicionVisual } from '@/lib/datasetEngine';
+import { CAMPOS_DATASET, datasetParaAuditoria } from '@/lib/datos/datasetCampos';
+import { ZONA_HORARIA_PREDETERMINADA, zonaValida } from '@/lib/datos/zonaHoraria';
 
 export const dynamic = 'force-dynamic';
 
@@ -24,7 +26,8 @@ export async function GET(req: NextRequest) {
 
         const datasets = await prisma.dataset.findMany({
             where,
-            include: {
+            select: {
+                ...CAMPOS_DATASET,
                 responsable: { select: { id: true, nombreCompleto: true } },
                 _count: { select: { kpisAsociados: true, historico: true, graficosAsociados: true } },
             },
@@ -50,6 +53,7 @@ export async function POST(req: NextRequest) {
         }
 
         let consultaSQL = body.consultaSQL || null;
+        const zonaHoraria = body.zonaHoraria ? zonaValida(body.zonaHoraria) : ZONA_HORARIA_PREDETERMINADA;
 
         // Si es visual y hay definición, compilar el SQL
         if (body.modoConsulta === 'Visual' && body.definicionVisual) {
@@ -66,7 +70,7 @@ export async function POST(req: NextRequest) {
 
         // Validar SQL si se proporciona
         if (consultaSQL) {
-            const validacion = validarSQL(consultaSQL);
+            const validacion = validarSQL(consultaSQL, body.variables, zonaHoraria);
             if (!validacion.valido) {
                 return NextResponse.json({
                     error: 'SQL inválido',
@@ -80,7 +84,7 @@ export async function POST(req: NextRequest) {
         // Calcular próxima ejecución si es programada
         let proximaEjecucion: Date | null = null;
         if (body.tipoEjecucion === 'Programada' && body.frecuencia) {
-            proximaEjecucion = calcularProximaEjecucion(body.frecuencia, body.horaEjecucion);
+            proximaEjecucion = calcularProximaEjecucion(body.frecuencia, body.horaEjecucion, zonaHoraria);
         }
 
         const dataset = await prisma.dataset.create({
@@ -98,13 +102,14 @@ export async function POST(req: NextRequest) {
                 cronExpresion: body.cronExpresion || null,
                 frecuencia: body.frecuencia || null,
                 horaEjecucion: body.horaEjecucion || null,
-                zonaHoraria: body.zonaHoraria || 'America/Argentina/Buenos_Aires',
+                zonaHoraria,
                 proximaEjecucion,
                 timeoutSegundos: Number(body.timeoutSegundos) || 30,
                 limiteRegistros: Number(body.limiteRegistros) || 10000,
                 usuarioCreacionId: auth.userId,
             },
-            include: {
+            select: {
+                ...CAMPOS_DATASET,
                 responsable: { select: { id: true, nombreCompleto: true } },
             },
         });
@@ -114,7 +119,7 @@ export async function POST(req: NextRequest) {
             action: 'CREATE',
             entity: 'DATASET',
             entityId: dataset.id,
-            newValue: dataset,
+            newValue: datasetParaAuditoria(dataset),
         });
 
         return NextResponse.json(dataset, { status: 201 });

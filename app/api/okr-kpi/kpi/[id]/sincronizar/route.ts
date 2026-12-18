@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { exigirAcceso } from '@/lib/permisosServer';
+import { CAMPOS_DATASET_VINCULADO } from '@/lib/datos/datasetCampos';
 import { logAudit } from '@/lib/audit';
 import { recalcularTrasNuevaMedicion } from '@/lib/okrKpiEngine';
 import { ejecutarDataset, extraerValorParaKpi } from '@/lib/datasetEngine';
@@ -15,7 +16,7 @@ export async function POST(req: NextRequest, { params: paramsPromise }: { params
     try {
         const kpi = await prisma.kpi.findUnique({
             where: { id: params.id },
-            include: { dataset: true }
+            include: { dataset: { select: CAMPOS_DATASET_VINCULADO } }
         });
 
         if (!kpi) {

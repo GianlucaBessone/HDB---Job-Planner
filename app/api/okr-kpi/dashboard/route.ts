@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { exigirAcceso } from '@/lib/permisosServer';
+import { CAMPOS_DATASET_VINCULADO } from '@/lib/datos/datasetCampos';
 
 export const dynamic = 'force-dynamic';
 
@@ -17,7 +18,7 @@ export async function GET(req: NextRequest) {
                     where: { estado: 'Activo' },
                     include: {
                         responsableCarga: { select: { id: true, nombreCompleto: true } },
-                        dataset: true,
+                        dataset: { select: CAMPOS_DATASET_VINCULADO },
                         historico: {
                             orderBy: { fechaMedicion: 'desc' },
                             take: 20,
