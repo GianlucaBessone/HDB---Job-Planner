@@ -1,4 +1,5 @@
 import { prisma } from './prisma';
+import { motivoTablaProtegida, motivoColumnaProtegida } from './datos/protegidos';
 
 // Tablas internas que se ocultan por defecto
 const TABLAS_OCULTAS = [
@@ -92,6 +93,12 @@ export async function syncTable(nombreTabla: string): Promise<{ camposActualizad
           AND tc.table_name = ${nombreTabla}
     `;
 
+    // El nombre llega en el pedido: solo se aceptan tablas reales del esquema public
+    // (la consulta de columnas está parametrizada y devuelve vacío si no existe).
+    if (columnas.length === 0) {
+        throw new Error(`La tabla "${nombreTabla}" no existe en la base de datos`);
+    }
+
     const pkSet = new Set(primaryKeys.map(pk => pk.column_name));
     const fkMap = new Map<string, FKInfo>();
     for (const fk of foreignKeys) {
@@ -140,10 +147,11 @@ export async function syncTable(nombreTabla: string): Promise<{ camposActualizad
         const fkInfo = fkMap.get(col.column_name);
         const esPK = pkSet.has(col.column_name);
 
-        // Obtener ejemplo de valor
+        // Valor de ejemplo: nunca de tablas o columnas protegidas (credenciales, tokens, datos personales).
+        const protegida = !!motivoTablaProtegida(nombreTabla) || !!motivoColumnaProtegida(nombreTabla, col.column_name);
         let ejemploValor: string | null = null;
         try {
-            if (!esPK && col.data_type !== 'bytea') {
+            if (!protegida && !esPK && col.data_type !== 'bytea') {
                 const sampleResult = await prisma.$queryRawUnsafe<any[]>(
                     `SELECT "${col.column_name}"::TEXT as val FROM "${nombreTabla}" WHERE "${col.column_name}" IS NOT NULL LIMIT 1`
                 );
@@ -177,7 +185,7 @@ export async function syncTable(nombreTabla: string): Promise<{ camposActualizad
                     esClaveForanea: !!fkInfo,
                     referenciaTabla: fkInfo?.foreign_table_name || null,
                     referenciaCampo: fkInfo?.foreign_column_name || null,
-                    ejemploValor: ejemploValor ?? campoExistente.ejemploValor,
+                    ejemploValor: protegida ? null : (ejemploValor ?? campoExistente.ejemploValor),
                 },
             });
         } else {
@@ -227,4 +235,33 @@ export async function cleanupSync(validTables: string[]): Promise<{ tablasElimin
         }
     }
     return { tablasEliminadas };
+}
+
+/**
+ * Campo del diccionario tal como lo devuelve la API: marca las columnas
+ * protegidas y nunca devuelve su valor de ejemplo (aunque haya quedado
+ * guardado de una sincronización anterior).
+ */
+export function campoParaRespuesta<T extends { nombreCampo: string; ejemploValor?: string | null }>(
+    nombreTabla: string,
+    campo: T
+): T & { protegida: boolean; motivoProteccion: string | null } {
+    const motivo = motivoTablaProtegida(nombreTabla) ?? motivoColumnaProtegida(nombreTabla, campo.nombreCampo);
+    return {
+        ...campo,
+        ejemploValor: motivo ? null : campo.ejemploValor ?? null,
+        protegida: !!motivo,
+        motivoProteccion: motivo,
+    };
+}
+
+/** Tabla con sus campos preparados para la respuesta. */
+export function tablaParaRespuesta<T extends { nombreTabla: string; campos?: any[] }>(tabla: T): T & { protegida: boolean; motivoProteccion: string | null } {
+    const motivo = motivoTablaProtegida(tabla.nombreTabla);
+    return {
+        ...tabla,
+        ...(Array.isArray(tabla.campos) ? { campos: tabla.campos.map(c => campoParaRespuesta(tabla.nombreTabla, c)) } : {}),
+        protegida: !!motivo,
+        motivoProteccion: motivo,
+    };
 }

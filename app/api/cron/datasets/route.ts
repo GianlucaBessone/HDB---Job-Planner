@@ -42,6 +42,7 @@ export async function GET(req: NextRequest) {
                 nombre: true,
                 frecuencia: true,
                 horaEjecucion: true,
+                zonaHoraria: true,
             },
         });
 
@@ -56,21 +57,22 @@ export async function GET(req: NextRequest) {
         const resultados: { id: string; codigo: string; estado: string; error?: string }[] = [];
 
         for (const ds of datasetsPendientes) {
+            // La próxima ejecución se fija antes de ejecutar: si la ejecución falla o
+            // tarda, la llamada siguiente del cron no vuelve a tomar este dataset.
+            const proximaEjecucion = calcularProximaEjecucion(
+                ds.frecuencia || 'Diario',
+                ds.horaEjecucion,
+                ds.zonaHoraria
+            );
+            await prisma.dataset.update({
+                where: { id: ds.id },
+                data: { proximaEjecucion },
+            });
+
             try {
                 await ejecutarDataset(ds.id, {
                     preview: false,
                     tipo: 'Programada',
-                });
-
-                // Calcular próxima ejecución
-                const proximaEjecucion = calcularProximaEjecucion(
-                    ds.frecuencia || 'Diario',
-                    ds.horaEjecucion
-                );
-
-                await prisma.dataset.update({
-                    where: { id: ds.id },
-                    data: { proximaEjecucion },
                 });
 
                 resultados.push({
@@ -89,18 +91,6 @@ export async function GET(req: NextRequest) {
                 });
 
                 console.error(`[CRON-DATASETS] ✗ ${ds.codigoDataset} falló:`, err.message);
-
-                // Aún así calcular próxima ejecución para no bloquear
-                try {
-                    const proximaEjecucion = calcularProximaEjecucion(
-                        ds.frecuencia || 'Diario',
-                        ds.horaEjecucion
-                    );
-                    await prisma.dataset.update({
-                        where: { id: ds.id },
-                        data: { proximaEjecucion },
-                    });
-                } catch {}
             }
         }
 

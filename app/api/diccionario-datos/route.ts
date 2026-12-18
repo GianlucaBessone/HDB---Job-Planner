@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { exigirAcceso } from '@/lib/permisosServer';
-import { getTablesToSync, syncTable, cleanupSync } from '@/lib/diccionarioDatos';
+import { getTablesToSync, syncTable, cleanupSync, tablaParaRespuesta } from '@/lib/diccionarioDatos';
 
 export const dynamic = 'force-dynamic';
 
@@ -28,7 +28,7 @@ export async function GET(req: NextRequest) {
             orderBy: { nombreTabla: 'asc' },
         });
 
-        return NextResponse.json(tablas);
+        return NextResponse.json(tablas.map(tablaParaRespuesta));
     } catch (error) {
         console.error('Error fetching diccionario:', error);
         return NextResponse.json({ error: 'Error del servidor' }, { status: 500 });
@@ -49,7 +49,7 @@ export async function POST(req: NextRequest) {
 
         if (body.action === 'sync-table') {
             const { tabla } = body;
-            if (!tabla) return NextResponse.json({ error: 'Tabla no especificada' }, { status: 400 });
+            if (!tabla || typeof tabla !== 'string') return NextResponse.json({ error: 'Tabla no especificada' }, { status: 400 });
             
             const result = await syncTable(tabla);
             return NextResponse.json({ success: true, ...result });

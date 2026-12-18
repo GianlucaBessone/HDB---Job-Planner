@@ -2,7 +2,7 @@
 import ModuleHeader from '@/components/ModuleHeader';
 
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { Database, RefreshCw, Search, Eye, EyeOff, Edit2, X, Table as TableIcon, Key } from 'lucide-react';
+import { Database, RefreshCw, Search, Eye, EyeOff, Edit2, X, Table as TableIcon, Key, Lock } from 'lucide-react';
 import { showToast } from '@/components/Toast';
 import { useViewState } from '@/lib/hooks/useViewState';
 import { useCommandStore } from '@/lib/store/useCommandStore';
@@ -284,7 +284,7 @@ export default function DiccionarioCliente({ user }: { user: any }) {
                                         <h2 className="text-xl font-bold text-slate-800 dark:text-slate-100 flex items-center gap-2">
                                             <TableIcon className="w-6 h-6 text-indigo-600" /> {selectedTabla.nombreTabla}
                                         </h2>
-                                        <div className="text-xs text-slate-400 mt-1">Última sincronización: {new Date(selectedTabla.ultimaSincronizacion).toLocaleString()}</div>
+                                        <div className="text-xs text-slate-400 mt-1">Última sincronización: {selectedTabla.ultimaActualizacion ? new Date(selectedTabla.ultimaActualizacion).toLocaleString('es-AR') : 'sin sincronizar'}</div>
                                     </div>
                                     <button
                                         onClick={() => handleToggleOculta(selectedTabla.id, selectedTabla.oculta)}
@@ -325,11 +325,16 @@ export default function DiccionarioCliente({ user }: { user: any }) {
                                             <tr key={campo.id} className={`hover:bg-slate-50/50 dark:hover:bg-slate-800/50 ${campo.esClavePrimaria ? 'bg-indigo-50/30 dark:bg-indigo-900/10' : ''}`}>
                                                 <td className="px-4 py-3">
                                                     {campo.esClavePrimaria && <span title="Primary Key"><Key className="w-4 h-4 text-amber-500" /></span>}
-                                                    {campo.esClaveForanea && <span title={`Foreign Key: ${campo.tablaReferenciada}`}><Key className="w-4 h-4 text-indigo-400" /></span>}
+                                                    {campo.esClaveForanea && <span title={`Clave foránea: ${campo.referenciaTabla}.${campo.referenciaCampo}`}><Key className="w-4 h-4 text-indigo-400" /></span>}
                                                 </td>
                                                 <td className="px-4 py-3 font-mono text-xs font-bold text-slate-700 dark:text-slate-300">
                                                     {campo.nombreCampo}
                                                     {!campo.permiteNulos && <span className="text-rose-500 ml-1" title="Not Null">*</span>}
+                                                    {campo.protegida && (
+                                                        <span className="inline-flex items-center gap-1 ml-2 font-sans font-medium text-[11px] text-muted-foreground" title={`No disponible en datasets: ${campo.motivoProteccion}`}>
+                                                            <Lock className="w-3 h-3" /> Protegida
+                                                        </span>
+                                                    )}
                                                 </td>
                                                 <td className="px-4 py-3 font-mono text-[11px] text-slate-500">
                                                     {campo.tipoDato}

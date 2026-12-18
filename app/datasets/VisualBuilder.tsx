@@ -2,7 +2,7 @@
 
 import React, { useState, useMemo } from 'react';
 import { Plus, X, Filter, Table2, Type, ArrowUpDown, Search, CheckSquare, Square, Eye, Sparkles } from 'lucide-react';
-import { construirSQLDesdeVisual, DefinicionVisual } from '@/lib/datasetEngine';
+import { construirSQLDesdeVisual, type DefinicionVisual } from '@/lib/datos/consultaVisual';
 
 export default function VisualBuilder({ 
     definicion, 

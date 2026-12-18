@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { INCLUIR_RESPONSABLE, comoPlanKpi } from '@/lib/acciones';
 import { exigirAcceso } from '@/lib/permisosServer';
+import { CAMPOS_DATASET_VINCULADO } from '@/lib/datos/datasetCampos';
 import { logAudit } from '@/lib/audit';
 import { recalcularAvanceOkr } from '@/lib/okrKpiEngine';
 
@@ -18,7 +19,7 @@ export async function GET(req: NextRequest, { params: paramsPromise }: { params:
             include: {
                 okr: { select: { id: true, codigoOkr: true, nombre: true } },
                 responsableCarga: { select: { id: true, nombreCompleto: true } },
-                dataset: true,
+                dataset: { select: CAMPOS_DATASET_VINCULADO },
                 historico: {
                     orderBy: { fechaMedicion: 'desc' },
                 },
@@ -78,7 +79,7 @@ export async function PUT(req: NextRequest, { params: paramsPromise }: { params:
             include: {
                 okr: { select: { id: true, codigoOkr: true, nombre: true } },
                 responsableCarga: { select: { id: true, nombreCompleto: true } },
-                dataset: true,
+                dataset: { select: CAMPOS_DATASET_VINCULADO },
             },
         });
 

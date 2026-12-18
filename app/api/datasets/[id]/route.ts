@@ -3,6 +3,8 @@ import { prisma } from '@/lib/prisma';
 import { exigirAcceso } from '@/lib/permisosServer';
 import { logAudit } from '@/lib/audit';
 import { validarSQL, calcularProximaEjecucion, construirSQLDesdeVisual, DefinicionVisual } from '@/lib/datasetEngine';
+import { CAMPOS_DATASET, datasetParaAuditoria } from '@/lib/datos/datasetCampos';
+import { zonaValida } from '@/lib/datos/zonaHoraria';
 
 export const dynamic = 'force-dynamic';
 
@@ -14,7 +16,8 @@ export async function GET(req: NextRequest, { params: paramsPromise }: { params:
     try {
         const dataset = await prisma.dataset.findUnique({
             where: { id: params.id },
-            include: {
+            select: {
+                ...CAMPOS_DATASET,
                 responsable: { select: { id: true, nombreCompleto: true } },
                 kpisAsociados: {
                     select: { id: true, codigoKpi: true, nombre: true, estadoCumplimiento: true },
@@ -47,7 +50,7 @@ export async function PUT(req: NextRequest, { params: paramsPromise }: { params:
 
     try {
         const body = await req.json();
-        const existing = await prisma.dataset.findUnique({ where: { id: params.id } });
+        const existing = await prisma.dataset.findUnique({ where: { id: params.id }, select: CAMPOS_DATASET });
         if (!existing) {
             return NextResponse.json({ error: 'Dataset no encontrado' }, { status: 404 });
         }
@@ -70,9 +73,12 @@ export async function PUT(req: NextRequest, { params: paramsPromise }: { params:
             }
         }
 
+        const zonaHoraria = body.zonaHoraria ? zonaValida(body.zonaHoraria) : existing.zonaHoraria;
+        const variables = body.variables !== undefined ? body.variables : existing.variables;
+
         // Validar SQL si se proporciona
         if (consultaSQL) {
-            const validacion = validarSQL(consultaSQL);
+            const validacion = validarSQL(consultaSQL, variables as any, zonaHoraria);
             if (!validacion.valido) {
                 return NextResponse.json({
                     error: 'SQL inválido',
@@ -88,7 +94,7 @@ export async function PUT(req: NextRequest, { params: paramsPromise }: { params:
         const horaEjecucion = body.horaEjecucion ?? existing.horaEjecucion;
 
         if (tipoEjecucion === 'Programada' && frecuencia) {
-            proximaEjecucion = calcularProximaEjecucion(frecuencia, horaEjecucion);
+            proximaEjecucion = calcularProximaEjecucion(frecuencia, horaEjecucion, zonaHoraria);
         } else if (tipoEjecucion === 'Manual') {
             proximaEjecucion = null;
         }
@@ -104,17 +110,18 @@ export async function PUT(req: NextRequest, { params: paramsPromise }: { params:
                 modoConsulta: body.modoConsulta ?? existing.modoConsulta,
                 consultaSQL: consultaSQL,
                 definicionVisual: body.definicionVisual !== undefined ? body.definicionVisual : existing.definicionVisual,
-                variables: body.variables !== undefined ? body.variables : existing.variables,
+                variables: variables as any,
                 tipoEjecucion,
                 cronExpresion: body.cronExpresion !== undefined ? body.cronExpresion : existing.cronExpresion,
                 frecuencia,
                 horaEjecucion,
-                zonaHoraria: body.zonaHoraria ?? existing.zonaHoraria,
+                zonaHoraria,
                 proximaEjecucion,
                 timeoutSegundos: body.timeoutSegundos !== undefined ? (Number(body.timeoutSegundos) || 30) : existing.timeoutSegundos,
                 limiteRegistros: body.limiteRegistros !== undefined ? (Number(body.limiteRegistros) || 10000) : existing.limiteRegistros,
             },
-            include: {
+            select: {
+                ...CAMPOS_DATASET,
                 responsable: { select: { id: true, nombreCompleto: true } },
             },
         });
@@ -124,8 +131,8 @@ export async function PUT(req: NextRequest, { params: paramsPromise }: { params:
             action: 'UPDATE',
             entity: 'DATASET',
             entityId: dataset.id,
-            oldValue: existing,
-            newValue: dataset,
+            oldValue: datasetParaAuditoria(existing),
+            newValue: datasetParaAuditoria(dataset),
         });
 
         return NextResponse.json(dataset);
@@ -146,7 +153,7 @@ export async function DELETE(req: NextRequest, { params: paramsPromise }: { para
     try {
         const existing = await prisma.dataset.findUnique({
             where: { id: params.id },
-            include: { _count: { select: { kpisAsociados: true, graficosAsociados: true } } },
+            select: { ...CAMPOS_DATASET, _count: { select: { kpisAsociados: true, graficosAsociados: true } } },
         });
 
         if (!existing) {
@@ -172,7 +179,7 @@ export async function DELETE(req: NextRequest, { params: paramsPromise }: { para
             action: 'DELETE',
             entity: 'DATASET',
             entityId: params.id,
-            oldValue: existing,
+            oldValue: datasetParaAuditoria(existing),
         });
 
         return NextResponse.json({ success: true });

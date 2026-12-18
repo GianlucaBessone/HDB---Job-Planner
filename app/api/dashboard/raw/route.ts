@@ -13,7 +13,10 @@ export async function GET(req: Request) {
         const [proyectos, operators, plannings, clientDelays, ordenesServicio] = await Promise.all([
             // Estado con "en riesgo" y "atrasado" calculados (P27)
             prisma.project.findMany({ include: { checklistItems: { select: { completed: true, excluded: true } }, logs: ULTIMO_BLOQUEANTE } }),
-            prisma.operator.findMany(),
+            // Solo lo que usa el tablero: sin PIN, DNI ni dispositivo.
+            prisma.operator.findMany({
+                select: { id: true, nombreCompleto: true, activo: true, role: true, posicion: true, etiquetas: true, enVacaciones: true },
+            }),
             prisma.planning.findMany(),
             prisma.clientDelay.findMany(),
             // Las OS anuladas no cuentan en las métricas.
@@ -22,7 +25,8 @@ export async function GET(req: Request) {
                 include: {
                     materiales: true,
                     operadores: true,
-                    firma: true,
+                    // De la firma solo se usa la fecha (no la imagen ni el DNI de quien firmó).
+                    firma: { select: { fechaFirma: true } },
                     project: {
                         select: {
                             clientId: true,
@@ -38,7 +42,8 @@ export async function GET(req: Request) {
             })
         ]);
 
-        const projects = proyectos.map(({ checklistItems, ...p }) => {
+        // Los tokens de acceso público y QR no salen al navegador.
+        const projects = proyectos.map(({ checklistItems, publicToken: _publicToken, qrToken: _qrToken, ...p }) => {
             const { ultimoBloqueante, ...conEstado } = proyectoConSalud({ ...p, checklistItems });
             return conEstado;
         });

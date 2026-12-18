@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { exigirAcceso } from '@/lib/permisosServer';
+import { tablaParaRespuesta } from '@/lib/diccionarioDatos';
 
 export const dynamic = 'force-dynamic';
 
@@ -27,7 +28,7 @@ export async function GET(req: NextRequest, { params: paramsPromise }: { params:
             return NextResponse.json({ error: 'Tabla no encontrada' }, { status: 404 });
         }
 
-        return NextResponse.json(tabla);
+        return NextResponse.json(tablaParaRespuesta(tabla));
     } catch (error) {
         console.error('Error fetching tabla:', error);
         return NextResponse.json({ error: 'Error del servidor' }, { status: 500 });
@@ -75,7 +76,7 @@ export async function PUT(req: NextRequest, { params: paramsPromise }: { params:
             include: { campos: { orderBy: { nombreCampo: 'asc' } } },
         });
 
-        return NextResponse.json(tablaActualizada);
+        return NextResponse.json(tablaActualizada ? tablaParaRespuesta(tablaActualizada) : null);
     } catch (error) {
         console.error('Error updating tabla:', error);
         return NextResponse.json({ error: 'Error del servidor' }, { status: 500 });

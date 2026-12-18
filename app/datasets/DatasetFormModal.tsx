@@ -14,7 +14,7 @@ import 'prismjs/components/prism-sql';
 import 'prismjs/themes/prism-tomorrow.css';
 import { showToast } from '@/components/Toast';
 import VisualBuilder from './VisualBuilder';
-import { construirSQLDesdeVisual, DefinicionVisual } from '@/lib/datasetEngine';
+import { construirSQLDesdeVisual, type DefinicionVisual } from '@/lib/datos/consultaVisual';
 
 import PersonaSelect from '@/components/ui/PersonaSelect';
 // Business templates for HDB Job Planner
@@ -174,7 +174,12 @@ export default function DatasetFormModal({ dataset, operators, onClose, onSave }
                 const res = await fetch('/api/diccionario-datos?incluirOcultas=false&incluirCampos=true');
                 if (res.ok) {
                     const data = await res.json();
-                    setTablas(data);
+                    // Las tablas y columnas protegidas no se pueden usar en datasets: no se ofrecen.
+                    setTablas(
+                        (Array.isArray(data) ? data : [])
+                            .filter((t: any) => !t.protegida)
+                            .map((t: any) => ({ ...t, campos: (t.campos || []).filter((c: any) => !c.protegida) }))
+                    );
                 }
             } catch (err) {
                 console.error(err);
@@ -283,10 +288,7 @@ export default function DatasetFormModal({ dataset, operators, onClose, onSave }
             const res = await fetch('/api/datasets/test', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ 
-                    sql: `SELECT * FROM "${nombreTabla}" LIMIT 5`, 
-                    modoConsulta: 'SQL' 
-                }),
+                body: JSON.stringify({ muestraTabla: nombreTabla }),
             });
             const data = await res.json();
             if (res.ok) {
@@ -327,10 +329,12 @@ export default function DatasetFormModal({ dataset, operators, onClose, onSave }
             const res = await fetch('/api/datasets/test', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ 
-                    sql: form.consultaSQL, 
-                    modoConsulta: form.modoConsulta, 
-                    definicionVisual: form.definicionVisual 
+                body: JSON.stringify({
+                    sql: form.consultaSQL,
+                    modoConsulta: form.modoConsulta,
+                    definicionVisual: form.definicionVisual,
+                    variables: dataset?.variables ?? [],
+                    zonaHoraria: dataset?.zonaHoraria ?? null,
                 }),
             });
             const data = await res.json();
