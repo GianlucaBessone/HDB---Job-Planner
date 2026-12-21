@@ -337,7 +337,7 @@ export default function DiccionarioCliente() {
             modoConsulta: 'SQL',
             consultaSQL: sql,
         });
-        router.push('/datasets?borrador=1');
+        router.push('/datasets/nuevo?borrador=1');
     };
 
     const columnas: ColumnaTabla<Campo>[] = [

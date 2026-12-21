@@ -84,7 +84,23 @@ export function textoUsos(conteo: { kpisAsociados?: number; graficosAsociados?: 
 
 export interface DatasetParaResumen extends DatasetParaEstado {
     tipoEjecucion: string;
+    programacionActiva?: boolean;
     proximaEjecucion?: string | Date | null;
+}
+
+export type ClaveProgramacion = 'programada' | 'pausada' | 'manual';
+
+export const ETIQUETA_PROGRAMACION: Record<ClaveProgramacion, string> = {
+    programada: 'Programados',
+    pausada: 'Programación pausada',
+    manual: 'Manuales',
+};
+
+/** Programado y corriendo, con la programación pausada (o el dataset desactivado), o manual. */
+export function claveProgramacion(ds: DatasetParaResumen): ClaveProgramacion {
+    if (ds.tipoEjecucion !== 'Programada') return 'manual';
+    const corre = ds.programacionActiva !== false && ds.habilitado && ds.estado !== 'Inactivo';
+    return corre ? 'programada' : 'pausada';
 }
 
 /** Resumen de una línea: total, con error, programados y la próxima ejecución programada. */
@@ -94,8 +110,7 @@ export function resumenListado(datasets: DatasetParaResumen[]): { total: number;
     let proxima: Date | null = null;
     for (const ds of datasets) {
         if (estadoDataset(ds).clave === 'error') conError++;
-        const activo = ds.habilitado && ds.estado !== 'Inactivo';
-        if (ds.tipoEjecucion === 'Programada' && activo) {
+        if (claveProgramacion(ds) === 'programada') {
             programados++;
             if (ds.proximaEjecucion) {
                 const f = new Date(ds.proximaEjecucion);

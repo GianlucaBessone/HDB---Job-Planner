@@ -30,4 +30,5 @@ export type { Cumplimiento, SentidoVariacion, TonoEstado } from './Indicadores';
 // entrar en cada pantalla que use el índice.
 export { ConfirmarEliminacion } from './ConfirmarEliminacion';
 export { MenuAcciones } from './MenuAcciones';
+export { Switch } from './Switch';
 export type { AccionMenu } from './MenuAcciones';

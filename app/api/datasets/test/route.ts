@@ -17,6 +17,8 @@ const cuerpoSchema = z.object({
     definicionVisual: z.any().optional().nullable(),
     variables: z.array(z.any()).optional().nullable(),
     zonaHoraria: z.string().optional().nullable(),
+    /** Filas de la prueba: 10 por defecto, hasta 100. */
+    limite: z.coerce.number().int().min(1).max(100).optional().nullable(),
     /** Muestra de filas de una tabla, solo con las columnas que se pueden leer. */
     muestraTabla: z.string().min(1).max(128).optional().nullable(),
 });
@@ -33,7 +35,7 @@ export async function POST(req: NextRequest) {
         const { sql, modoConsulta, definicionVisual, variables, zonaHoraria, muestraTabla } = parsed.data;
 
         let queryToExecute = sql || null;
-        let limite = 10;
+        let limite = parsed.data.limite ?? 10;
         if (muestraTabla) {
             queryToExecute = await consultaMuestraTabla(muestraTabla, 5);
             limite = 5;

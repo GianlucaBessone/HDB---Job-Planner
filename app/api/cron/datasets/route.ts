@@ -1,123 +1,77 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { timingSafeEqual } from 'crypto';
+import { after, NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { ejecutarDataset, calcularProximaEjecucion, marcarEjecucionesInterrumpidas } from '@/lib/datasetEngine';
-import { enviarAvisosDatasets } from '@/lib/datos/avisosDataset';
-import type { EventoAlerta } from '@/lib/datos/alertas';
+import { correrCronDatasets } from '@/lib/datos/cronDatasets';
+import { CRON_DATASETS, registrarLlamado, registrarResultado } from '@/lib/datos/latidoCron';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 300;
 
-/**
- * Endpoint para ejecución programada de datasets.
- * Se invoca periódicamente desde un servicio externo (cron-job.org).
- * Ejecuta todos los datasets programados cuya proximaEjecucion ha pasado.
- */
-export async function GET(req: NextRequest) {
-    // Verificar token de seguridad (mismo patrón que /api/cron/reminders)
-    const { searchParams } = new URL(req.url);
-    const token = searchParams.get('token');
-    const expectedToken = process.env.CRON_SECRET;
+function iguales(a: string, b: string): boolean {
+    const x = Buffer.from(a);
+    const y = Buffer.from(b);
+    return x.length === y.length && timingSafeEqual(x, y);
+}
 
-    if (!expectedToken) {
+/** `Authorization: Bearer CRON_SECRET` (lo que configura el disparador) o `?token=` (llamadores anteriores). */
+function autorizado(req: NextRequest, secreto: string): boolean {
+    const encabezado = req.headers.get('authorization') ?? '';
+    const bearer = encabezado.toLowerCase().startsWith('bearer ') ? encabezado.slice(7).trim() : '';
+    const token = bearer || new URL(req.url).searchParams.get('token') || '';
+    return !!token && iguales(token, secreto);
+}
+
+/**
+ * Ejecuta los datasets programados que vencieron (lib/datos/cronDatasets.ts). Lo llama cada 5 minutos un trabajo de
+ * cron-job.org (ver /api/datasets/disparador).
+ *
+ * Responde enseguida y trabaja después de responder (`after`), así el servicio externo no corta la llamada por tiempo
+ * aunque haya consultas largas. El resultado queda en el latido (`CronLatido`) y en el historial de cada dataset.
+ * `?esperar=1` trabaja antes de responder y devuelve el resultado (para probarlo a mano).
+ */
+async function manejar(req: NextRequest) {
+    const secreto = process.env.CRON_SECRET;
+    if (!secreto) {
         console.error('cron/datasets: CRON_SECRET no está configurado');
         return NextResponse.json({ error: 'CRON_SECRET no configurado' }, { status: 500 });
     }
-
-    if (token !== expectedToken) {
-        console.error('Unauthorized cron/datasets access attempt');
+    if (!autorizado(req, secreto)) {
+        console.error('cron/datasets: llamado sin autorización');
         return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
-    try {
-        const ahora = new Date();
+    await registrarLlamado(CRON_DATASETS);
 
-        // Ejecuciones que quedaron "en curso" porque el proceso se cortó.
-        const interrumpidas = await marcarEjecucionesInterrumpidas();
-
-        // Buscar datasets programados cuya próxima ejecución ha pasado
-        const datasetsPendientes = await prisma.dataset.findMany({
-            where: {
-                tipoEjecucion: 'Programada',
-                habilitado: true,
-                eliminadoEn: null,
-                estado: { not: 'Inactivo' },
-                proximaEjecucion: { lte: ahora },
-            },
-            select: {
-                id: true,
-                codigoDataset: true,
-                nombre: true,
-                frecuencia: true,
-                horaEjecucion: true,
-                zonaHoraria: true,
-                proximaEjecucion: true,
-            },
-        });
-
-        if (datasetsPendientes.length === 0) {
-            return NextResponse.json({
-                success: true,
-                message: 'No hay datasets pendientes de ejecución',
-                ejecutados: 0,
-                interrumpidas,
-            });
-        }
-
-        const resultados: { id: string; codigo: string; estado: string; error?: string }[] = [];
-        // Los avisos de falla se juntan y se mandan al final: un aviso por persona aunque fallen varios.
-        const avisos: EventoAlerta[] = [];
-
-        for (const ds of datasetsPendientes) {
-            // La próxima ejecución se fija antes de ejecutar, y solo si nadie la cambió desde que se leyó:
-            // si dos llamadas del cron coinciden, una sola toma el dataset.
-            const proximaEjecucion = calcularProximaEjecucion(
-                ds.frecuencia || 'Diario',
-                ds.horaEjecucion,
-                ds.zonaHoraria
-            );
-            const tomado = await prisma.dataset.updateMany({
-                where: { id: ds.id, proximaEjecucion: ds.proximaEjecucion },
-                data: { proximaEjecucion },
-            });
-            if (tomado.count === 0) continue;
-
-            try {
-                await ejecutarDataset(ds.id, { origen: 'programada', avisos });
-
-                resultados.push({
-                    id: ds.id,
-                    codigo: ds.codigoDataset,
-                    estado: 'Exitosa',
-                });
-
-                console.log(`[CRON-DATASETS] ✓ ${ds.codigoDataset} ejecutado correctamente`);
-            } catch (err: any) {
-                resultados.push({
-                    id: ds.id,
-                    codigo: ds.codigoDataset,
-                    estado: 'Error',
-                    error: err.message,
-                });
-
-                console.error(`[CRON-DATASETS] ✗ ${ds.codigoDataset} falló:`, err.message);
+    const correr = async () => {
+        try {
+            const resultado = await correrCronDatasets();
+            await registrarResultado(CRON_DATASETS, { ...resultado, fin: new Date().toISOString() });
+            if (resultado.pendientes > 0 || resultado.interrumpidas > 0) {
+                console.log(`[CRON-DATASETS] ${resultado.ejecutados} ok, ${resultado.errores} con error, ${resultado.pospuestos} pospuestos`);
             }
+            return resultado;
+        } catch (error) {
+            console.error('[CRON-DATASETS] Error general:', error);
+            await registrarResultado(CRON_DATASETS, { error: error instanceof Error ? error.message : String(error), fin: new Date().toISOString() })
+                .catch(() => undefined);
+            return null;
         }
+    };
 
-        const exitosos = resultados.filter(r => r.estado === 'Exitosa').length;
-        const errores = resultados.filter(r => r.estado === 'Error').length;
-        const enviados = await enviarAvisosDatasets(avisos);
-
-        return NextResponse.json({
-            success: true,
-            message: `${exitosos} datasets ejecutados correctamente, ${errores} con errores`,
-            ejecutados: exitosos,
-            errores,
-            interrumpidas,
-            avisos: enviados,
-            detalles: resultados,
-        });
-    } catch (error) {
-        console.error('[CRON-DATASETS] Error general:', error);
-        return NextResponse.json({ error: 'Error del servidor' }, { status: 500 });
+    if (new URL(req.url).searchParams.get('esperar') === '1') {
+        const resultado = await correr();
+        return resultado
+            ? NextResponse.json({ success: true, ...resultado })
+            : NextResponse.json({ error: 'Error del servidor' }, { status: 500 });
     }
+
+    // Lo que ya estaba vencido, para la respuesta (el detalle queda en el latido).
+    const vencidos = await prisma.dataset.count({
+        where: { tipoEjecucion: 'Programada', programacionActiva: true, habilitado: true, eliminadoEn: null, proximaEjecucion: { lte: new Date() } },
+    });
+    after(correr);
+    return NextResponse.json({ success: true, aceptado: true, vencidos });
 }
+
+export const GET = manejar;
+export const POST = manejar;

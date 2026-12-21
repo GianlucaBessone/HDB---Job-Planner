@@ -284,6 +284,18 @@ Una fila muestra a lo sumo una acción directa (ícono `ghost` con `aria-label`,
 - Las acciones con `peligro` van al final, en rojo y separadas. Las que el usuario no puede hacer **no se muestran** (no se deshabilitan sin explicación; si se deshabilita una, `ayuda` dice por qué).
 - Se dibuja en un portal con posición fija: no lo recorta el scroll de la tabla; se abre hacia arriba si no entra abajo. Escape, un clic afuera o un scroll lo cierran; las flechas recorren las opciones.
 
+### 2.19 Interruptor: `Switch`
+
+Para un estado que se aplica al guardar el formulario (Activo / Desactivado, Programación activa / pausada). Es un `role="switch"` con `label` y, opcional, `hint` debajo; el texto del `label` puede cambiar con el estado. Para una elección entre opciones con nombre usá `SegmentedControl`; para una casilla dentro de una lista, un checkbox.
+
+```tsx
+<Switch checked={activo} onChange={setActivo} label={activo ? 'Activo' : 'Desactivado'} hint="No se ejecuta mientras esté desactivado." />
+```
+
+### 2.20 Editor de código: CodeMirror
+
+El SQL de los datasets se edita con CodeMirror 6 (`@uiw/react-codemirror`, `app/datasets/editor/EditorSQL.tsx`): dialecto PostgreSQL, autocompletado de tablas y columnas del diccionario, marcas en línea de los errores y colores tomados de los tokens (claro y oscuro con `useModoOscuro`). Si otra pantalla necesita editar código, reusá ese componente en lugar de un `textarea` con resaltado.
+
 ---
 
 ## 3. Patrones de interacción

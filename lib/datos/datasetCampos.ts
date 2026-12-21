@@ -20,6 +20,8 @@ export const CAMPOS_DATASET = {
     definicionVisual: true,
     variables: true,
     tipoEjecucion: true,
+    programacion: true,
+    programacionActiva: true,
     cronExpresion: true,
     frecuencia: true,
     horaEjecucion: true,
@@ -49,6 +51,8 @@ export const CAMPOS_DATASET_LISTADO = {
     habilitado: true,
     modoConsulta: true,
     tipoEjecucion: true,
+    programacion: true,
+    programacionActiva: true,
     frecuencia: true,
     horaEjecucion: true,
     zonaHoraria: true,
@@ -72,8 +76,8 @@ export const CAMPOS_DATASET_VINCULADO = {
 
 const CAMPOS_AUDITORIA = [
     'codigoDataset', 'nombre', 'descripcion', 'responsableId', 'categoriaId', 'estado', 'habilitado',
-    'modoConsulta', 'consultaSQL', 'definicionVisual', 'variables', 'tipoEjecucion',
-    'frecuencia', 'horaEjecucion', 'zonaHoraria', 'proximaEjecucion', 'timeoutSegundos', 'limiteRegistros',
+    'modoConsulta', 'consultaSQL', 'definicionVisual', 'variables', 'tipoEjecucion', 'programacion',
+    'programacionActiva', 'zonaHoraria', 'proximaEjecucion', 'timeoutSegundos', 'limiteRegistros',
 ] as const;
 
 /** Definición del dataset para la auditoría, sin resultados ni relaciones. */

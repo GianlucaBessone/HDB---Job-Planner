@@ -13,7 +13,7 @@ import {
 import { valoresDeVariables } from '@/lib/datos/variables';
 import { duracionLegible, estadoDataset, haceCuanto, resumenListado, textoUsos } from '@/lib/datos/listadoDatasets';
 import { leerFiltrosEjecuciones } from '@/lib/datos/filtrosEjecuciones';
-import { describirProgramacion } from '@/lib/datos/programacion';
+import { describirProgramacion, programacionDeDataset } from '@/lib/datos/programacion';
 
 // Forma real de los errores de Prisma 5.22 (capturados contra PostgreSQL 16).
 const errorPrisma = (code: string, message: string) => ({
@@ -192,8 +192,9 @@ test('filtros del historial: grupos de estado, fechas en hora de Argentina y pag
 });
 
 test('programación en palabras', () => {
-    assert.equal(describirProgramacion({ tipoEjecucion: 'Manual', frecuencia: 'Diario' }), 'Manual');
-    assert.equal(describirProgramacion({ tipoEjecucion: 'Programada', frecuencia: 'Diario', horaEjecucion: '23:00' }), 'Todos los días 23:00');
-    assert.equal(describirProgramacion({ tipoEjecucion: 'Programada', frecuencia: 'Semanal', horaEjecucion: '06:00' }), 'Domingos 06:00');
-    assert.equal(describirProgramacion({ tipoEjecucion: 'Programada', frecuencia: 'Cada hora' }), 'Cada hora');
+    const texto = (ds: Parameters<typeof programacionDeDataset>[0]) => describirProgramacion(programacionDeDataset(ds));
+    assert.equal(texto({ tipoEjecucion: 'Manual', frecuencia: 'Diario' }), 'Manual');
+    assert.equal(texto({ tipoEjecucion: 'Programada', frecuencia: 'Diario', horaEjecucion: '23:00' }), 'Todos los días 23:00');
+    assert.equal(texto({ tipoEjecucion: 'Programada', frecuencia: 'Semanal', horaEjecucion: '06:00' }), 'Domingos 06:00');
+    assert.equal(texto({ tipoEjecucion: 'Programada', frecuencia: 'Cada hora' }), 'Cada hora');
 });

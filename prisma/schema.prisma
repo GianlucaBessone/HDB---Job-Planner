@@ -2061,6 +2061,16 @@ model DiccionarioCampo {
   @@index([tablaId])
 }
 
+/// Último llamado de cada cron que dispara un servicio externo, para avisar si dejó de llamar.
+model CronLatido {
+  nombre        String    @id // "datasets"
+  ultimoLlamado DateTime?
+  resultado     Json?
+  // Trabajo de cron-job.org que llama a este cron, si lo creó el SGI (/api/datasets/disparador)
+  jobExternoId  Int?
+  jobUrl        String?
+}
+
 model Dataset {
   id            String            @id @default(uuid())
   codigoDataset String            @unique // DS-001
@@ -2081,11 +2091,15 @@ model Dataset {
   // Variables dinámicas
   variables Json? @default("[]")
 
-  // Ejecución programada
-  tipoEjecucion    String    @default("Manual") // Manual | Programada
-  cronExpresion    String?
-  frecuencia       String? // Cada hora | Diario | Semanal | Mensual | Personalizada
-  horaEjecucion    String?
+  // Ejecución programada. `programacion` (lib/datos/programacion.ts) manda; null = manual.
+  // `tipoEjecucion` acompaña ('Programada' si hay programación). `cronExpresion`, `frecuencia` y
+  // `horaEjecucion` son la programación vieja: se leen solo si `programacion` es null y se retiran en la fase 12.
+  tipoEjecucion      String    @default("Manual") // Manual | Programada
+  programacion       Json?
+  programacionActiva Boolean   @default(true)
+  cronExpresion      String?
+  frecuencia         String? // Cada hora | Diario | Semanal | Mensual | Personalizada
+  horaEjecucion      String?
   zonaHoraria      String?   @default("America/Argentina/Buenos_Aires")
   proximaEjecucion DateTime?
   ultimaEjecucion  DateTime?

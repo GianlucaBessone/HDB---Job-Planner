@@ -1,9 +1,9 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { ArrowLeft, Pencil, Play } from 'lucide-react';
+import { ArrowLeft, Code2, Pencil, Play } from 'lucide-react';
 import { Button, Drawer, Tabs } from '@/components/ui';
-import { textoUsos, haceCuanto } from '@/lib/datos/listadoDatasets';
+import { claveProgramacion, textoUsos, haceCuanto } from '@/lib/datos/listadoDatasets';
 import { ListaEjecuciones } from './ListaEjecuciones';
 import { DetalleEjecucion } from './DetalleEjecucion';
 import { SuscriptoresDataset } from './SuscriptoresDataset';
@@ -58,9 +58,9 @@ export function PanelDataset({
             subtitle={dataset ? [dataset.categoria?.nombre ?? 'Sin categoría', dataset.programacion, dataset.responsable?.nombreCompleto].filter(Boolean).join(' · ') : ''}
             actions={dataset && (
                 <div className="flex items-center gap-1.5">
-                    {puedeGestionar && (
-                        <Button variant="ghost" size="sm" icon={<Pencil />} onClick={() => onEditar(dataset)}>Editar</Button>
-                    )}
+                    <Button variant="ghost" size="sm" icon={puedeGestionar ? <Pencil /> : <Code2 />} onClick={() => onEditar(dataset)}>
+                        {puedeGestionar ? 'Editar' : 'Ver consulta'}
+                    </Button>
                     <Button variant="primary" size="sm" icon={<Play />} isLoading={ejecutando} disabled={ejecutando || !dataset.habilitado} onClick={() => onEjecutar(dataset)}>
                         Ejecutar
                     </Button>
@@ -72,9 +72,13 @@ export function PanelDataset({
                     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px] text-muted-foreground">
                         <EstadoDatasetCelda dataset={dataset} />
                         {dataset.ultima && <span>Última ejecución {haceCuanto(dataset.ultima.fechaEjecucion)}</span>}
-                        {dataset.tipoEjecucion === 'Programada' && dataset.habilitado && dataset.proximaEjecucion && (
-                            <span>Próxima {haceCuanto(dataset.proximaEjecucion)}</span>
-                        )}
+                        <span title={dataset.programacionTexto}>
+                            {claveProgramacion(dataset) === 'programada' && dataset.proximaEjecucion
+                                ? `${dataset.programacionTexto} · próxima ${haceCuanto(dataset.proximaEjecucion)}`
+                                : claveProgramacion(dataset) === 'pausada'
+                                    ? `${dataset.programacionTexto} · pausada`
+                                    : 'Sin programación'}
+                        </span>
                         <span>{usos ? `Lo usan ${usos}` : 'Ningún KPI ni gráfico lo usa'}</span>
                     </div>
                     {dataset.descripcion && <p className="text-[13px] text-foreground">{dataset.descripcion}</p>}

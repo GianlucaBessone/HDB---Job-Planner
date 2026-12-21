@@ -1,4 +1,5 @@
 /** Formas de los datos que devuelve la API de datasets, tal como las usa la pantalla. */
+import type { Programacion } from '@/lib/datos/programacion';
 
 export interface CategoriaDataset {
     id: string;
@@ -31,8 +32,10 @@ export interface DatasetFila {
     habilitado: boolean;
     modoConsulta: string;
     tipoEjecucion: string;
-    frecuencia: string | null;
-    horaEjecucion: string | null;
+    /** La programación vieja ya convertida; null = manual. */
+    programacion: Programacion | null;
+    programacionTexto: string;
+    programacionActiva: boolean;
     zonaHoraria: string | null;
     proximaEjecucion: string | null;
     ultimaEjecucion: string | null;
@@ -42,7 +45,6 @@ export interface DatasetFila {
     categoria: { id: string; nombre: string; orden: number } | null;
     responsable: { id: string; nombreCompleto: string } | null;
     _count: { kpisAsociados: number; historico: number; graficosAsociados: number; suscripciones: number };
-    programacion: string;
     ultima: UltimaEjecucion | null;
     siguiendo: boolean;
     siguiendoPorCategoria: boolean;
