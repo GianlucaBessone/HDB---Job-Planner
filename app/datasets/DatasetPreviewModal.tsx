@@ -182,7 +182,7 @@ export default function DatasetPreviewModal({ dataset, onClose }: any) {
     };
 
     return (
-        <div className="fixed inset-0 bg-slate-950/50 z-[200] flex items-center justify-center p-4">
+        <div role="dialog" aria-modal="true" aria-label={`Vista previa de ${dataset.codigoDataset}`} className="fixed inset-0 bg-slate-950/50 z-[200] flex items-center justify-center p-4">
             <div className="bg-card text-card-foreground rounded-2xl shadow-2xl w-full max-w-6xl max-h-[90vh] flex flex-col overflow-hidden border border-slate-200 dark:border-slate-800 animate-in fade-in zoom-in-95 duration-200">
                 {/* Header */}
                 <div className="flex items-center justify-between p-4 sm:p-5 border-b border-slate-200 dark:border-slate-800 shrink-0 bg-slate-50/50 dark:bg-slate-900/40">

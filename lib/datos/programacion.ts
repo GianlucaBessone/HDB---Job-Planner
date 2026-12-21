@@ -66,3 +66,20 @@ export function calcularProximaEjecucion(
     if (candidato <= desde) candidato = instanteLocal(sumarDias(hoy, 1), hora, zona);
     return candidato;
 }
+
+/** Programación en palabras, para el listado: "Todos los días 09:00", "Domingos 06:00", "Manual". */
+export function describirProgramacion(ds: {
+    tipoEjecucion?: string | null;
+    frecuencia?: string | null;
+    horaEjecucion?: string | null;
+}): string {
+    if (ds.tipoEjecucion !== 'Programada' || !ds.frecuencia) return 'Manual';
+    const hora = horaValida(ds.horaEjecucion) ? ` ${ds.horaEjecucion!.trim()}` : '';
+    switch (ds.frecuencia) {
+        case 'Cada hora': return 'Cada hora';
+        case 'Semanal': return `Domingos${hora}`;
+        case 'Mensual': return `Día 1 de cada mes${hora}`;
+        case 'Diario': return `Todos los días${hora}`;
+        default: return `${ds.frecuencia}${hora}`;
+    }
+}

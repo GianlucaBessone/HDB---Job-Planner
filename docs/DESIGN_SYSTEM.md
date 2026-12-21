@@ -98,7 +98,7 @@ Las sombras de color (`shadow-primary/20`) no tienen efecto: los tokens de sombr
 Importá desde `@/components/ui`:
 
 ```tsx
-import { Button, Input, Select, Badge, Panel, Stat, Dialog, EmptyState, Tabs, Pagination, PageHeader, DataTable, FilterBar } from '@/components/ui';
+import { Button, Input, Select, Badge, Panel, Stat, Dialog, Drawer, EmptyState, Tabs, Pagination, PageHeader, DataTable, FilterBar, MenuAcciones } from '@/components/ui';
 ```
 
 ### 2.1 Button
@@ -237,6 +237,7 @@ const columnas: ColumnaTabla<Dataset>[] = [
 | `exportar` | Botón "Exportar": CSV con `;`, coma decimal y BOM (se abre bien en Excel), las columnas visibles y **todas** las filas filtradas en el orden en pantalla. Los textos que empiezan con `=`, `+`, `-` o `@` se escapan |
 | Estados | `cargando` (esqueleto sin datos, atenuado con datos), `error` + `onReintentar`, `vacio` (estado vacío propio; por defecto "Sin resultados") |
 | `altoMaximo` | Área con scroll y encabezado fijo. Dentro de un contenedor flex de alto fijo, `className="flex-1"` hace lo mismo ocupando el alto disponible |
+| `fija: 'fin'` (columna) | La columna queda fija a la derecha cuando la tabla no entra a lo ancho; solo entonces muestra su borde izquierdo. Para la columna de acciones, que no debe quedar fuera de la vista en una notebook. Usarla solo en la última columna |
 
 La lógica pura vive en `lib/tablas/` (`valores`, `agrupar`, `csv`, `seleccion`, `filtrar`) y tiene pruebas en `tests-unit/`.
 
@@ -268,6 +269,21 @@ Usá `IndicadorCabecera` en tableros y `Stat` en el resto de las vistas.
 
 Para eliminar algo con datos relacionados (un KPI con registros, un OKR con indicadores). Nombra el elemento y su código, lista lo que se afecta (`afectados`), explica qué pasa después (`consecuencia`), pide el **motivo** (queda en la auditoría) y, con `exigirCodigo`, que se escriba el código. El foco empieza en "Cancelar". Para borrar algo simple sigue valiendo `ConfirmDialogBase`.
 
+
+### 2.18 Acciones de fila: `MenuAcciones`
+
+Una fila muestra a lo sumo una acción directa (ícono `ghost` con `aria-label`, p. ej. Ejecutar) y el resto en el menú "⋯":
+
+```tsx
+<MenuAcciones etiqueta={`Acciones de ${d.codigo}`} acciones={[
+  { id: 'editar', etiqueta: 'Editar', icono: <Pencil />, onClick: () => editar(d) },
+  { id: 'eliminar', etiqueta: 'Eliminar', icono: <Trash2 />, peligro: true, onClick: () => eliminar(d) },
+]} />
+```
+
+- Las acciones con `peligro` van al final, en rojo y separadas. Las que el usuario no puede hacer **no se muestran** (no se deshabilitan sin explicación; si se deshabilita una, `ayuda` dice por qué).
+- Se dibuja en un portal con posición fija: no lo recorta el scroll de la tabla; se abre hacia arriba si no entra abajo. Escape, un clic afuera o un scroll lo cierran; las flechas recorren las opciones.
+
 ---
 
 ## 3. Patrones de interacción
@@ -277,6 +293,7 @@ Para eliminar algo con datos relacionados (un KPI con registros, un OKR con indi
 | Crear | Botón primario "Nuevo X" en el encabezado → diálogo o vista de formulario → toast de éxito → el nuevo elemento visible en la lista |
 | Editar | Acción de fila o clic en la fila → mismo formulario precargado |
 | Eliminar | Acción `danger-ghost` → `ConfirmDialog` que nombra el elemento → toast. Si tiene historia, `ConfirmarEliminacion` (motivo y código) |
+| Acciones de una fila | Una directa como ícono y las demás en `MenuAcciones`; las peligrosas al final del menú |
 | Buscar | Campo de búsqueda en el encabezado; filtra en vivo |
 | Filtrar | `FilterBar` sobre la tabla (o controles en `toolbar` del encabezado); chips de lo elegido y "Limpiar filtros" cuando hay alguno activo |
 | Navegar a detalle | Migas de pan actualizadas; "Volver" respeta el historial |

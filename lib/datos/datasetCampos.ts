@@ -12,6 +12,7 @@ export const CAMPOS_DATASET = {
     nombre: true,
     descripcion: true,
     responsableId: true,
+    categoriaId: true,
     estado: true,
     habilitado: true,
     modoConsulta: true,
@@ -33,6 +34,33 @@ export const CAMPOS_DATASET = {
     usuarioCreacionId: true,
 } satisfies Prisma.DatasetSelect;
 
+/**
+ * Fila del listado: sin la consulta ni la definición visual (pueden ser largas y el listado no las muestra).
+ * Para editar se pide el dataset completo.
+ */
+export const CAMPOS_DATASET_LISTADO = {
+    id: true,
+    codigoDataset: true,
+    nombre: true,
+    descripcion: true,
+    responsableId: true,
+    categoriaId: true,
+    estado: true,
+    habilitado: true,
+    modoConsulta: true,
+    tipoEjecucion: true,
+    frecuencia: true,
+    horaEjecucion: true,
+    zonaHoraria: true,
+    proximaEjecucion: true,
+    ultimaEjecucion: true,
+    timeoutSegundos: true,
+    limiteRegistros: true,
+    fallasConsecutivas: true,
+    fechaCreacion: true,
+    fechaModificacion: true,
+} satisfies Prisma.DatasetSelect;
+
 /** Lo que alcanza para mostrar un dataset vinculado (KPI, gráficos, tablero). */
 export const CAMPOS_DATASET_VINCULADO = {
     id: true,
@@ -43,7 +71,7 @@ export const CAMPOS_DATASET_VINCULADO = {
 } satisfies Prisma.DatasetSelect;
 
 const CAMPOS_AUDITORIA = [
-    'codigoDataset', 'nombre', 'descripcion', 'responsableId', 'estado', 'habilitado',
+    'codigoDataset', 'nombre', 'descripcion', 'responsableId', 'categoriaId', 'estado', 'habilitado',
     'modoConsulta', 'consultaSQL', 'definicionVisual', 'variables', 'tipoEjecucion',
     'frecuencia', 'horaEjecucion', 'zonaHoraria', 'proximaEjecucion', 'timeoutSegundos', 'limiteRegistros',
 ] as const;

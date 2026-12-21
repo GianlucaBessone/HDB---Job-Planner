@@ -1,8 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { ejecutarDataset, calcularProximaEjecucion } from '@/lib/datasetEngine';
+import { ejecutarDataset, calcularProximaEjecucion, marcarEjecucionesInterrumpidas } from '@/lib/datasetEngine';
+import { enviarAvisosDatasets } from '@/lib/datos/avisosDataset';
+import type { EventoAlerta } from '@/lib/datos/alertas';
 
 export const dynamic = 'force-dynamic';
+export const maxDuration = 300;
 
 /**
  * Endpoint para ejecución programada de datasets.
@@ -28,11 +31,15 @@ export async function GET(req: NextRequest) {
     try {
         const ahora = new Date();
 
+        // Ejecuciones que quedaron "en curso" porque el proceso se cortó.
+        const interrumpidas = await marcarEjecucionesInterrumpidas();
+
         // Buscar datasets programados cuya próxima ejecución ha pasado
         const datasetsPendientes = await prisma.dataset.findMany({
             where: {
                 tipoEjecucion: 'Programada',
                 habilitado: true,
+                eliminadoEn: null,
                 estado: { not: 'Inactivo' },
                 proximaEjecucion: { lte: ahora },
             },
@@ -43,6 +50,7 @@ export async function GET(req: NextRequest) {
                 frecuencia: true,
                 horaEjecucion: true,
                 zonaHoraria: true,
+                proximaEjecucion: true,
             },
         });
 
@@ -51,29 +59,30 @@ export async function GET(req: NextRequest) {
                 success: true,
                 message: 'No hay datasets pendientes de ejecución',
                 ejecutados: 0,
+                interrumpidas,
             });
         }
 
         const resultados: { id: string; codigo: string; estado: string; error?: string }[] = [];
+        // Los avisos de falla se juntan y se mandan al final: un aviso por persona aunque fallen varios.
+        const avisos: EventoAlerta[] = [];
 
         for (const ds of datasetsPendientes) {
-            // La próxima ejecución se fija antes de ejecutar: si la ejecución falla o
-            // tarda, la llamada siguiente del cron no vuelve a tomar este dataset.
+            // La próxima ejecución se fija antes de ejecutar, y solo si nadie la cambió desde que se leyó:
+            // si dos llamadas del cron coinciden, una sola toma el dataset.
             const proximaEjecucion = calcularProximaEjecucion(
                 ds.frecuencia || 'Diario',
                 ds.horaEjecucion,
                 ds.zonaHoraria
             );
-            await prisma.dataset.update({
-                where: { id: ds.id },
+            const tomado = await prisma.dataset.updateMany({
+                where: { id: ds.id, proximaEjecucion: ds.proximaEjecucion },
                 data: { proximaEjecucion },
             });
+            if (tomado.count === 0) continue;
 
             try {
-                await ejecutarDataset(ds.id, {
-                    preview: false,
-                    tipo: 'Programada',
-                });
+                await ejecutarDataset(ds.id, { origen: 'programada', avisos });
 
                 resultados.push({
                     id: ds.id,
@@ -96,12 +105,15 @@ export async function GET(req: NextRequest) {
 
         const exitosos = resultados.filter(r => r.estado === 'Exitosa').length;
         const errores = resultados.filter(r => r.estado === 'Error').length;
+        const enviados = await enviarAvisosDatasets(avisos);
 
         return NextResponse.json({
             success: true,
             message: `${exitosos} datasets ejecutados correctamente, ${errores} con errores`,
             ejecutados: exitosos,
             errores,
+            interrumpidas,
+            avisos: enviados,
             detalles: resultados,
         });
     } catch (error) {

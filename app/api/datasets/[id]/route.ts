@@ -1,124 +1,117 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
 import { exigirAcceso } from '@/lib/permisosServer';
 import { logAudit } from '@/lib/audit';
 import { validarSQL, calcularProximaEjecucion, construirSQLDesdeVisual, DefinicionVisual } from '@/lib/datasetEngine';
 import { CAMPOS_DATASET, datasetParaAuditoria } from '@/lib/datos/datasetCampos';
+import { datasetEdicionEsquema, mensajeZod } from '@/lib/datos/datasetEsquema';
+import { categoriaValida, suscribirResponsable } from '@/lib/datos/datasetsServidor';
 import { zonaValida } from '@/lib/datos/zonaHoraria';
 
 export const dynamic = 'force-dynamic';
 
-export async function GET(req: NextRequest, { params: paramsPromise }: { params: Promise<{ id: string }> }) {
-  const params = await paramsPromise;
+type Params = { params: Promise<{ id: string }> };
+
+/** Dataset completo (con la consulta), para editarlo o duplicarlo. */
+export async function GET(req: NextRequest, { params: paramsPromise }: Params) {
+    const params = await paramsPromise;
     const auth = await exigirAcceso(req, ['datasets.usar', 'datasets.gestionar']);
     if (auth instanceof NextResponse) return auth;
 
     try {
-        const dataset = await prisma.dataset.findUnique({
-            where: { id: params.id },
+        const dataset = await prisma.dataset.findFirst({
+            where: { id: params.id, eliminadoEn: null },
             select: {
                 ...CAMPOS_DATASET,
+                fallasConsecutivas: true,
+                categoria: { select: { id: true, nombre: true } },
                 responsable: { select: { id: true, nombreCompleto: true } },
-                kpisAsociados: {
-                    select: { id: true, codigoKpi: true, nombre: true, estadoCumplimiento: true },
-                },
-                graficosAsociados: {
-                    select: { id: true, codigoGrafico: true, nombre: true },
-                },
-                historico: {
-                    orderBy: { fechaEjecucion: 'desc' },
-                    take: 20,
-                },
+                kpisAsociados: { select: { id: true, codigoKpi: true, nombre: true, estadoCumplimiento: true } },
+                graficosAsociados: { select: { id: true, codigoGrafico: true, nombre: true } },
             },
         });
 
         if (!dataset) {
             return NextResponse.json({ error: 'Dataset no encontrado' }, { status: 404 });
         }
-
-        return NextResponse.json(dataset);
+        return NextResponse.json(dataset, { headers: { 'Cache-Control': 'private, no-store' } });
     } catch (error) {
         console.error('Error fetching dataset:', error);
         return NextResponse.json({ error: 'Error del servidor' }, { status: 500 });
     }
 }
 
-export async function PUT(req: NextRequest, { params: paramsPromise }: { params: Promise<{ id: string }> }) {
-  const params = await paramsPromise;
+export async function PUT(req: NextRequest, { params: paramsPromise }: Params) {
+    const params = await paramsPromise;
     const auth = await exigirAcceso(req, ['datasets.gestionar']);
     if (auth instanceof NextResponse) return auth;
 
     try {
-        const body = await req.json();
-        const existing = await prisma.dataset.findUnique({ where: { id: params.id }, select: CAMPOS_DATASET });
+        const parsed = datasetEdicionEsquema.safeParse(await req.json().catch(() => null));
+        if (!parsed.success) return NextResponse.json(mensajeZod(parsed.error), { status: 400 });
+        const body = parsed.data;
+
+        const existing = await prisma.dataset.findFirst({ where: { id: params.id, eliminadoEn: null }, select: CAMPOS_DATASET });
         if (!existing) {
             return NextResponse.json({ error: 'Dataset no encontrado' }, { status: 404 });
         }
+        if (body.categoriaId !== undefined && body.categoriaId !== existing.categoriaId && !(await categoriaValida(body.categoriaId))) {
+            return NextResponse.json({ error: 'La categoría elegida no existe o está desactivada' }, { status: 400 });
+        }
 
-        let consultaSQL = body.consultaSQL !== undefined ? body.consultaSQL : existing.consultaSQL;
-
-        // Compilar si está en modo visual
+        let consultaSQL = body.consultaSQL !== undefined ? (body.consultaSQL?.trim() ? body.consultaSQL : null) : existing.consultaSQL;
         const modoConsulta = body.modoConsulta ?? existing.modoConsulta;
         const definicionVisual = body.definicionVisual !== undefined ? body.definicionVisual : existing.definicionVisual;
 
         if (modoConsulta === 'Visual' && definicionVisual) {
             try {
-                if (definicionVisual.tablas?.length > 0 && definicionVisual.campos?.length > 0) {
-                    consultaSQL = construirSQLDesdeVisual(definicionVisual as DefinicionVisual);
-                }
+                const def = definicionVisual as unknown as DefinicionVisual;
+                if (def.tablas?.length > 0 && def.campos?.length > 0) consultaSQL = construirSQLDesdeVisual(def);
             } catch (err: any) {
-                return NextResponse.json({
-                    error: `Error al generar SQL visual: ${err.message}`,
-                }, { status: 400 });
+                return NextResponse.json({ error: `Error al generar SQL visual: ${err.message}` }, { status: 400 });
             }
         }
 
         const zonaHoraria = body.zonaHoraria ? zonaValida(body.zonaHoraria) : existing.zonaHoraria;
         const variables = body.variables !== undefined ? body.variables : existing.variables;
 
-        // Validar SQL si se proporciona
         if (consultaSQL) {
             const validacion = validarSQL(consultaSQL, variables as any, zonaHoraria);
             if (!validacion.valido) {
-                return NextResponse.json({
-                    error: 'SQL inválido',
-                    detalles: validacion.errores,
-                }, { status: 400 });
+                return NextResponse.json({ error: 'SQL inválido', detalles: validacion.errores }, { status: 400 });
             }
         }
 
-        // Calcular próxima ejecución si cambia la programación
-        let proximaEjecucion = existing.proximaEjecucion;
+        // La próxima ejecución se recalcula con la programación que queda.
         const tipoEjecucion = body.tipoEjecucion ?? existing.tipoEjecucion;
-        const frecuencia = body.frecuencia ?? existing.frecuencia;
-        const horaEjecucion = body.horaEjecucion ?? existing.horaEjecucion;
-
-        if (tipoEjecucion === 'Programada' && frecuencia) {
-            proximaEjecucion = calcularProximaEjecucion(frecuencia, horaEjecucion, zonaHoraria);
-        } else if (tipoEjecucion === 'Manual') {
-            proximaEjecucion = null;
-        }
+        const frecuencia = body.frecuencia !== undefined ? body.frecuencia : existing.frecuencia;
+        const horaEjecucion = body.horaEjecucion !== undefined ? body.horaEjecucion : existing.horaEjecucion;
+        const proximaEjecucion = tipoEjecucion === 'Programada' && frecuencia
+            ? calcularProximaEjecucion(frecuencia, horaEjecucion, zonaHoraria)
+            : null;
 
         const dataset = await prisma.dataset.update({
             where: { id: params.id },
             data: {
                 nombre: body.nombre ?? existing.nombre,
                 descripcion: body.descripcion !== undefined ? body.descripcion : existing.descripcion,
-                responsableId: body.responsableId !== undefined ? (body.responsableId || null) : existing.responsableId,
+                responsableId: body.responsableId !== undefined ? body.responsableId : existing.responsableId,
+                categoriaId: body.categoriaId !== undefined ? body.categoriaId : existing.categoriaId,
                 estado: body.estado ?? existing.estado,
-                habilitado: body.habilitado !== undefined ? body.habilitado : existing.habilitado,
-                modoConsulta: body.modoConsulta ?? existing.modoConsulta,
-                consultaSQL: consultaSQL,
-                definicionVisual: body.definicionVisual !== undefined ? body.definicionVisual : existing.definicionVisual,
-                variables: variables as any,
+                habilitado: body.habilitado ?? existing.habilitado,
+                modoConsulta,
+                consultaSQL,
+                definicionVisual: (definicionVisual ?? undefined) as any,
+                variables: (variables ?? []) as any,
                 tipoEjecucion,
                 cronExpresion: body.cronExpresion !== undefined ? body.cronExpresion : existing.cronExpresion,
                 frecuencia,
                 horaEjecucion,
                 zonaHoraria,
                 proximaEjecucion,
-                timeoutSegundos: body.timeoutSegundos !== undefined ? (Number(body.timeoutSegundos) || 30) : existing.timeoutSegundos,
-                limiteRegistros: body.limiteRegistros !== undefined ? (Number(body.limiteRegistros) || 10000) : existing.limiteRegistros,
+                timeoutSegundos: body.timeoutSegundos ?? existing.timeoutSegundos,
+                limiteRegistros: body.limiteRegistros ?? existing.limiteRegistros,
             },
             select: {
                 ...CAMPOS_DATASET,
@@ -126,8 +119,13 @@ export async function PUT(req: NextRequest, { params: paramsPromise }: { params:
             },
         });
 
+        if (dataset.responsableId !== existing.responsableId) {
+            await suscribirResponsable(dataset.id, dataset.responsableId, auth.userId);
+        }
+
         await logAudit({
             userId: auth.userId,
+            userName: auth.nombre,
             action: 'UPDATE',
             entity: 'DATASET',
             entityId: dataset.id,
@@ -138,48 +136,76 @@ export async function PUT(req: NextRequest, { params: paramsPromise }: { params:
         return NextResponse.json(dataset);
     } catch (error: any) {
         console.error('Error updating dataset:', error);
-        return NextResponse.json({ 
-            error: 'Error del servidor al actualizar dataset',
-            detalles: error?.message ? [error.message] : undefined,
-        }, { status: 500 });
+        return NextResponse.json({ error: 'Error del servidor al actualizar dataset' }, { status: 500 });
     }
 }
 
-export async function DELETE(req: NextRequest, { params: paramsPromise }: { params: Promise<{ id: string }> }) {
-  const params = await paramsPromise;
+const bajaEsquema = z.object({
+    motivo: z.string({ error: 'Escribí el motivo de la eliminación' }).trim().min(3, 'Escribí el motivo de la eliminación').max(1000),
+});
+
+/**
+ * Baja lógica: el dataset deja de verse y de ejecutarse, y su historial queda. Si lo usa un KPI o un
+ * gráfico no se elimina (respuesta 409 con la lista), para no dejar indicadores sin datos.
+ */
+export async function DELETE(req: NextRequest, { params: paramsPromise }: Params) {
+    const params = await paramsPromise;
     const auth = await exigirAcceso(req, ['datasets.gestionar']);
     if (auth instanceof NextResponse) return auth;
 
     try {
-        const existing = await prisma.dataset.findUnique({
-            where: { id: params.id },
-            select: { ...CAMPOS_DATASET, _count: { select: { kpisAsociados: true, graficosAsociados: true } } },
-        });
+        const parsed = bajaEsquema.safeParse(await req.json().catch(() => ({})));
+        if (!parsed.success) return NextResponse.json(mensajeZod(parsed.error), { status: 400 });
 
+        const existing = await prisma.dataset.findFirst({
+            where: { id: params.id, eliminadoEn: null },
+            select: {
+                ...CAMPOS_DATASET,
+                kpisAsociados: { select: { id: true, codigoKpi: true, nombre: true } },
+                graficosAsociados: { select: { id: true, codigoGrafico: true, nombre: true } },
+            },
+        });
         if (!existing) {
             return NextResponse.json({ error: 'Dataset no encontrado' }, { status: 404 });
         }
 
-        if (existing._count.kpisAsociados > 0 || existing._count.graficosAsociados > 0) {
-            // Soft delete: desactivar para proteger integridad referencial de KPIs y gráficos
-            await prisma.dataset.update({
-                where: { id: params.id },
-                data: { habilitado: false, estado: 'Inactivo' },
-            });
-            return NextResponse.json({ 
-                success: true, 
-                message: 'Dataset desactivado (tiene KPIs o Gráficos asociados vinculados)' 
-            });
+        const usos = [
+            ...existing.kpisAsociados.map((k) => ({ tipo: 'kpi' as const, id: k.id, codigo: k.codigoKpi, nombre: k.nombre })),
+            ...existing.graficosAsociados.map((g) => ({ tipo: 'grafico' as const, id: g.id, codigo: g.codigoGrafico, nombre: g.nombre })),
+        ];
+        if (usos.length > 0) {
+            return NextResponse.json(
+                {
+                    error: `No se puede eliminar: lo usan ${usos.length === 1 ? 'un indicador o gráfico' : `${usos.length} indicadores o gráficos`}. Quitalo de ahí o desactivá el dataset.`,
+                    usos,
+                },
+                { status: 409 }
+            );
         }
 
-        await prisma.dataset.delete({ where: { id: params.id } });
+        // Solo si nadie lo dio de baja mientras tanto.
+        const baja = await prisma.dataset.updateMany({
+            where: { id: params.id, eliminadoEn: null },
+            data: {
+                eliminadoEn: new Date(),
+                eliminadoPorId: auth.userId,
+                motivoEliminacion: parsed.data.motivo,
+                habilitado: false,
+                proximaEjecucion: null,
+            },
+        });
+        if (baja.count === 0) {
+            return NextResponse.json({ error: 'Dataset no encontrado' }, { status: 404 });
+        }
 
         await logAudit({
             userId: auth.userId,
+            userName: auth.nombre,
             action: 'DELETE',
             entity: 'DATASET',
             entityId: params.id,
             oldValue: datasetParaAuditoria(existing),
+            metadata: { motivo: parsed.data.motivo, bajaLogica: true },
         });
 
         return NextResponse.json({ success: true });

@@ -86,3 +86,31 @@ export function resolverVariables(
 
     return resultado;
 }
+
+/**
+ * Valores con que se resuelven las variables que usa una consulta (para el historial de ejecuciones).
+ * Solo las que aparecen en el texto; una variable sin valor queda fuera.
+ */
+export function valoresDeVariables(
+    sql: string,
+    variables?: VariableDefinicion[] | null,
+    opciones: OpcionesVariables = {}
+): Record<string, string> {
+    const usadas = new Set<string>();
+    const patron = /\{\{([^{}]+)\}\}/g;
+    let m: RegExpExecArray | null;
+    while ((m = patron.exec(sql ?? '')) !== null) usadas.add(m[1].trim().toUpperCase());
+    if (usadas.size === 0) return {};
+
+    const disponibles: Record<string, string> = { ...variablesDeFecha(opciones), ...variablesNumericas(opciones) };
+    if (Array.isArray(variables)) {
+        for (const v of variables) {
+            if (v?.nombre && v.valorDefecto !== undefined && v.valorDefecto !== null) disponibles[v.nombre] = String(v.valorDefecto);
+        }
+    }
+    const resultado: Record<string, string> = {};
+    for (const [nombre, valor] of Object.entries(disponibles)) {
+        if (usadas.has(nombre.toUpperCase())) resultado[nombre] = valor;
+    }
+    return resultado;
+}

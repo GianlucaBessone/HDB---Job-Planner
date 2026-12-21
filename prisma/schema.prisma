@@ -178,10 +178,11 @@ model Operator {
   documentPrints           DocumentPrint[]
 
   // OKR / KPI
-  okrsResponsable     Okr[]             @relation("OkrResponsable")
-  kpisResponsable     Kpi[]             @relation("KpiResponsableCarga")
-  datasetsResponsable Dataset[]         @relation("DatasetResponsable")
-  technicalReports    TechnicalReport[] @relation("ReportResponsable")
+  okrsResponsable      Okr[]                @relation("OkrResponsable")
+  kpisResponsable      Kpi[]                @relation("KpiResponsableCarga")
+  datasetsResponsable  Dataset[]            @relation("DatasetResponsable")
+  suscripcionesDataset DatasetSuscripcion[] @relation("DatasetSuscriptor")
+  technicalReports     TechnicalReport[]    @relation("ReportResponsable")
 
   technicalReportEvidences TechnicalReportEvidence[]
   technicalReportPersonnel TechnicalReportPersonnel[]
@@ -2061,14 +2062,16 @@ model DiccionarioCampo {
 }
 
 model Dataset {
-  id            String    @id @default(uuid())
-  codigoDataset String    @unique // DS-001
+  id            String            @id @default(uuid())
+  codigoDataset String            @unique // DS-001
   nombre        String
-  descripcion   String?   @db.Text
+  descripcion   String?           @db.Text
   responsableId String?
-  responsable   Operator? @relation("DatasetResponsable", fields: [responsableId], references: [id])
-  estado        String    @default("Activo") // Activo | Inactivo | Error
-  habilitado    Boolean   @default(true)
+  responsable   Operator?         @relation("DatasetResponsable", fields: [responsableId], references: [id])
+  estado        String            @default("Activo") // Activo | Inactivo | Error
+  habilitado    Boolean           @default(true)
+  categoriaId   String?
+  categoria     DatasetCategoria? @relation(fields: [categoriaId], references: [id], onDelete: SetNull)
 
   // Definición de la consulta
   modoConsulta     String  @default("SQL") // SQL | Visual
@@ -2093,38 +2096,92 @@ model Dataset {
   ultimoResultado Json?
   ultimoSchema    Json?
 
+  // Alertas de falla: se avisa al pasar de bien a mal y, si sigue fallando, una vez por día (lib/datos/alertas.ts)
+  fallasConsecutivas Int       @default(0)
+  alertaEnviadaEn    DateTime?
+
   // Trazabilidad
   fechaCreacion     DateTime @default(now())
   fechaModificacion DateTime @updatedAt
   usuarioCreacionId String?
 
+  // Baja lógica: el historial de ejecuciones no se borra nunca
+  eliminadoEn       DateTime?
+  eliminadoPorId    String?
+  motivoEliminacion String?   @db.Text
+
   historico         DatasetEjecucion[]
-  kpisAsociados     Kpi[]              @relation("KpiDataset")
-  graficosAsociados GraficoConfig[]    @relation("GraficoDataset")
+  suscripciones     DatasetSuscripcion[]
+  kpisAsociados     Kpi[]                @relation("KpiDataset")
+  graficosAsociados GraficoConfig[]      @relation("GraficoDataset")
 
   @@index([estado])
   @@index([responsableId])
   @@index([tipoEjecucion])
+  @@index([categoriaId])
+  @@index([eliminadoEn])
+}
+
+/// Categorías configurables de los datasets (Producción, Facturación…), con orden propio.
+model DatasetCategoria {
+  id        String   @id @default(uuid())
+  nombre    String   @unique
+  orden     Int      @default(0)
+  activa    Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  datasets      Dataset[]
+  suscripciones DatasetSuscripcion[]
+}
+
+/// Quién recibe el aviso cuando falla un dataset: de un dataset puntual o de una categoría entera (uno de los dos).
+model DatasetSuscripcion {
+  id                 String            @id @default(uuid())
+  operatorId         String
+  operator           Operator          @relation("DatasetSuscriptor", fields: [operatorId], references: [id], onDelete: Cascade)
+  datasetId          String?
+  dataset            Dataset?          @relation(fields: [datasetId], references: [id], onDelete: Cascade)
+  categoriaId        String?
+  categoria          DatasetCategoria? @relation(fields: [categoriaId], references: [id], onDelete: Cascade)
+  avisarRecuperacion Boolean           @default(false)
+  push               Boolean           @default(true)
+  creadoPorId        String?
+  createdAt          DateTime          @default(now())
+  updatedAt          DateTime          @updatedAt
+
+  @@unique([operatorId, datasetId])
+  @@unique([operatorId, categoriaId])
+  @@index([datasetId])
+  @@index([categoriaId])
 }
 
 model DatasetEjecucion {
-  id                String   @id @default(uuid())
+  id                String    @id @default(uuid())
   datasetId         String
-  dataset           Dataset  @relation(fields: [datasetId], references: [id], onDelete: Cascade)
-  fechaEjecucion    DateTime @default(now())
-  duracionMs        Int      @default(0)
-  cantidadRegistros Int      @default(0)
-  estado            String   @default("Exitosa") // Exitosa | Error | Timeout | Cancelada
-  mensajeError      String?  @db.Text
-  consultaEjecutada String?  @db.Text
+  dataset           Dataset   @relation(fields: [datasetId], references: [id], onDelete: Cascade)
+  fechaEjecucion    DateTime  @default(now())
+  duracionMs        Int       @default(0)
+  cantidadRegistros Int       @default(0)
+  estado            String    @default("Exitosa") // EnCurso | Exitosa | Error | Timeout | Interrumpida | Cancelada
+  mensajeError      String?   @db.Text
+  consultaEjecutada String?   @db.Text
   usuarioId         String?
-  tipo              String   @default("Manual") // Manual | Programada
+  usuarioNombre     String?
+  tipo              String    @default("Manual") // Manual | Programada (compatibilidad: el detalle está en origen)
+  origen            String    @default("manual") // manual | programada | kpi | grafico
+  kpiId             String?
+  fechaFin          DateTime?
+  variables         Json? // valores con que se resolvieron las variables {{…}}
+  errorCodigo       String? // SQLSTATE de Postgres (42703, 57014…) o código propio (SIN_CONSULTA, SQL_INVALIDO…)
+  errorDetalle      Json? // mensaje técnico, posición, sugerencia
 
   createdAt DateTime @default(now())
 
   @@index([datasetId])
   @@index([fechaEjecucion])
   @@index([estado])
+  @@index([datasetId, fechaEjecucion])
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════

@@ -5,9 +5,9 @@ import {
     testearSQL,
     construirSQLDesdeVisual,
     consultaMuestraTabla,
-    ErrorConsultaDataset,
     DefinicionVisual,
 } from '@/lib/datasetEngine';
+import { respuestaErrorDataset } from '@/lib/datos/apiDatasets';
 
 export const dynamic = 'force-dynamic';
 
@@ -47,13 +47,7 @@ export async function POST(req: NextRequest) {
 
         const resultado = await testearSQL(queryToExecute, { limite, variables: variables as any, zonaHoraria });
         return NextResponse.json(resultado);
-    } catch (error: any) {
-        if (error instanceof ErrorConsultaDataset) {
-            return NextResponse.json({ error: error.errores.join(' '), detalles: error.errores }, { status: 400 });
-        }
-        console.error('Error test dataset:', error);
-        return NextResponse.json({
-            error: error.message || 'Error al ejecutar la consulta de prueba',
-        }, { status: 500 });
+    } catch (error) {
+        return respuestaErrorDataset(error, 'Error al ejecutar la consulta de prueba', 'Error test dataset');
     }
 }

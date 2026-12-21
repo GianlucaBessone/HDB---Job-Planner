@@ -1,7 +1,10 @@
 import { prisma } from './prisma';
 import { analizarSQL, aplicarLimite } from './datos/analizarSQL';
 import { construirSQLDesdeVisual, type DefinicionVisual } from './datos/consultaVisual';
-import { resolverVariables, type VariableDefinicion } from './datos/variables';
+import { resolverVariables, valoresDeVariables, type VariableDefinicion } from './datos/variables';
+import { CODIGOS_PROPIOS, interpretarErrorSQL, type ErrorEjecucion } from './datos/erroresSQL';
+import { limiteRecordatorio, tipoAvisoFalla, type EventoAlerta } from './datos/alertas';
+import { enviarAvisosDatasets } from './datos/avisosDataset';
 import { calcularProximaEjecucion } from './datos/programacion';
 import { motivoTablaProtegida, esColumnaProtegida } from './datos/protegidos';
 
@@ -83,17 +86,6 @@ async function ejecutarSoloLectura(sql: string, timeoutMs: number): Promise<Reco
     );
 }
 
-/** Mensaje de PostgreSQL sin el envoltorio de Prisma. */
-function mensajeDeError(err: any): string {
-    const texto: string = err?.message || 'Error desconocido al ejecutar la consulta';
-    const m = texto.match(/Message: `([\s\S]*?)`/);
-    return (m ? m[1] : texto).trim();
-}
-
-function esTimeout(mensaje: string): boolean {
-    return /statement timeout|canceling statement|timed out|timeout/i.test(mensaje);
-}
-
 function armarResultado(datos: Record<string, any>[], duracionMs: number, sql: string): ResultadoDataset {
     const schema = datos.length > 0
         ? Object.keys(datos[0]).map(key => {
@@ -135,9 +127,9 @@ export async function testearSQL(
     let datos: Record<string, any>[];
     try {
         datos = await ejecutarSoloLectura(sqlEjecutar, TIMEOUT_PRUEBA_MS);
-    } catch (err: any) {
-        const mensaje = mensajeDeError(err);
-        throw new Error(esTimeout(mensaje) ? `La consulta superó el tiempo máximo de prueba (${TIMEOUT_PRUEBA_MS / 1000} s).` : mensaje);
+    } catch (err) {
+        const e = interpretarErrorSQL(err, TIMEOUT_PRUEBA_MS / 1000);
+        throw new ErrorEjecucionDataset(e.mensaje, { ejecucionId: null, codigo: e.codigo, sugerencia: e.sugerencia });
     }
     return armarResultado(datos, Date.now() - inicio, sqlEjecutar);
 }
@@ -166,19 +158,66 @@ export async function consultaMuestraTabla(nombreTabla: string, limite = 5): Pro
 
 // ── Ejecutar Dataset ──────────────────────────────────────────────────────
 
-export async function ejecutarDataset(
-    datasetId: string,
-    opciones?: {
-        preview?: boolean;       // Si true, trae 10 filas y no registra la ejecución
-        usuarioId?: string;
-        tipo?: 'Manual' | 'Programada';
+export type OrigenEjecucion = 'manual' | 'programada' | 'kpi' | 'grafico';
+
+export const ORIGENES_EJECUCION: readonly OrigenEjecucion[] = ['manual', 'programada', 'kpi', 'grafico'];
+
+/** La ejecución quedó registrada con error: trae el mensaje en lenguaje llano y el id para ver el detalle. */
+export class ErrorEjecucionDataset extends Error {
+    ejecucionId: string | null;
+    codigo: string;
+    sugerencia?: string;
+    constructor(mensaje: string, datos: { ejecucionId: string | null; codigo: string; sugerencia?: string }) {
+        super(mensaje);
+        this.name = 'ErrorEjecucionDataset';
+        this.ejecucionId = datos.ejecucionId;
+        this.codigo = datos.codigo;
+        this.sugerencia = datos.sugerencia;
     }
-): Promise<ResultadoDataset> {
+}
+
+export interface OpcionesEjecucion {
+    /** Trae 10 filas y no registra nada (vista previa). */
+    preview?: boolean;
+    usuarioId?: string | null;
+    usuarioNombre?: string | null;
+    origen?: OrigenEjecucion;
+    /** KPI que pidió la ejecución (origen kpi). */
+    kpiId?: string | null;
+    /** @deprecated usar `origen`. */
+    tipo?: 'Manual' | 'Programada';
+    /**
+     * Si se pasa, los avisos de falla se juntan acá en lugar de mandarse (el cron los manda todos juntos al final).
+     * Si no, se mandan enseguida, sin avisar a quien ejecutó.
+     */
+    avisos?: EventoAlerta[];
+}
+
+/** Ejecuciones que quedaron "en curso" más del doble de su tiempo límite (el proceso se cortó): pasan a Interrumpida. */
+export async function marcarEjecucionesInterrumpidas(): Promise<number> {
+    return prisma.$executeRaw`
+        UPDATE "DatasetEjecucion" e
+        SET "estado" = 'Interrumpida',
+            "fechaFin" = NOW(),
+            "errorCodigo" = ${CODIGOS_PROPIOS.INTERRUMPIDA},
+            "mensajeError" = 'La ejecución se cortó antes de terminar (el proceso se reinició o superó el tiempo del servidor).'
+        FROM "Dataset" d
+        WHERE e."datasetId" = d."id"
+          AND e."estado" = 'EnCurso'
+          AND e."fechaEjecucion" < NOW() - make_interval(secs => LEAST(GREATEST(d."timeoutSegundos", 1), ${TIMEOUT_MAXIMO_S}) * 2 + 60)
+    `;
+}
+
+export async function ejecutarDataset(datasetId: string, opciones: OpcionesEjecucion = {}): Promise<ResultadoDataset> {
     const dataset = await prisma.dataset.findUnique({
         where: { id: datasetId },
         select: {
             id: true,
+            codigoDataset: true,
+            nombre: true,
+            categoriaId: true,
             estado: true,
+            eliminadoEn: true,
             modoConsulta: true,
             consultaSQL: true,
             definicionVisual: true,
@@ -189,107 +228,198 @@ export async function ejecutarDataset(
         },
     });
 
-    if (!dataset) {
+    if (!dataset || dataset.eliminadoEn) {
         throw new Error('Dataset no encontrado');
     }
 
-    const registrar = !opciones?.preview;
-    const registrarEjecucion = async (datos: {
-        estado: string;
-        duracionMs: number;
-        cantidadRegistros: number;
-        mensajeError: string | null;
-        consultaEjecutada: string | null;
-    }) => {
-        await prisma.datasetEjecucion.create({
+    const variables = (dataset.variables as unknown as VariableDefinicion[]) || [];
+    const timeoutS = Math.min(Math.max(1, dataset.timeoutSegundos || 30), TIMEOUT_MAXIMO_S);
+
+    // Vista previa: no deja rastro en el historial ni toca el estado del dataset.
+    if (opciones.preview) {
+        const sql = prepararConsulta(consultaBase(dataset), { variables, zonaHoraria: dataset.zonaHoraria, limite: LIMITE_PRUEBA });
+        const inicio = Date.now();
+        try {
+            return armarResultado(await ejecutarSoloLectura(sql, timeoutS * 1000), Date.now() - inicio, sql);
+        } catch (err) {
+            const e = interpretarErrorSQL(err, timeoutS);
+            throw new ErrorEjecucionDataset(e.mensaje, { ejecucionId: null, codigo: e.codigo, sugerencia: e.sugerencia });
+        }
+    }
+
+    const origen: OrigenEjecucion = opciones.origen ?? (opciones.tipo === 'Programada' ? 'programada' : 'manual');
+    let usuarioNombre = opciones.usuarioNombre ?? null;
+    if (opciones.usuarioId && !usuarioNombre) {
+        const op = await prisma.operator.findUnique({ where: { id: opciones.usuarioId }, select: { nombreCompleto: true } });
+        usuarioNombre = op?.nombreCompleto ?? null;
+    }
+
+    // La fila se crea al empezar: si el proceso se corta, queda "en curso" y el cron la marca interrumpida.
+    const inicio = new Date();
+    const ejecucion = await prisma.datasetEjecucion.create({
+        data: {
+            datasetId,
+            fechaEjecucion: inicio,
+            estado: 'EnCurso',
+            origen,
+            tipo: origen === 'programada' ? 'Programada' : 'Manual',
+            usuarioId: opciones.usuarioId || null,
+            usuarioNombre,
+            kpiId: opciones.kpiId || null,
+        },
+        select: { id: true },
+    });
+
+    const fallar = async (e: ErrorEjecucion, extra: { consultaEjecutada?: string | null; variables?: Record<string, string>; errores?: string[] }) => {
+        const fin = new Date();
+        await prisma.datasetEjecucion.update({
+            where: { id: ejecucion.id },
             data: {
-                datasetId,
-                ...datos,
-                usuarioId: opciones?.usuarioId || null,
-                tipo: opciones?.tipo || 'Manual',
+                estado: e.esTimeout ? 'Timeout' : 'Error',
+                fechaFin: fin,
+                duracionMs: fin.getTime() - inicio.getTime(),
+                cantidadRegistros: 0,
+                mensajeError: e.mensaje,
+                consultaEjecutada: extra.consultaEjecutada ?? null,
+                variables: extra.variables && Object.keys(extra.variables).length > 0 ? extra.variables : undefined,
+                errorCodigo: e.codigo,
+                errorDetalle: { tecnico: e.tecnico, sugerencia: e.sugerencia ?? null, errores: extra.errores ?? null },
             },
         });
+        await registrarFalla(dataset, ejecucion.id, e.mensaje, fin, opciones);
+        throw new ErrorEjecucionDataset(e.mensaje, { ejecucionId: ejecucion.id, codigo: e.codigo, sugerencia: e.sugerencia });
     };
-    const estadoTrasError = dataset.estado === 'Inactivo' ? 'Inactivo' : 'Error';
 
     // 1. Preparar la consulta. Si no se puede ejecutar, queda registrado igual.
+    let base: string;
+    try {
+        base = consultaBase(dataset);
+    } catch (err: any) {
+        const codigo = err instanceof ErrorConsultaDataset ? CODIGOS_PROPIOS.SIN_CONSULTA : CODIGOS_PROPIOS.VISUAL_INVALIDA;
+        const mensaje = err instanceof ErrorConsultaDataset ? err.errores.join(' ') : `La consulta visual no se pudo armar: ${err?.message ?? err}`;
+        return fallar({ codigo, mensaje, tecnico: String(err?.message ?? err), esTimeout: false }, {});
+    }
+    const valores = valoresDeVariables(base, variables, { zonaHoraria: dataset.zonaHoraria });
+
     let sql: string;
     try {
-        let base: string;
-        if (dataset.modoConsulta === 'Visual' && dataset.definicionVisual) {
-            base = construirSQLDesdeVisual(dataset.definicionVisual as unknown as DefinicionVisual);
-        } else if (dataset.consultaSQL) {
-            base = dataset.consultaSQL;
-        } else {
-            throw new ErrorConsultaDataset(['El dataset no tiene una consulta definida.']);
-        }
-        sql = prepararConsulta(base, {
-            variables: (dataset.variables as unknown as VariableDefinicion[]) || [],
-            zonaHoraria: dataset.zonaHoraria,
-            limite: opciones?.preview ? LIMITE_PRUEBA : (dataset.limiteRegistros || 10_000),
-        });
+        sql = prepararConsulta(base, { variables, zonaHoraria: dataset.zonaHoraria, limite: dataset.limiteRegistros || 10_000 });
     } catch (err: any) {
-        if (registrar) {
-            await registrarEjecucion({
-                estado: 'Error',
-                duracionMs: 0,
-                cantidadRegistros: 0,
-                mensajeError: err.message || 'No se pudo preparar la consulta',
-                consultaEjecutada: null,
-            });
-            await prisma.dataset.update({
-                where: { id: datasetId },
-                data: { ultimaEjecucion: new Date(), estado: estadoTrasError },
-            });
-        }
-        throw err;
+        const errores: string[] = err instanceof ErrorConsultaDataset ? err.errores : [String(err?.message ?? err)];
+        return fallar(
+            { codigo: CODIGOS_PROPIOS.SQL_INVALIDO, mensaje: errores.join(' '), tecnico: errores.join('\n'), esTimeout: false },
+            { consultaEjecutada: resolverVariables(base, variables, { zonaHoraria: dataset.zonaHoraria }), variables: valores, errores }
+        );
     }
 
     // 2. Ejecutar en solo lectura con el límite de tiempo del dataset.
-    const timeoutMs = Math.min(Math.max(1, dataset.timeoutSegundos || 30), TIMEOUT_MAXIMO_S) * 1000;
-    const inicio = Date.now();
-    let datos: Record<string, any>[] = [];
-    let error: string | null = null;
-    let estado = 'Exitosa';
-
+    let datos: Record<string, any>[];
     try {
-        datos = await ejecutarSoloLectura(sql, timeoutMs);
-    } catch (err: any) {
-        error = mensajeDeError(err);
-        estado = esTimeout(error) ? 'Timeout' : 'Error';
-        if (estado === 'Timeout') error = `La consulta superó el tiempo máximo (${timeoutMs / 1000} s). ${error}`;
+        datos = await ejecutarSoloLectura(sql, timeoutS * 1000);
+    } catch (err) {
+        return fallar(interpretarErrorSQL(err, timeoutS), { consultaEjecutada: sql, variables: valores });
     }
 
-    const resultado = armarResultado(datos, Date.now() - inicio, sql);
-
-    // 3. Registrar la ejecución (salvo vista previa).
-    if (registrar) {
-        await registrarEjecucion({
-            estado,
+    // 3. Registrar el resultado.
+    const fin = new Date();
+    const resultado = armarResultado(datos, fin.getTime() - inicio.getTime(), sql);
+    await prisma.datasetEjecucion.update({
+        where: { id: ejecucion.id },
+        data: {
+            estado: 'Exitosa',
+            fechaFin: fin,
             duracionMs: resultado.duracionMs,
             cantidadRegistros: resultado.cantidadRegistros,
-            mensajeError: error,
             consultaEjecutada: sql,
-        });
-
-        await prisma.dataset.update({
-            where: { id: datasetId },
-            data: estado === 'Exitosa'
-                ? {
-                    ultimoResultado: resultado.datos as any,
-                    ultimoSchema: resultado.schema as any,
-                    ultimaEjecucion: new Date(),
-                    estado: dataset.estado === 'Error' ? 'Activo' : dataset.estado,
-                }
-                : { ultimaEjecucion: new Date(), estado: estadoTrasError },
-        });
-    }
-
-    if (estado !== 'Exitosa') {
-        throw new Error(error || 'Error al ejecutar el dataset');
-    }
-
+            variables: Object.keys(valores).length > 0 ? valores : undefined,
+        },
+    });
+    await registrarExito(dataset, ejecucion.id, resultado, fin, opciones);
     return resultado;
+}
+
+function consultaBase(dataset: { modoConsulta: string; consultaSQL: string | null; definicionVisual: unknown }): string {
+    if (dataset.modoConsulta === 'Visual' && dataset.definicionVisual) {
+        return construirSQLDesdeVisual(dataset.definicionVisual as unknown as DefinicionVisual);
+    }
+    if (dataset.consultaSQL?.trim()) return dataset.consultaSQL;
+    throw new ErrorConsultaDataset(['El dataset no tiene una consulta definida.']);
+}
+
+type DatasetAviso = { id: string; codigoDataset: string; nombre: string; categoriaId: string | null; estado: string };
+
+async function despacharAvisos(evento: EventoAlerta, opciones: OpcionesEjecucion) {
+    if (opciones.avisos) {
+        opciones.avisos.push(evento);
+        return;
+    }
+    await enviarAvisosDatasets([evento], { excluir: opciones.usuarioId ? [opciones.usuarioId] : [] });
+}
+
+/**
+ * Falla: suma una falla consecutiva y, si corresponde, avisa. El aviso se "toma" con una actualización
+ * condicional sobre alertaEnviadaEn, así dos ejecuciones simultáneas no avisan dos veces.
+ */
+async function registrarFalla(dataset: DatasetAviso, ejecucionId: string, mensaje: string, ahora: Date, opciones: OpcionesEjecucion) {
+    try {
+        const actualizado = await prisma.dataset.update({
+            where: { id: dataset.id },
+            data: {
+                ultimaEjecucion: ahora,
+                estado: dataset.estado === 'Inactivo' ? 'Inactivo' : 'Error',
+                fallasConsecutivas: { increment: 1 },
+            },
+            select: { fallasConsecutivas: true },
+        });
+        const tomado = await prisma.dataset.updateMany({
+            where: { id: dataset.id, OR: [{ alertaEnviadaEn: null }, { alertaEnviadaEn: { lte: limiteRecordatorio(ahora) } }] },
+            data: { alertaEnviadaEn: ahora },
+        });
+        if (tomado.count === 0) return;
+        await despacharAvisos({
+            tipo: tipoAvisoFalla(actualizado.fallasConsecutivas),
+            datasetId: dataset.id,
+            codigoDataset: dataset.codigoDataset,
+            nombre: dataset.nombre,
+            categoriaId: dataset.categoriaId,
+            ejecucionId,
+            mensaje,
+            fallasConsecutivas: actualizado.fallasConsecutivas,
+        }, opciones);
+    } catch (e) {
+        console.error('[DATASETS] no se pudo registrar la falla de', dataset.codigoDataset, e);
+    }
+}
+
+/** Éxito: guarda el resultado, pone en cero las fallas y, si se había avisado la falla, avisa que se recuperó. */
+async function registrarExito(dataset: DatasetAviso, ejecucionId: string, resultado: ResultadoDataset, ahora: Date, opciones: OpcionesEjecucion) {
+    const recuperado = await prisma.dataset.updateMany({
+        where: { id: dataset.id, alertaEnviadaEn: { not: null } },
+        data: { alertaEnviadaEn: null },
+    });
+    await prisma.dataset.update({
+        where: { id: dataset.id },
+        data: {
+            ultimoResultado: resultado.datos as any,
+            ultimoSchema: resultado.schema as any,
+            ultimaEjecucion: ahora,
+            estado: dataset.estado === 'Error' ? 'Activo' : dataset.estado,
+            fallasConsecutivas: 0,
+        },
+    });
+    if (recuperado.count === 0) return;
+    try {
+        await despacharAvisos({
+            tipo: 'recuperacion',
+            datasetId: dataset.id,
+            codigoDataset: dataset.codigoDataset,
+            nombre: dataset.nombre,
+            categoriaId: dataset.categoriaId,
+            ejecucionId,
+        }, opciones);
+    } catch (e) {
+        console.error('[DATASETS] no se pudo avisar la recuperación de', dataset.codigoDataset, e);
+    }
 }
 
 // ── Extraer valor para KPI ────────────────────────────────────────────────
