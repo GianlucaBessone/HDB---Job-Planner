@@ -18,6 +18,7 @@ npx prisma generate
 npx prisma db push
 npm run dev        # http://localhost:3333
 npx tsc --noEmit
+npm run test:unit  # pruebas unitarias de lógica pura (tests-unit/, node --test, sin base)
 npm run lint
 ```
 
