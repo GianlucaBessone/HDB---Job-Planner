@@ -4,7 +4,8 @@
  * Editor de un dataset en página propia (`/datasets/nuevo`, `/datasets/[id]`).
  *
  * - **Consulta**: panel de datos (tablas, columnas y variables del diccionario) | editor SQL con validación en vivo
- *   y autocompletado (o el constructor visual) y el resultado de la prueba | propiedades del dataset.
+ *   y autocompletado, o el constructor visual por pasos (`visual/`), y el resultado de la prueba | propiedades del
+ *   dataset o, en modo visual, del elemento elegido.
  * - **Programación**: cuándo se ejecuta solo (`EditorProgramacion`).
  *
  * Ctrl+Enter prueba, Ctrl+S guarda. Con cambios sin guardar, salir pide confirmación. Quien solo tiene
@@ -13,16 +14,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { usePathname, useRouter } from 'next/navigation';
-import { AlertTriangle, ArrowLeft, CalendarClock, CheckCircle2, Code2, Database, PanelLeftClose, PanelLeftOpen, Play, Save, Workflow } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, CalendarClock, CheckCircle2, Code2, Copy, Database, PanelLeftClose, PanelLeftOpen, Play, Save, Workflow } from 'lucide-react';
 import ModuleHeader from '@/components/ModuleHeader';
-import { Button, ErrorState, Field, Input, LoadingState, Select, SegmentedControl, Spinner, Switch, Textarea, useConfirmar } from '@/components/ui';
+import { Badge, Button, Drawer, ErrorState, Field, Input, LoadingState, Select, SegmentedControl, Spinner, Switch, Textarea, useConfirmar } from '@/components/ui';
 import PersonaSelect from '@/components/ui/PersonaSelect';
 import { showToast } from '@/components/Toast';
 import { cn } from '@/lib/cn';
 import { useAcceso } from '@/lib/store/useAccessStore';
 import { useHistoryStore } from '@/lib/store/useHistoryStore';
 import { tomarBorradorDataset, type BorradorDataset } from '@/lib/datos/borradorDataset';
-import { construirSQLDesdeVisual, type DefinicionVisual } from '@/lib/datos/consultaVisual';
+import { aliasesDe, aVersion2, compilarVisual, definicionVacia, type DefinicionVisualV2 } from '@/lib/datos/compilador';
+import { agregarColumnas, agregarUnion, conTablaPrincipal } from '@/lib/datos/edicionVisual';
 import { describirProgramacion, errorProgramacion, programacionDeDataset, proximaEjecucion, type Programacion } from '@/lib/datos/programacion';
 import { tipoLegible } from '@/lib/datos/diccionarioSQL';
 import type { ProblemaSQL, RevisionSQL } from '@/lib/datos/validarEditor';
@@ -33,7 +35,9 @@ import type { EditorSQLHandle, TablaEsquema } from './EditorSQL';
 import EditorProgramacion, { type ValorProgramacion } from './EditorProgramacion';
 import PanelDatos, { VARIABLES_SISTEMA, type TablaDatos } from './PanelDatos';
 import Resultados, { type ErrorPrueba, type ResultadoPrueba } from './Resultados';
-import VisualBuilder from '../VisualBuilder';
+import EditorVisual from './visual/EditorVisual';
+import PropiedadesElemento from './visual/PropiedadesElemento';
+import { campoVisual, refDe, type Seleccion, type TablaVisual } from './visual/tipos';
 
 // CodeMirror solo en el navegador (y en su propio fragmento: no carga en el listado).
 const EditorSQL = dynamic(() => import('./EditorSQL'), {
@@ -51,7 +55,7 @@ interface Formulario {
     habilitado: boolean;
     modoConsulta: 'SQL' | 'Visual';
     consultaSQL: string;
-    definicionVisual: any;
+    definicionVisual: DefinicionVisualV2;
     variables: VariableDefinicion[];
     timeoutSegundos: number;
     limiteRegistros: number;
@@ -68,7 +72,8 @@ interface Meta {
     graficos: number;
 }
 
-const VISUAL_VACIA = { tablas: [], relaciones: [], campos: [], filtros: [], agrupaciones: [], ordenamiento: [] };
+// Una sola definición vacía: así un dataset nuevo sin tocar no cuenta como cambio sin guardar.
+const VISUAL_VACIA = definicionVacia();
 
 function formularioDesde(d: any | null): Formulario {
     return {
@@ -79,7 +84,8 @@ function formularioDesde(d: any | null): Formulario {
         habilitado: d?.habilitado !== false,
         modoConsulta: d?.modoConsulta === 'Visual' ? 'Visual' : 'SQL',
         consultaSQL: d?.consultaSQL ?? '',
-        definicionVisual: d?.definicionVisual ?? VISUAL_VACIA,
+        // Las definiciones del constructor anterior (versión 1) se convierten al abrirlas.
+        definicionVisual: d?.definicionVisual ? aVersion2(d.definicionVisual) : VISUAL_VACIA,
         variables: Array.isArray(d?.variables) ? d.variables : [],
         timeoutSegundos: d?.timeoutSegundos ?? 30,
         limiteRegistros: d?.limiteRegistros ?? 10000,
@@ -90,6 +96,18 @@ function formularioDesde(d: any | null): Formulario {
 }
 
 const huella = (f: Formulario) => JSON.stringify(f);
+
+function useMedia(consulta: string): boolean {
+    const [coincide, setCoincide] = useState(false);
+    useEffect(() => {
+        const mq = window.matchMedia(consulta);
+        const alCambiar = () => setCoincide(mq.matches);
+        alCambiar();
+        mq.addEventListener('change', alCambiar);
+        return () => mq.removeEventListener('change', alCambiar);
+    }, [consulta]);
+    return coincide;
+}
 
 interface Props {
     /** Editar un dataset existente. Sin id, es uno nuevo. */
@@ -118,6 +136,10 @@ export default function EditorDataset({ datasetId }: Props) {
     const [pestana, setPestana] = useState<Pestana>('consulta');
     const [guardando, setGuardando] = useState(false);
     const [panelDatos, setPanelDatos] = useState(true);
+    const [seleccion, setSeleccion] = useState<Seleccion>(null);
+    const [verSQL, setVerSQL] = useState(false);
+    const anchoXL = useMedia('(min-width: 1280px)');
+    const esMovil = useMedia('(max-width: 639px)');
 
     const [categorias, setCategorias] = useState<CategoriaDataset[]>([]);
     const [operadores, setOperadores] = useState<Operador[]>([]);
@@ -133,7 +155,9 @@ export default function EditorDataset({ datasetId }: Props) {
     const [limitePrueba, setLimitePrueba] = useState(10);
 
     const editor = useRef<EditorSQLHandle>(null);
-    const sucio = !cargando && !errorCarga && huella(form) !== original;
+    // En un dataset nuevo, elegir el modo (SQL o visual) todavía no es un cambio que se pierda.
+    const sucio = !cargando && !errorCarga && huella(form) !== original
+        && (meta !== null || huella({ ...form, modoConsulta: 'SQL' }) !== original);
     const cambiar = useCallback(<K extends keyof Formulario>(campo: K, valor: Formulario[K]) => setForm(f => ({ ...f, [campo]: valor })), []);
 
     // ── Carga ──────────────────────────────────────────────────────────────
@@ -221,16 +245,31 @@ export default function EditorDataset({ datasetId }: Props) {
             clave: c.esClavePrimaria ? 'PK' : c.esClaveForanea ? 'FK' : null,
         })),
     })), [diccionario]);
+    const tablasVisual: TablaVisual[] = useMemo(() => diccionario.map(t => ({
+        nombreTabla: t.nombreTabla,
+        descripcion: t.descripcion ?? null,
+        cantidadRegistros: t.cantidadRegistros ?? null,
+        campos: (t.campos ?? []).map((c: any) => campoVisual(c, tipoLegible(c.tipoDato).texto)),
+    })), [diccionario]);
     const esquema: TablaEsquema[] = useMemo(() => tablasDatos.map(t => ({ nombreTabla: t.nombreTabla, campos: t.campos })), [tablasDatos]);
     const nombresVariables = useMemo(
         () => [...VARIABLES_SISTEMA.map(v => v.nombre), ...form.variables.filter(v => v.tipo === 'personalizada' && v.nombre).map(v => v.nombre)],
         [form.variables]
     );
 
-    // ── Validación en vivo (solo SQL) ──────────────────────────────────────
+    // ── Consulta visual compilada ──────────────────────────────────────────
+    const visual = form.modoConsulta === 'Visual';
+    const compilado = useMemo(
+        () => (visual ? compilarVisual(form.definicionVisual, { zonaHoraria: form.zonaHoraria }) : null),
+        [visual, form.definicionVisual, form.zonaHoraria]
+    );
+    const cambiarDefinicion = useCallback((d: DefinicionVisualV2) => setForm(f => ({ ...f, definicionVisual: d })), []);
+
+    // ── Validación en vivo (el SQL escrito o el que arma el constructor) ──
+    const textoValidar = visual ? compilado?.sql ?? '' : form.consultaSQL;
     useEffect(() => {
-        if (cargando || form.modoConsulta !== 'SQL') return;
-        const texto = form.consultaSQL;
+        if (cargando) return;
+        const texto = textoValidar;
         if (!texto.trim()) { setRevision(null); return; }
         const control = new AbortController();
         const espera = setTimeout(async () => {
@@ -247,18 +286,19 @@ export default function EditorDataset({ datasetId }: Props) {
             finally { if (!control.signal.aborted) setValidando(false); }
         }, 500);
         return () => { clearTimeout(espera); control.abort(); };
-    }, [form.consultaSQL, form.variables, form.zonaHoraria, form.modoConsulta, cargando]);
+    }, [textoValidar, form.variables, form.zonaHoraria, cargando]);
 
     // Las marcas solo valen para el texto que se revisó (si se siguió escribiendo, se esperan las nuevas).
-    const revisionActual = revision && revision.texto === form.consultaSQL ? revision.resultado : null;
+    const revisionActual = revision && revision.texto === textoValidar ? revision.resultado : null;
     const problemas: ProblemaSQL[] = revisionActual?.problemas ?? [];
+    // En modo visual, lo que le falta a la definición va primero (las posiciones del SQL no se marcan: no se ve).
+    const pendientes = compilado?.problemas ?? [];
 
     // ── Probar ─────────────────────────────────────────────────────────────
     const probar = useCallback(async (opciones: { muestraTabla?: string; limite?: number } = {}) => {
-        const visual = form.modoConsulta === 'Visual';
         if (!opciones.muestraTabla) {
             if (!visual && !form.consultaSQL.trim()) { showToast('Escribí una consulta para probarla', 'info'); return; }
-            if (visual && !(form.definicionVisual?.campos?.length > 0)) { showToast('Elegí al menos un campo en el constructor', 'info'); return; }
+            if (visual && compilado && !compilado.sql) { showToast(compilado.problemas[0] ?? 'Completá la consulta', 'info'); return; }
         }
         setPestana('consulta');
         setProbando(true);
@@ -291,21 +331,21 @@ export default function EditorDataset({ datasetId }: Props) {
         } finally {
             setProbando(false);
         }
-    }, [form, limitePrueba]);
+    }, [form, limitePrueba, visual, compilado]);
 
     // ── Guardar ────────────────────────────────────────────────────────────
     const errorProg = form.programacion ? errorProgramacion(form.programacion) : null;
     const motivoNoGuardar = useMemo(() => {
         if (!form.nombre.trim()) return 'Falta el nombre del dataset';
         if (form.modoConsulta === 'SQL' && !form.consultaSQL.trim()) return 'Falta la consulta';
-        if (form.modoConsulta === 'Visual' && !(form.definicionVisual?.campos?.length > 0)) return 'Elegí al menos un campo en el constructor';
+        if (visual && compilado && !compilado.sql) return `Consulta visual: ${compilado.problemas[0] ?? 'incompleta'}`;
         if (revisionActual && !revisionActual.valido) return 'La consulta tiene errores';
         if (errorProg) return `Programación: ${errorProg}`;
         if (form.programacion && form.programacionActiva && !proximaEjecucion(form.programacion, form.zonaHoraria)) {
             return 'La programación no tiene ejecuciones futuras: revisá la fecha o pausala';
         }
         return null;
-    }, [form, revisionActual, errorProg]);
+    }, [form, revisionActual, errorProg, visual, compilado]);
 
     const guardar = useCallback(async () => {
         if (soloLectura || guardando) return;
@@ -417,20 +457,67 @@ export default function EditorDataset({ datasetId }: Props) {
     }, [salir]);
 
     // ── Modo de consulta ───────────────────────────────────────────────────
-    const cambiarModo = (modo: 'SQL' | 'Visual') => {
+    const cambiarModo = async (modo: 'SQL' | 'Visual') => {
         if (soloLectura || modo === form.modoConsulta) return;
+        const sqlVisual = compilarVisual(form.definicionVisual, { zonaHoraria: form.zonaHoraria }).sql;
         if (modo === 'SQL') {
-            // Lo armado en el constructor pasa al editor si este está vacío.
-            let sql = form.consultaSQL;
-            try {
-                const def = form.definicionVisual as DefinicionVisual;
-                if (!sql.trim() && def?.tablas?.length > 0 && def?.campos?.length > 0) sql = construirSQLDesdeVisual(def);
-            } catch { /* definición incompleta: el editor queda como estaba */ }
-            setForm(f => ({ ...f, modoConsulta: 'SQL', consultaSQL: sql }));
-        } else {
-            setForm(f => ({ ...f, modoConsulta: 'Visual' }));
+            // Lo armado en el constructor pasa al editor, para seguir desde ahí.
+            if (sqlVisual) setForm(f => ({ ...f, modoConsulta: 'SQL', consultaSQL: sqlVisual }));
+            else {
+                setForm(f => ({ ...f, modoConsulta: 'SQL' }));
+                if (form.definicionVisual.tabla) showToast('La consulta visual está incompleta: el editor SQL queda como estaba', 'info');
+            }
+            setSeleccion(null);
+            return;
         }
+        const escrito = form.consultaSQL.trim();
+        if (escrito && escrito !== (sqlVisual ?? '').trim()) {
+            const ok = await confirmar({
+                title: 'Pasar al constructor visual',
+                message: form.definicionVisual.tabla
+                    ? 'El constructor no lee el SQL escrito: vuelve a la última consulta armada en modo visual. Al guardar o al volver a SQL, el SQL escrito se reemplaza por el del constructor.'
+                    : 'El constructor no lee el SQL escrito: empieza vacío. Al guardar o al volver a SQL, el SQL escrito se reemplaza por el del constructor.',
+                confirmLabel: 'Pasar a visual',
+                tone: 'warning',
+            });
+            if (!ok) return;
+        }
+        setForm(f => ({ ...f, modoConsulta: 'Visual' }));
     };
+
+    // Clic en el panel de datos en modo visual: una tabla se usa en la consulta y una columna va al resultado.
+    const usarTabla = (tabla: string) => {
+        const def = form.definicionVisual;
+        if (!def.tabla) {
+            cambiarDefinicion(conTablaPrincipal(def, tabla));
+            setSeleccion({ tipo: 'tabla' });
+            return;
+        }
+        const { def: nueva, union } = agregarUnion(def, tabla, tablasVisual);
+        cambiarDefinicion(nueva);
+        setSeleccion({ tipo: 'union', id: union.id });
+    };
+    const usarCampo = (tabla: string, campo: string) => {
+        let def = form.definicionVisual;
+        let alias = aliasesDe(def).find(a => a.tabla === tabla)?.alias;
+        if (!def.tabla) {
+            def = conTablaPrincipal(def, tabla);
+            alias = def.tabla!.alias;
+        } else if (!alias) {
+            const r = agregarUnion(def, tabla, tablasVisual);
+            def = r.def;
+            alias = r.union.alias;
+            showToast(r.union.condiciones.length > 0 ? `Se unió ${tabla}` : `Se unió ${tabla}: falta elegir la condición`, 'info');
+        }
+        const c = tablasVisual.find(t => t.nombreTabla === tabla)?.campos.find(x => x.nombreCampo === campo);
+        if (!c || !alias) return;
+        cambiarDefinicion(agregarColumnas(def, [refDe(alias, c)]).def);
+    };
+    const aliasesPorTabla = useMemo(() => {
+        const mapa: Record<string, string[]> = {};
+        for (const a of aliasesDe(form.definicionVisual)) (mapa[a.tabla] ??= []).push(a.alias);
+        return mapa;
+    }, [form.definicionVisual]);
 
     // ── Render ─────────────────────────────────────────────────────────────
     if (cargando) return <LoadingState className="min-h-[60vh]" />;
@@ -511,9 +598,10 @@ export default function EditorDataset({ datasetId }: Props) {
                                 cargando={cargandoDiccionario}
                                 error={errorDiccionario}
                                 variables={form.variables}
-                                soloLectura={soloLectura || form.modoConsulta !== 'SQL'}
+                                soloLectura={soloLectura || (visual && esMovil)}
                                 onInsertar={t => editor.current?.insertar(t)}
                                 onMuestra={tabla => probar({ muestraTabla: tabla })}
+                                visual={visual ? { onTabla: usarTabla, onCampo: usarCampo, aliases: aliasesPorTabla } : undefined}
                             />
                         </aside>
                     )}
@@ -530,14 +618,41 @@ export default function EditorDataset({ datasetId }: Props) {
                                 >
                                     {panelDatos ? <PanelLeftClose aria-hidden="true" /> : <PanelLeftOpen aria-hidden="true" />}
                                 </button>
-                                <SegmentedControl
-                                    label="Modo de la consulta"
-                                    value={form.modoConsulta}
-                                    onChange={cambiarModo}
-                                    options={[{ value: 'SQL', label: 'SQL', icon: <Code2 /> }, { value: 'Visual', label: 'Visual', icon: <Workflow /> }]}
+                                {soloLectura ? (
+                                    // Sin permiso de gestión el modo no se cambia: se informa cuál es.
+                                    <Badge className="gap-1">
+                                        {visual ? <Workflow className="h-3.5 w-3.5" aria-hidden="true" /> : <Code2 className="h-3.5 w-3.5" aria-hidden="true" />}
+                                        {visual ? 'Consulta visual' : 'Consulta SQL'}
+                                    </Badge>
+                                ) : (
+                                    <SegmentedControl
+                                        label="Modo de la consulta"
+                                        value={form.modoConsulta}
+                                        onChange={cambiarModo}
+                                        options={[{ value: 'SQL', label: 'SQL', icon: <Code2 /> }, { value: 'Visual', label: 'Visual', icon: <Workflow /> }]}
+                                    />
+                                )}
+                                <EstadoValidacion
+                                    vacia={visual ? !form.definicionVisual.tabla : !form.consultaSQL.trim()}
+                                    pendientes={pendientes.length}
+                                    validando={validando || (!!textoValidar.trim() && !revisionActual)}
+                                    errores={errores.length}
+                                    avisos={avisos.length}
                                 />
-                                <EstadoValidacion modo={form.modoConsulta} vacia={!form.consultaSQL.trim()} validando={validando || (!!form.consultaSQL.trim() && !revisionActual)} errores={errores.length} avisos={avisos.length} />
-                                <span className="ml-auto hidden whitespace-nowrap text-[12px] text-muted-foreground 2xl:inline">Ctrl+Enter prueba · Ctrl+S guarda · Ctrl+Espacio sugiere</span>
+                                <span className="ml-auto hidden whitespace-nowrap text-[12px] text-muted-foreground 2xl:inline">
+                                    {visual ? 'Ctrl+Enter prueba · Ctrl+S guarda' : 'Ctrl+Enter prueba · Ctrl+S guarda · Ctrl+Espacio sugiere'}
+                                </span>
+                                {visual && (
+                                    <button
+                                        type="button"
+                                        aria-pressed={verSQL}
+                                        onClick={() => setVerSQL(v => !v)}
+                                        className={cn('btn btn-ghost btn-sm ml-auto 2xl:ml-0', verSQL && 'bg-slate-100 dark:bg-slate-800')}
+                                        title="Ver el SQL que arma el constructor"
+                                    >
+                                        <Code2 aria-hidden="true" /> SQL generado
+                                    </button>
+                                )}
                             </div>
                             <div className="min-h-0 flex-1 overflow-auto">
                                 {form.modoConsulta === 'SQL' ? (
@@ -553,14 +668,33 @@ export default function EditorDataset({ datasetId }: Props) {
                                         onGuardar={guardar}
                                     />
                                 ) : (
-                                    <div className="p-3">
-                                        <p className="mb-2 text-[12px] text-muted-foreground">En modo visual, la consulta SQL se arma desde el constructor al guardar.</p>
-                                        <VisualBuilder definicion={form.definicionVisual} onChange={(d: any) => cambiar('definicionVisual', d)} tablas={diccionario} />
-                                    </div>
+                                    <>
+                                        {esMovil && !soloLectura && (
+                                            <p className="border-b border-border bg-surface-sunken px-3 py-2 text-[12.5px] text-muted-foreground">
+                                                En el celular, el constructor es de solo lectura: se puede ver y probar. Para cambiarlo, abrilo en una pantalla más grande.
+                                            </p>
+                                        )}
+                                        <EditorVisual
+                                            def={form.definicionVisual}
+                                            onChange={cambiarDefinicion}
+                                            tablas={tablasVisual}
+                                            seleccion={seleccion}
+                                            onSeleccion={setSeleccion}
+                                            soloLectura={soloLectura || esMovil}
+                                            confirmar={confirmar}
+                                        />
+                                    </>
                                 )}
                             </div>
-                            {form.modoConsulta === 'SQL' && problemas.length > 0 && (
+                            {visual && verSQL && <SQLGenerado sql={compilado?.sql ?? null} />}
+                            {(pendientes.length > 0 || problemas.length > 0) && (
                                 <ul aria-label="Problemas de la consulta" className="max-h-28 shrink-0 overflow-y-auto border-t border-border px-3 py-1.5 text-[12.5px]">
+                                    {pendientes.map((p, i) => (
+                                        <li key={`p${i}`} className="flex items-start gap-1.5 py-0.5 text-warning-800 dark:text-warning-300">
+                                            <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                                            <span>{p}</span>
+                                        </li>
+                                    ))}
                                     {problemas.map((p, i) => (
                                         <li key={i} className={cn('flex items-start gap-1.5 py-0.5', p.severidad === 'error' ? 'text-danger-700 dark:text-danger-400' : 'text-warning-800 dark:text-warning-300')}>
                                             <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -582,7 +716,18 @@ export default function EditorDataset({ datasetId }: Props) {
                         </section>
                     </div>
 
-                    <aside aria-label="Propiedades del dataset" className="min-h-0 overflow-y-auto rounded-lg border border-border bg-card lg:col-span-full xl:col-span-1">
+                    <aside aria-label={visual && seleccion && anchoXL ? 'Propiedades del elemento' : 'Propiedades del dataset'} className="min-h-0 overflow-y-auto rounded-lg border border-border bg-card lg:col-span-full xl:col-span-1">
+                        {visual && seleccion && anchoXL ? (
+                            <PropiedadesElemento
+                                def={form.definicionVisual}
+                                onChange={cambiarDefinicion}
+                                tablas={tablasVisual}
+                                seleccion={seleccion}
+                                onSeleccion={setSeleccion}
+                                soloLectura={soloLectura || esMovil}
+                                confirmar={confirmar}
+                            />
+                        ) : (
                         <Propiedades
                             form={form}
                             cambiar={cambiar}
@@ -591,22 +736,61 @@ export default function EditorDataset({ datasetId }: Props) {
                             soloLectura={soloLectura}
                             onProgramacion={() => setPestana('programacion')}
                         />
+                        )}
                     </aside>
                 </div>
             )}
+            {/* Debajo de 1.280 px, las propiedades del elemento elegido se abren en un panel lateral. */}
+            <Drawer isOpen={pestana === 'consulta' && visual && !!seleccion && !anchoXL} onClose={() => setSeleccion(null)} title="Propiedades" size="sm">
+                {seleccion && !anchoXL && (
+                    <PropiedadesElemento
+                        def={form.definicionVisual}
+                        onChange={cambiarDefinicion}
+                        tablas={tablasVisual}
+                        seleccion={seleccion}
+                        onSeleccion={setSeleccion}
+                        soloLectura={soloLectura || esMovil}
+                        confirmar={confirmar}
+                    />
+                )}
+            </Drawer>
             {dialogoConfirmar}
         </div>
     );
 }
 
-function EstadoValidacion({ modo, vacia, validando, errores, avisos }: { modo: string; vacia: boolean; validando: boolean; errores: number; avisos: number }) {
-    if (modo !== 'SQL' || vacia) return null;
+function EstadoValidacion({ vacia, pendientes, validando, errores, avisos }: { vacia: boolean; pendientes: number; validando: boolean; errores: number; avisos: number }) {
+    if (vacia) return null;
+    if (pendientes > 0) return <span className="text-[12px] font-medium text-warning-700 dark:text-warning-300" aria-live="polite">{pendientes === 1 ? 'Falta 1 dato' : `Faltan ${pendientes} datos`}</span>;
     if (validando) return <span className="inline-flex items-center gap-1.5 text-[12px] text-muted-foreground" aria-live="polite"><Spinner className="h-3 w-3" /> Revisando…</span>;
     if (errores > 0) return <span className="text-[12px] font-medium text-danger-700 dark:text-danger-400" aria-live="polite">{errores === 1 ? '1 error' : `${errores} errores`}</span>;
     return (
         <span className="inline-flex items-center gap-1 text-[12px] text-success-700 dark:text-success-400" aria-live="polite">
             <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" /> Consulta válida{avisos > 0 && <span className="text-warning-700 dark:text-warning-300"> · {avisos === 1 ? '1 aviso' : `${avisos} avisos`}</span>}
         </span>
+    );
+}
+
+/** El SQL que arma el constructor, de solo lectura, para revisarlo o copiarlo. */
+function SQLGenerado({ sql }: { sql: string | null }) {
+    return (
+        <section aria-label="SQL generado" className="flex max-h-[45%] min-h-[96px] shrink-0 flex-col border-t border-border bg-surface-sunken">
+            <div className="flex items-center gap-2 px-3 py-1">
+                <h3 className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">SQL generado</h3>
+                {sql && (
+                    <button
+                        type="button"
+                        className="btn btn-ghost btn-sm ml-auto"
+                        onClick={() => navigator.clipboard.writeText(sql).then(() => showToast('SQL copiado', 'success'), () => showToast('No se pudo copiar', 'error'))}
+                    >
+                        <Copy aria-hidden="true" /> Copiar
+                    </button>
+                )}
+            </div>
+            {sql
+                ? <pre className="min-h-0 flex-1 overflow-auto px-3 pb-2 font-mono text-[12px] leading-relaxed text-foreground">{sql}</pre>
+                : <p className="px-3 pb-2 text-[12.5px] text-muted-foreground">Completá los pasos para ver el SQL.</p>}
+        </section>
     );
 }
 

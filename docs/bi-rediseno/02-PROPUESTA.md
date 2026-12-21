@@ -362,9 +362,8 @@ botón Volver, aviso de cambios sin guardar).
 - **Izquierda — Datos**: búsqueda de tablas y campos (del diccionario, sin tablas ocultas ni columnas protegidas),
   tablas en uso, **relacionadas** (FK en ambos sentidos con las tablas ya usadas: un clic las une con la condición
   completa) y variables insertables.
-- **Centro — Consulta**: los pasos como filas compactas, no tarjetas. Columnas reordenables (con
-  `@hello-pangea/dnd`, ya instalado). Debajo, resultado de la prueba (10–100 filas), SQL generado (solo lectura,
-  copiar) y perfil de columnas (ya existe en el editor actual).
+- **Centro — Consulta**: los pasos como filas compactas, no tarjetas. Columnas reordenables. Debajo, resultado de
+  la prueba (10–100 filas), SQL generado (solo lectura, copiar) y perfil de columnas (ya existe en el editor actual).
 - **Derecha — Propiedades** del elemento seleccionado (unión, columna, filtro, medida) y el asistente con
   advertencias. Sin selección: categoría, descripción, responsable, límites y programación.
 - En pantallas de menos de 1.280 px los paneles laterales se pliegan; en móvil el editor es de solo lectura (se puede
@@ -432,6 +431,47 @@ resultado de la prueba debajo, y propiedades.
   Duplicar.
 - Pendiente: el constructor visual nuevo (4b; mientras tanto, el modo Visual usa el constructor anterior), la
   sincronización SQL ↔ visual y el costo con `EXPLAIN` (4c).
+
+**Implementado (fase 4b, constructor visual).** Reemplaza al constructor anterior (`VisualBuilder.tsx` y
+`lib/datos/consultaVisual.ts`, que se quitaron). Sin cambios de esquema: `definicionVisual` sigue siendo JSON.
+
+- **Pasos fijos**: 1 Datos (tabla principal y uniones), 2 Columnas, 3 Filtros, 4 Resumir, 5 Ordenar y límite. Cada
+  elemento es una ficha compacta; al elegirla, sus propiedades se editan en el panel derecho (desde 1.280 px) o en un
+  panel deslizable (debajo de 1.280 px). En el celular el constructor es de solo lectura, como estaba previsto.
+- **Uniones**: las sugiere el diccionario a partir de las claves foráneas, en los dos sentidos ("HdbClient
+  (clientId)", "ChecklistItem (id = projectId)"); un clic agrega la unión con la condición completa. Tipos: solo
+  coincidencias, todas las de A, todas las de B y todas las de ambas, cada uno con su explicación. Varias condiciones
+  por unión y la misma tabla dos veces con alias distintos. Quitar una unión avisa qué columnas, filtros y uniones
+  dependen de ella y los quita con ella.
+- **Panel de datos**: en modo visual, un clic en una tabla la usa en la consulta (principal o unida) y un clic en una
+  columna la agrega al resultado. Las tablas en uso muestran su alias.
+- **Columnas**: se agregan desde un selector con búsqueda (tipo y claves a la vista), de a una o todas las de una
+  tabla; se reordenan arrastrando o con "Mover antes / después" en las propiedades (accesible con teclado). Se quedó
+  con arrastre nativo del navegador: `@hello-pangea/dnd` no maneja listas que ocupan varias líneas.
+- **Filtros**: grupos anidados Y/O (entre paréntesis), operadores según el tipo de la columna, "contiene" sin
+  distinguir mayúsculas (`ILIKE`, con `%` y `_` escapados). El valor ofrece hasta 100 **valores distintos** de la
+  columna (`POST /api/datasets/valores`, permiso `datasets.usar`, mismas reglas de tablas ocultas y columnas
+  protegidas que la consulta) y las **variables del sistema** según el tipo. Las variables personalizadas no se
+  ofrecen porque se insertan como SQL sin comillas.
+- **Resumir**: cantidad de filas, cantidad de valores, valores distintos, suma, promedio, mínimo y máximo, agrupadas
+  por columnas; las fechas se agrupan por día, semana, mes, trimestre o año **en la zona horaria del dataset**
+  (`timezone(zona, …)`: `AT TIME ZONE` da el mismo resultado pero el validador de consultas no lo reconoce).
+- **SQL generado** a la vista (copiar) y estado de la consulta en la barra: "Falta(n) N dato(s)" mientras la
+  definición está incompleta. Probar y guardar compilan la definición; si está incompleta, el servidor responde 400
+  con la lista de lo que falta. El servidor siempre recompila: el SQL que se guarda nunca viene del navegador.
+- **Definiciones v1**: se convierten a v2 al abrirlas, sin marcar cambios. Como v1 no guardaba el tipo de cada
+  columna, el editor lo toma del diccionario y lo escribe en la definición en la primera edición.
+- **Cambiar de modo**: Visual → SQL pasa el SQL armado al editor; SQL → Visual pide confirmación si el SQL escrito no
+  coincide con el armado, porque el constructor todavía no lo lee. Quien no tiene `datasets.gestionar` ve el modo
+  como etiqueta, sin poder cambiarlo.
+- **Librerías**: no se agregaron. Se evaluó `react-querybuilder` para los filtros y se descartó: resuelve solo el
+  árbol de condiciones; la elección de columnas del diccionario, los operadores de PostgreSQL, las variables, el
+  escape de `ILIKE` y las zonas horarias había que escribirlos igual.
+- Pruebas (`tests-unit/compiladorVisual.test.ts`, `tests-unit/edicionVisual.test.ts`): conversión v1 → v2 con el
+  mismo SQL, cada operación de edición, y una prueba que arma una consulta con tres tablas, todos los operadores,
+  todas las agrupaciones de fecha y todas las medidas, y la pasa por el validador de consultas.
+- Pendiente (4c): columnas calculadas, filtros sobre el resumen (`HAVING`), leer SQL escrito a mano en el
+  constructor y el costo con `EXPLAIN`.
 
 ---
 
@@ -824,7 +864,7 @@ rendimiento, accesibilidad, personalización. Datos del registro de npm al 18/12
 | Tablas | **`@tanstack/react-table`** | 9.3.1 (oct 2026) | MIT | Sin estilos propios (usa nuestros tokens), orden, agrupación, visibilidad, selección; ~15 kB. Se usa en 6 pantallas | AG Grid Community (pegar rangos y portapapeles son de la versión paga; estilos propios), Handsontable (licencia no comercial), Glide Data Grid (sin publicaciones desde feb 2024, sin React 19) |
 | Editor SQL | **`@uiw/react-codemirror` + `@codemirror/lang-sql`** | 4.25.14 / 6.10.0 | MIT | Dialecto PostgreSQL, autocompletado con el esquema del diccionario, marcas de error en línea, liviano y usable en móvil. Reemplaza `react-simple-code-editor` + `prismjs` | Monaco (varios MB, workers a configurar en Next, mala experiencia móvil) |
 | Análisis de SQL | **`node-sql-parser`** | 5.4.0 (ene 2026) | Apache-2.0 | SQL → árbol y árbol → SQL en cliente y servidor; lista de tablas y columnas para la protección (§2) y para pasar de SQL a visual (§6.4) | `libpg-query` (el analizador real de Postgres, pero WASM y solo servidor: se puede sumar luego si `node-sql-parser` rechaza sintaxis válida), `pgsql-ast-parser` (menos adopción) |
-| Filtros del editor | **`react-querybuilder`** | 8.29.3 (dic 2026) | MIT | Grupos Y/O anidados, operadores por tipo, controles reemplazables por los nuestros, exportación a SQL con comillas configurables e importación desde un `WHERE` (`parseSQL`) | `@react-awesome-query-builder` (última estable 2025, más pesado) |
+| Filtros del editor | ~~`react-querybuilder`~~ **Ninguna** (descartada en la fase 4b) | 8.29.3 (dic 2026) | MIT | Se recomendó por los grupos Y/O y la importación desde un `WHERE`. Al implementar se vio que solo resuelve el árbol de condiciones: la elección de columnas, los operadores de PostgreSQL, las variables y las zonas horarias había que escribirlos igual. El árbol propio está en `lib/datos/edicionVisual.ts` | `@react-awesome-query-builder` (última estable 2025, más pesado) |
 | Programación | **Ninguna** (propio + `date-fns-tz`, ya instalado) | — | — | Ver §5.2 | `rrule`, `cron-parser` |
 | Gráficos | **ECharts** (ya instalado) + tema propio | 6.1 | Apache-2.0 | Ya está, es completo; el problema era de estilo, no de librería | Recharts, Tremor (sin publicaciones desde ene 2025, React 18) |
 | Diagrama de relaciones | **Ninguna por ahora** | — | — | El editor por pasos y las uniones sugeridas resuelven el problema. Si más adelante se quiere ver el modelo de datos como diagrama, `@xyflow/react` (MIT, 13.1, dic 2026) es la opción | — |
@@ -887,6 +927,6 @@ Verificaciones por tema (Etapa 4):
    o un campo nuevo en el usuario). Hasta entonces: avisos internos y push.
 4. **KPI sin objetivo estratégico** (`okrId` opcional): ¿sí o no?
 5. **Dependencias nuevas**: `@tanstack/react-table`, `@uiw/react-codemirror` + `@codemirror/lang-sql`,
-   `node-sql-parser`, `react-querybuilder`.
+   `node-sql-parser` (`react-querybuilder` se descartó en la fase 4b).
 6. **Eliminación**: baja lógica siempre, con bloqueo si hay planes abiertos y función `okr.eliminar` solo para
    admin por defecto.

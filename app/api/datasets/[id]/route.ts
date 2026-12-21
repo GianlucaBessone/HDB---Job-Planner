@@ -4,7 +4,8 @@ import { prisma } from '@/lib/prisma';
 import { exigirAcceso } from '@/lib/permisosServer';
 import { logAudit } from '@/lib/audit';
 import { Prisma } from '@prisma/client';
-import { validarSQL, construirSQLDesdeVisual, DefinicionVisual } from '@/lib/datasetEngine';
+import { validarSQL } from '@/lib/datasetEngine';
+import { aVersion2, compilarVisual } from '@/lib/datos/compilador';
 import { estadoProgramacion, leerProgramacion, programacionDeDataset } from '@/lib/datos/programacion';
 import { CAMPOS_DATASET, datasetParaAuditoria } from '@/lib/datos/datasetCampos';
 import { datasetEdicionEsquema, mensajeZod } from '@/lib/datos/datasetEsquema';
@@ -64,18 +65,21 @@ export async function PUT(req: NextRequest, { params: paramsPromise }: Params) {
 
         let consultaSQL = body.consultaSQL !== undefined ? (body.consultaSQL?.trim() ? body.consultaSQL : null) : existing.consultaSQL;
         const modoConsulta = body.modoConsulta ?? existing.modoConsulta;
-        const definicionVisual = body.definicionVisual !== undefined ? body.definicionVisual : existing.definicionVisual;
+        let definicionVisual = body.definicionVisual !== undefined ? body.definicionVisual : existing.definicionVisual;
+        const zonaHoraria = body.zonaHoraria ? zonaValida(body.zonaHoraria) : existing.zonaHoraria;
 
-        if (modoConsulta === 'Visual' && definicionVisual) {
-            try {
-                const def = definicionVisual as unknown as DefinicionVisual;
-                if (def.tablas?.length > 0 && def.campos?.length > 0) consultaSQL = construirSQLDesdeVisual(def);
-            } catch (err: any) {
-                return NextResponse.json({ error: `Error al generar SQL visual: ${err.message}` }, { status: 400 });
+        // Visual: el SQL guardado es siempre el que sale de la definición (y la definición queda en la versión 2).
+        // Solo se recompila si cambia algo de la consulta: activar o desactivar no depende de ella.
+        const tocaConsulta = body.modoConsulta !== undefined || body.definicionVisual !== undefined || body.zonaHoraria !== undefined;
+        if (modoConsulta === 'Visual' && tocaConsulta) {
+            const compilado = compilarVisual(definicionVisual, { zonaHoraria });
+            if (!compilado.sql) {
+                return NextResponse.json({ error: 'La consulta visual está incompleta', detalles: compilado.problemas }, { status: 400 });
             }
+            consultaSQL = compilado.sql;
+            definicionVisual = aVersion2(definicionVisual) as any;
         }
 
-        const zonaHoraria = body.zonaHoraria ? zonaValida(body.zonaHoraria) : existing.zonaHoraria;
         const variables = body.variables !== undefined ? body.variables : existing.variables;
 
         if (consultaSQL) {

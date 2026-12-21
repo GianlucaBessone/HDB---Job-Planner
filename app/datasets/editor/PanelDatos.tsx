@@ -1,8 +1,10 @@
 'use client';
 
 /**
- * Panel izquierdo del editor: tablas y columnas del diccionario (sin las protegidas) y variables. Un clic inserta el
- * nombre en el cursor del editor, entre comillas dobles cuando PostgreSQL lo exige.
+ * Panel izquierdo del editor: tablas y columnas del diccionario (sin las protegidas) y variables.
+ * - Modo SQL: un clic inserta el nombre en el cursor del editor, entre comillas dobles cuando PostgreSQL lo exige.
+ * - Modo visual (`visual`): un clic en una tabla la usa en la consulta (como tabla de datos o unida) y uno en una
+ *   columna la agrega al resultado; las tablas que ya están muestran su alias.
  */
 import { useMemo, useState } from 'react';
 import { ChevronDown, ChevronRight, Eye, Key, Link2, Search, Table2 } from 'lucide-react';
@@ -49,9 +51,15 @@ interface Props {
     onInsertar: (texto: string) => void;
     onMuestra: (tabla: string) => void;
     soloLectura?: boolean;
+    /** Modo visual: qué hace un clic y qué tablas ya están en la consulta (con sus alias). */
+    visual?: {
+        onTabla: (tabla: string) => void;
+        onCampo: (tabla: string, campo: string) => void;
+        aliases: Record<string, string[]>;
+    };
 }
 
-export default function PanelDatos({ tablas, cargando, error, variables, onInsertar, onMuestra, soloLectura }: Props) {
+export default function PanelDatos({ tablas, cargando, error, variables, onInsertar, onMuestra, soloLectura, visual }: Props) {
     const [busqueda, setBusqueda] = useState('');
     const [abiertas, setAbiertas] = useState<Set<string>>(new Set());
 
@@ -121,12 +129,17 @@ export default function PanelDatos({ tablas, cargando, error, variables, onInser
                                         <button
                                             type="button"
                                             disabled={soloLectura}
-                                            onClick={() => onInsertar(identificador(tabla.nombreTabla))}
-                                            title={`${tabla.descripcion ?? tabla.nombreTabla}\nClic: insertar el nombre`}
+                                            onClick={() => (visual ? visual.onTabla(tabla.nombreTabla) : onInsertar(identificador(tabla.nombreTabla)))}
+                                            title={`${tabla.descripcion ?? tabla.nombreTabla}\n${visual ? (visual.aliases[tabla.nombreTabla] ? 'Ya está en la consulta. Clic: unirla otra vez' : 'Clic: usarla en la consulta') : 'Clic: insertar el nombre'}`}
                                             className="flex min-w-0 flex-1 items-center gap-1.5 rounded px-1 py-1 text-left text-[13px] text-foreground hover:bg-slate-50 dark:hover:bg-slate-800/40 disabled:cursor-default"
                                         >
                                             <Table2 className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
                                             <span className="truncate font-medium">{tabla.nombreTabla}</span>
+                                            {visual?.aliases[tabla.nombreTabla] && (
+                                                <span className="shrink-0 rounded bg-brand-50 px-1 text-[11px] font-medium text-brand-700 dark:bg-brand-950/40 dark:text-brand-300" title="En la consulta, con este alias">
+                                                    {visual.aliases[tabla.nombreTabla].join(', ')}
+                                                </span>
+                                            )}
                                             {tabla.cantidadRegistros != null && (
                                                 <span className="ml-auto shrink-0 text-[11px] tabular-nums text-muted-foreground">{tabla.cantidadRegistros.toLocaleString('es-AR')}</span>
                                             )}
@@ -148,8 +161,8 @@ export default function PanelDatos({ tablas, cargando, error, variables, onInser
                                                     <button
                                                         type="button"
                                                         disabled={soloLectura}
-                                                        onClick={() => onInsertar(identificador(c.nombreCampo))}
-                                                        title={`${c.descripcion ?? c.nombreCampo} · ${c.tipo}\nClic: insertar el nombre`}
+                                                        onClick={() => (visual ? visual.onCampo(tabla.nombreTabla, c.nombreCampo) : onInsertar(identificador(c.nombreCampo)))}
+                                                        title={`${c.descripcion ?? c.nombreCampo} · ${c.tipo}\n${visual ? 'Clic: agregarla al resultado' : 'Clic: insertar el nombre'}`}
                                                         className="flex w-full min-w-0 items-center gap-1.5 rounded px-1.5 py-0.5 text-left text-[12.5px] hover:bg-slate-50 dark:hover:bg-slate-800/40 disabled:cursor-default"
                                                     >
                                                         {c.clave === 'PK' ? <Key className="h-3 w-3 shrink-0 text-warning-600" aria-label="Clave primaria" />
@@ -171,13 +184,15 @@ export default function PanelDatos({ tablas, cargando, error, variables, onInser
 
             <section aria-label="Variables" className="max-h-[40%] shrink-0 overflow-y-auto border-t border-border px-2.5 py-2">
                 <h3 className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Variables</h3>
-                <p className="mb-1.5 text-[12px] text-muted-foreground">Se calculan al ejecutar, en la zona horaria del dataset.</p>
+                <p className="mb-1.5 text-[12px] text-muted-foreground">
+                    Se calculan al ejecutar, en la zona horaria del dataset.{visual && ' Elegilas en el valor de un filtro.'}
+                </p>
                 <ul className="flex flex-col">
                     {[...VARIABLES_SISTEMA.map(v => ({ ...v, propia: false })), ...personalizadas.map(v => ({ nombre: v.nombre, descripcion: `Valor: ${v.valorDefecto ?? '—'}`, propia: true }))].map(v => (
                         <li key={v.nombre}>
                             <button
                                 type="button"
-                                disabled={soloLectura}
+                                disabled={soloLectura || !!visual}
                                 onClick={() => onInsertar(`{{${v.nombre}}}`)}
                                 className={cn('flex w-full items-baseline gap-2 rounded px-1.5 py-0.5 text-left hover:bg-slate-50 dark:hover:bg-slate-800/40 disabled:cursor-default')}
                             >

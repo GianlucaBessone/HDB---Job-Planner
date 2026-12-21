@@ -4,7 +4,8 @@ import { exigirAcceso } from '@/lib/permisosServer';
 import { logAudit } from '@/lib/audit';
 import { generateCodigoDataset } from '@/lib/codeGenerator';
 import { Prisma } from '@prisma/client';
-import { validarSQL, construirSQLDesdeVisual, DefinicionVisual } from '@/lib/datasetEngine';
+import { validarSQL } from '@/lib/datasetEngine';
+import { aVersion2, compilarVisual } from '@/lib/datos/compilador';
 import { CAMPOS_DATASET, CAMPOS_DATASET_LISTADO, datasetParaAuditoria } from '@/lib/datos/datasetCampos';
 import { datasetEsquema, mensajeZod } from '@/lib/datos/datasetEsquema';
 import { categoriaValida, suscribirResponsable, ultimasEjecuciones } from '@/lib/datos/datasetsServidor';
@@ -93,14 +94,15 @@ export async function POST(req: NextRequest) {
         const zonaHoraria = body.zonaHoraria ? zonaValida(body.zonaHoraria) : ZONA_HORARIA_PREDETERMINADA;
         const variables = body.variables ?? [];
 
-        // Si es visual y hay definición, compilar el SQL
-        if (body.modoConsulta === 'Visual' && body.definicionVisual) {
-            try {
-                const def = body.definicionVisual as unknown as DefinicionVisual;
-                if (def.tablas?.length > 0 && def.campos?.length > 0) consultaSQL = construirSQLDesdeVisual(def);
-            } catch (err: any) {
-                return NextResponse.json({ error: `Error al generar SQL visual: ${err.message}` }, { status: 400 });
+        // Visual: el SQL guardado es siempre el que sale de la definición (y la definición queda en la versión 2).
+        let definicionVisual = body.definicionVisual ?? undefined;
+        if (body.modoConsulta === 'Visual') {
+            const compilado = compilarVisual(body.definicionVisual, { zonaHoraria });
+            if (!compilado.sql) {
+                return NextResponse.json({ error: 'La consulta visual está incompleta', detalles: compilado.problemas }, { status: 400 });
             }
+            consultaSQL = compilado.sql;
+            definicionVisual = aVersion2(body.definicionVisual);
         }
 
         if (consultaSQL) {
@@ -129,7 +131,7 @@ export async function POST(req: NextRequest) {
                 habilitado: body.habilitado !== false,
                 modoConsulta: body.modoConsulta ?? 'SQL',
                 consultaSQL,
-                definicionVisual: (body.definicionVisual ?? undefined) as any,
+                definicionVisual: definicionVisual as any,
                 variables: variables as any,
                 tipoEjecucion,
                 programacion: programacion ? (programacion as unknown as Prisma.InputJsonValue) : Prisma.DbNull,
