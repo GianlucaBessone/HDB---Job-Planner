@@ -6,6 +6,8 @@ const raiz = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const EXTENSIONES = ['.ts', '.tsx', '/index.ts'];
 
 export async function resolve(especificador, contexto, siguiente) {
+    // Los subpaquetes de Next (next/server) no declaran "exports": en ESM hace falta la extensión.
+    if (/^next\/[a-z-]+$/.test(especificador)) return siguiente(`${especificador}.js`, contexto);
     let ruta = null;
     if (especificador.startsWith('@/')) {
         ruta = path.join(raiz, especificador.slice(2));

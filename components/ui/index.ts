@@ -12,6 +12,7 @@ export type { BadgeTone } from './Badge';
 export { Panel, Stat } from './Panel';
 export { EmptyState, ErrorState, LoadingState, Spinner, Skeleton } from './States';
 export { Dialog, ConfirmDialogBase } from './Dialog';
+export { Drawer } from './Drawer';
 export { Tabs, SegmentedControl } from './Tabs';
 export type { TabItem } from './Tabs';
 export { Pagination } from './Pagination';
@@ -28,3 +29,5 @@ export type { Cumplimiento, SentidoVariacion, TonoEstado } from './Indicadores';
 // PanelGrafico se importa directo ('@/components/ui/PanelGrafico'): arrastra ECharts y no debe
 // entrar en cada pantalla que use el índice.
 export { ConfirmarEliminacion } from './ConfirmarEliminacion';
+export { MenuAcciones } from './MenuAcciones';
+export type { AccionMenu } from './MenuAcciones';

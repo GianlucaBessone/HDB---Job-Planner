@@ -101,11 +101,12 @@ LIMIT 50;`
     }
 ];
 
-export default function DatasetFormModal({ dataset, operators, onClose, onSave }: any) {
+export default function DatasetFormModal({ dataset, operators, categorias = [], onClose, onSave }: any) {
     const [form, setForm] = useState({
         nombre: dataset?.nombre || '',
         descripcion: dataset?.descripcion || '',
         responsableId: dataset?.responsableId || '',
+        categoriaId: dataset?.categoriaId || '',
         estado: dataset?.estado || 'Activo',
         habilitado: dataset?.habilitado !== false,
         modoConsulta: dataset?.modoConsulta || 'SQL',
@@ -534,7 +535,7 @@ export default function DatasetFormModal({ dataset, operators, onClose, onSave }
     if (!mounted) return null;
 
     const modalContent = (
-        <div className="fixed inset-0 bg-slate-50 dark:bg-slate-950 z-[9999] flex flex-col animate-in fade-in duration-200">
+        <div role="dialog" aria-modal="true" aria-label={dataset?.id ? `Editar ${dataset.codigoDataset}` : 'Nuevo dataset'} className="fixed inset-0 bg-slate-50 dark:bg-slate-950 z-[9999] flex flex-col animate-in fade-in duration-200">
             {/* Header */}
             <header className="h-14 bg-card text-card-foreground border-b border-slate-200 dark:border-slate-800 flex items-center justify-between px-4 shrink-0 shadow-sm z-10">
                 <div className="flex items-center gap-3 flex-1 min-w-0">
@@ -1085,6 +1086,21 @@ export default function DatasetFormModal({ dataset, operators, onClose, onSave }
                         <div>
                             <label className="block text-[11px] font-bold text-slate-500 mb-1">Responsable</label>
                             <PersonaSelect aria-label="Responsable" personas={operators} value={form.responsableId} onChange={id => setForm(p => ({ ...p, responsableId: id }))} placeholder="Sin responsable asignado" size="sm" />
+                        </div>
+
+                        <div>
+                            <label htmlFor="dataset-categoria" className="block text-[11px] font-bold text-slate-500 mb-1">Categoría</label>
+                            <select
+                                id="dataset-categoria"
+                                value={form.categoriaId}
+                                onChange={e => setForm(p => ({ ...p, categoriaId: e.target.value }))}
+                                className="input h-8 text-xs"
+                            >
+                                <option value="">Sin categoría</option>
+                                {categorias
+                                    .filter((c: any) => c.activa || c.id === form.categoriaId)
+                                    .map((c: any) => <option key={c.id} value={c.id}>{c.nombre}{c.activa ? '' : ' (inactiva)'}</option>)}
+                            </select>
                         </div>
                         
                         <div className="grid grid-cols-2 gap-2.5">

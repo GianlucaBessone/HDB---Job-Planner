@@ -51,6 +51,11 @@ export interface ColumnaTabla<T> {
     ayuda?: string;
     /** Clases extra para las celdas de esta columna. */
     clase?: string;
+    /**
+     * 'fin' = queda fija a la derecha cuando la tabla no entra a lo ancho (típico: la columna de acciones).
+     * Usar solo en la última columna.
+     */
+    fija?: 'fin';
 }
 
 export interface AgrupacionTabla<T> {
@@ -130,6 +135,21 @@ const features = tableFeatures({
 
 type Columna<T> = ColumnDef<typeof features, T, any>;
 
+/**
+ * Celda de una columna fija a la derecha: fondo opaco (la fila de abajo pasa por detrás al desplazarse) y,
+ * encima, el mismo tono translúcido que la fila tiene al pasar el mouse o estar activa. La capa va con
+ * z-index negativo dentro del contexto de la celda: queda sobre el fondo y debajo del contenido.
+ */
+function claseFija(desborda: boolean, resaltada: boolean): string {
+    return cn(
+        'sticky right-0 z-[1] bg-card before:pointer-events-none before:absolute before:inset-0 before:-z-[1] before:content-[""]',
+        resaltada ? 'before:bg-brand-50 dark:before:bg-brand-950/40' : 'group-hover/fila:before:bg-slate-50',
+        // En oscuro, globals.css redefine el hover de la fila (.dark .hover\:bg-slate-50:hover); acá se replica.
+        'dark:group-hover/fila:before:bg-[rgb(var(--neutral-700)/0.5)]',
+        desborda && 'shadow-[inset_1px_0_0_rgb(var(--border))]',
+    );
+}
+
 const ALINEAR = { inicio: 'text-left', centro: 'text-center', fin: 'text-right' } as const;
 const JUSTIFICAR = { inicio: 'justify-start', centro: 'justify-center', fin: 'justify-end' } as const;
 const INTERACTIVO = 'button, a, input, select, textarea, label, [role="menuitem"], [data-sin-clic-fila]';
@@ -188,6 +208,22 @@ export function DataTable<T>({
     className,
 }: DataTableProps<T>) {
     const porId = useMemo(() => new Map(columnas.map(c => [c.id, c])), [columnas]);
+
+    // ¿La tabla es más ancha que su contenedor? Solo entonces la columna fija marca su borde.
+    const contenedor = useRef<HTMLDivElement>(null);
+    const [desborda, setDesborda] = useState(false);
+    const hayFija = columnas.some(c => c.fija);
+    useEffect(() => {
+        const caja = contenedor.current;
+        if (!hayFija || !caja || typeof ResizeObserver === 'undefined') return;
+        const medir = () => setDesborda(caja.scrollWidth > caja.clientWidth + 1);
+        const observador = new ResizeObserver(medir);
+        observador.observe(caja);
+        const tabla = caja.querySelector('table');
+        if (tabla) observador.observe(tabla);
+        medir();
+        return () => observador.disconnect();
+    }, [hayFija]);
 
     // Columnas visibles y su orden: mismas preferencias por usuario que el resto de las grillas.
     const firma = columnas.map(c => `${c.id}:${c.oculta ? 0 : 1}`).join('|');
@@ -328,7 +364,7 @@ export function DataTable<T>({
                 aria-selected={seleccion ? seleccionada : undefined}
                 data-activa={activa || undefined}
                 className={cn(
-                    'border-b border-border last:border-b-0 transition-colors duration-100',
+                    'group/fila border-b border-border last:border-b-0 transition-colors duration-100',
                     onFila && 'cursor-pointer',
                     activa || seleccionada ? 'bg-brand-50 dark:bg-brand-950/40' : 'hover:bg-slate-50 dark:hover:bg-slate-800/40',
                     claseFila?.(row.original)
@@ -349,7 +385,13 @@ export function DataTable<T>({
                     const c = porId.get(cell.column.id)!;
                     const contenido = c.celda ? c.celda(row.original) : textoValor(cell.getValue() as ValorCelda);
                     return (
-                        <td key={cell.id} className={cn('text-foreground', ALINEAR[c.alinear ?? 'inicio'], c.alinear === 'fin' && 'tabular-nums', c.clase)}>
+                        <td
+                            key={cell.id}
+                            className={cn(
+                                'text-foreground', ALINEAR[c.alinear ?? 'inicio'], c.alinear === 'fin' && 'tabular-nums', c.clase,
+                                c.fija && claseFija(desborda, activa || seleccionada),
+                            )}
+                        >
                             {contenido ?? <span className="text-muted-foreground">—</span>}
                         </td>
                     );
@@ -476,7 +518,7 @@ export function DataTable<T>({
                 </div>
             )}
             {/* min-h-0 + flex-1: si la tabla ocupa un alto fijo (className="flex-1"), el scroll queda adentro. */}
-            <div className="min-h-0 flex-1 overflow-auto" style={altoMaximo ? { maxHeight: altoMaximo } : undefined}>
+            <div ref={contenedor} className="min-h-0 flex-1 overflow-auto" style={altoMaximo ? { maxHeight: altoMaximo } : undefined}>
                 <table className={cn('w-full border-collapse', cargando && cantidad > 0 && 'opacity-60')} aria-label={etiqueta} aria-busy={cargando || undefined}>
                     <thead>
                         <tr>
@@ -515,7 +557,10 @@ export function DataTable<T>({
                                         scope="col"
                                         aria-sort={orden === 'asc' ? 'ascending' : orden === 'desc' ? 'descending' : undefined}
                                         style={c.ancho ? { width: c.ancho, minWidth: c.ancho } : undefined}
-                                        className={cn('group/th sticky top-0 z-[1] bg-card whitespace-nowrap shadow-[inset_0_-1px_0_rgb(var(--border))]', ALINEAR[alinear])}
+                                        className={cn(
+                                            'group/th sticky top-0 z-[1] bg-card whitespace-nowrap shadow-[inset_0_-1px_0_rgb(var(--border))]', ALINEAR[alinear],
+                                            c.fija && cn('right-0 z-[3]', desborda && 'shadow-[inset_0_-1px_0_rgb(var(--border)),inset_1px_0_0_rgb(var(--border))]'),
+                                        )}
                                     >
                                         <div className={cn('flex items-center gap-1', JUSTIFICAR[alinear])}>
                                             {ordenable ? (

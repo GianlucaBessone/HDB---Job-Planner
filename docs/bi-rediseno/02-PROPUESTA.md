@@ -1,7 +1,8 @@
 # Rediseño de Datos, BI, Objetivos e Indicadores — Etapa 2: propuesta
 
 Base: el diagnóstico de [01-AUDITORIA.md](01-AUDITORIA.md). Los códigos entre corchetes (S1, D3, F8…) remiten a sus
-hallazgos. Nada de esto está implementado: es la propuesta a aprobar antes de la Etapa 3.
+hallazgos. Lo ya implementado se indica al final de cada sección ("Implementado (fase N)"), con lo que cambió
+respecto del boceto. Hechas: fases 0, 1, 2 y 3.
 
 ---
 
@@ -181,6 +182,32 @@ Se conserva la pantalla (lista de tablas a la izquierda, detalle a la derecha). 
   existe). **Correo**: no hay infraestructura; se deja la interfaz de canal lista y se habilita cuando se decida
   proveedor y origen de las direcciones (ver §20). La pantalla no ofrece "correo" hasta que funcione.
 - El responsable del dataset queda suscripto por defecto.
+
+**Implementado (fase 3).** Migración `prisma/sql/20261221_bi_datasets_v2` (aditiva). Diferencias con el boceto:
+
+- **Ejecuciones** es una pestaña del encabezado, no un botón. "Solo los que sigo" quedó como filtro **Seguimiento**
+  y "Agrupar" como un interruptor "Agrupar por categoría" (la única agrupación que pidió alguien).
+- Clic en la fila abre un panel lateral con dos pestañas: **Ejecuciones** (Todas / Exitosas / Con error, 50 por
+  página) y **Avisos de falla** (seguir o dejar de seguir; con `datasets.gestionar`, quién más recibe los avisos y
+  agregar personas). El detalle de una ejecución abre dentro del mismo panel.
+- Detalle: mensaje en lenguaje llano con sugerencia (columna o tabla inexistente, sintaxis, tipos, división por
+  cero, tiempo agotado, columna protegida…), variables usadas, SQL ejecutado con "Copiar" y, plegado, el detalle
+  técnico (código, mensaje de PostgreSQL, límites del dataset). **No se marca la posición del error en el SQL**:
+  Prisma no la expone en los errores de consultas crudas.
+- Origen `grafico` además de `manual`, `programada` y `kpi`: los gráficos que ejecutan un dataset también quedan en
+  el historial. La vista previa y "Probar" no se registran.
+- Una ejecución en curso hace más del doble de su tiempo límite + 60 s (como mucho 11 min) pasa a `Interrumpida` en el
+  siguiente cron. El cron **reclama** cada dataset de forma atómica antes de ejecutarlo: dos llamadas superpuestas
+  no lo ejecutan dos veces.
+- Avisos: primera falla, un recordatorio cada 24 h mientras siga fallando, y recuperación si la suscripción lo pide.
+  Una corrida del cron manda un único aviso por persona con todo lo que falló. Quien ejecutó a mano no recibe el
+  aviso de su propia ejecución (ya vio el error). Solo reciben quienes siguen activos y con acceso a datasets.
+  "Mis avisos" (encabezado) muestra y edita las suscripciones propias, a datasets y a categorías. Sin correo (§20).
+- Eliminar es **siempre** baja lógica, con motivo en la auditoría y, si tiene historial, escribiendo el código. Si
+  un KPI o gráfico usa el dataset, no se puede eliminar: se listan los usos y se ofrece desactivarlo.
+- Se suma a los componentes compartidos `MenuAcciones` (menú "⋯" de fila) y la columna fija a la derecha de
+  `DataTable` (`fija: 'fin'`), para que las acciones no queden fuera de la vista en 1280 px.
+- El editor del dataset solo suma el campo **Categoría**; su rediseño es la fase 4a.
 
 ---
 

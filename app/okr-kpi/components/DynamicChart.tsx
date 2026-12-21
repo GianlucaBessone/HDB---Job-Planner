@@ -29,7 +29,7 @@ export default function DynamicChart({ grafico, height = 300, onEvents }: Dynami
                 // We use the same endpoint as dataset test, but we should use dataset execute
                 // Wait, if we use datasets/[id]/ejecutar it logs an execution. For dashboards, we might want a silent fetch or just use raw data.
                 // For now, let's call the ejecutar route.
-                const res = await fetch(`/api/datasets/${grafico.datasetId}/ejecutar`, {
+                const res = await fetch(`/api/datasets/${grafico.datasetId}/ejecutar?origen=grafico`, {
                     method: 'POST',
                 });
                 const json = await res.json();

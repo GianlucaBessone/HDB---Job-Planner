@@ -5,6 +5,7 @@ import { CAMPOS_DATASET_VINCULADO } from '@/lib/datos/datasetCampos';
 import { logAudit } from '@/lib/audit';
 import { recalcularTrasNuevaMedicion } from '@/lib/okrKpiEngine';
 import { ejecutarDataset, extraerValorParaKpi } from '@/lib/datasetEngine';
+import { respuestaErrorDataset } from '@/lib/datos/apiDatasets';
 
 export const dynamic = 'force-dynamic';
 
@@ -33,9 +34,10 @@ export async function POST(req: NextRequest, { params: paramsPromise }: { params
 
         // Ejecutar el dataset
         const resultado = await ejecutarDataset(kpi.datasetId, {
-            preview: false,
             usuarioId: auth.userId,
-            tipo: 'Manual'
+            usuarioNombre: auth.nombre,
+            origen: 'kpi',
+            kpiId: kpi.id,
         });
 
         // Extraer el valor para el KPI
@@ -48,15 +50,7 @@ export async function POST(req: NextRequest, { params: paramsPromise }: { params
         // Redondear a 2 decimales
         let valorObtenido = Math.round(valorObtenidoRaw * 100) / 100;
 
-        // Get the user name for snapshot
-        let usuarioNombre: string | null = null;
-        if (auth.userId) {
-            const op = await prisma.operator.findUnique({
-                where: { id: auth.userId },
-                select: { nombreCompleto: true },
-            });
-            usuarioNombre = op?.nombreCompleto || null;
-        }
+        const usuarioNombre = auth.nombre || null;
 
         // Crear medición
         const medicion = await prisma.kpiHistorico.create({
@@ -83,9 +77,8 @@ export async function POST(req: NextRequest, { params: paramsPromise }: { params
         });
 
         return NextResponse.json({ success: true, valorObtenido }, { status: 201 });
-    } catch (error: any) {
-        console.error('Error syncing KPI:', error);
-        return NextResponse.json({ error: error.message || 'Error del servidor al sincronizar' }, { status: 500 });
+    } catch (error) {
+        return respuestaErrorDataset(error, 'Error del servidor al sincronizar', 'Error syncing KPI');
     }
 }
 

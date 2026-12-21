@@ -1,497 +1,606 @@
 'use client';
 
-import ModuleHeader from '@/components/ModuleHeader';
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import { 
-    Database, Plus, Play, Activity, Edit2, Code, LayoutDashboard, 
-    Clock, History, AlertTriangle, Eye, Table as TableIcon, 
-    Trash2, Copy, Search, Filter, CheckCircle2, XCircle, ArrowUpRight,
-    RefreshCw, Layers
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+    Bell, BellOff, BellRing, Copy, Database, Eye, FolderTree, History, Layers, Pause, Pencil, Play, Plus, Trash2,
 } from 'lucide-react';
+import ModuleHeader from '@/components/ModuleHeader';
+import { showToast } from '@/components/Toast';
+import {
+    Button, ConfirmarEliminacion, DataTable, Dialog, Drawer, EmptyState, FilterBar, MenuAcciones, Spinner, useFiltros,
+} from '@/components/ui';
+import type { AccionMenu, ColumnaTabla, DefinicionFiltro } from '@/components/ui';
+import { cn } from '@/lib/cn';
+import { formatDateTimeInline } from '@/lib/formatDate';
+import { useViewState } from '@/lib/hooks/useViewState';
+import { useAcceso } from '@/lib/store/useAccessStore';
+import { useCommandStore } from '@/lib/store/useCommandStore';
+import { coincideBusqueda, coincideFiltro, opcionesDesde } from '@/lib/tablas/filtrar';
+import { tomarBorradorDataset } from '@/lib/datos/borradorDataset';
+import { ESTADOS_DATASET, duracionLegible, estadoDataset, haceCuanto, resumenListado, textoUsos } from '@/lib/datos/listadoDatasets';
 import DatasetFormModal from './DatasetFormModal';
 import DatasetPreviewModal from './DatasetPreviewModal';
-import DatasetHistoryModal from './DatasetHistoryModal';
-import { tomarBorradorDataset } from '@/lib/datos/borradorDataset';
-import { showToast } from '@/components/Toast';
-import ConfirmModal from '@/components/ConfirmModal';
+import { PanelDataset } from './PanelDataset';
+import { ListaEjecuciones } from './ListaEjecuciones';
+import { DetalleEjecucion } from './DetalleEjecucion';
+import { CategoriasDialog } from './CategoriasDialog';
+import { AvisosDialog } from './AvisosDialog';
+import { EstadoDatasetCelda } from './Distintivos';
+import { errorDeRespuesta, type CategoriaDataset, type DatasetFila, type Operador } from './tipos';
 
-type FilterType = 'todos' | 'sql' | 'visual' | 'activos' | 'programados' | 'error';
+type Pestana = 'datasets' | 'ejecuciones';
 
-export default function DatasetsCliente({ user }: { user: any }) {
-    const [datasets, setDatasets] = useState<any[]>([]);
-    const [operators, setOperators] = useState<any[]>([]);
-    const [loading, setLoading] = useState(true);
-    const [showFormModal, setShowFormModal] = useState(false);
-    const [showPreviewModal, setShowPreviewModal] = useState<any | null>(null);
-    const [showHistoryModal, setShowHistoryModal] = useState<any | null>(null);
-    const [editingDataset, setEditingDataset] = useState<any>(null);
-    const [executing, setExecuting] = useState<string | null>(null);
-    const [datasetToDelete, setDatasetToDelete] = useState<string | null>(null);
-    
-    // Search and filter state
-    const [searchQuery, setSearchQuery] = useState('');
-    const [filterTab, setFilterTab] = useState<FilterType>('todos');
+interface Bloqueo {
+    dataset: DatasetFila;
+    usos: { tipo: 'kpi' | 'grafico'; codigo: string; nombre: string }[];
+}
 
-    const fetchData = useCallback(async () => {
-        setLoading(true);
+/**
+ * Motor de datasets: listado compacto con filtros y agrupación por categoría, historial de ejecuciones
+ * (por dataset y global), avisos de falla y categorías. El editor de la consulta sigue en DatasetFormModal.
+ */
+export default function DatasetsCliente({ usuarioId }: { usuarioId: string }) {
+    const acceso = useAcceso();
+    const puedeGestionar = acceso.puede('datasets.gestionar');
+
+    const [datasets, setDatasets] = useState<DatasetFila[]>([]);
+    const [categorias, setCategorias] = useState<CategoriaDataset[]>([]);
+    const [operadores, setOperadores] = useState<Operador[]>([]);
+    const [cargando, setCargando] = useState(true);
+    const [error, setError] = useState<string | null>(null);
+
+    const [vista, setVista] = useViewState<{ pestana: Pestana; agrupar: boolean }>('datasets-vista', { pestana: 'datasets', agrupar: true });
+    const filtros = useFiltros('datasets-lista');
+
+    const [panel, setPanel] = useState<{ datasetId: string; ejecucionId: string | null } | null>(null);
+    const [detalleGlobal, setDetalleGlobal] = useState<{ datasetId: string; ejecucionId: string; titulo: string } | null>(null);
+    const [estadoInicialEjecuciones, setEstadoInicialEjecuciones] = useState<string | null>(null);
+    const [ejecutando, setEjecutando] = useState<Set<string>>(new Set());
+    const [version, setVersion] = useState(0);
+
+    const [formulario, setFormulario] = useState<{ dataset: any } | null>(null);
+    const [abriendo, setAbriendo] = useState<string | null>(null);
+    const [vistaPrevia, setVistaPrevia] = useState<DatasetFila | null>(null);
+    const [aEliminar, setAEliminar] = useState<DatasetFila | null>(null);
+    const [eliminando, setEliminando] = useState(false);
+    const [bloqueo, setBloqueo] = useState<Bloqueo | null>(null);
+    const [dialogo, setDialogo] = useState<'categorias' | 'avisos' | null>(null);
+
+    // ── Datos ──────────────────────────────────────────────────────────────
+    const pedido = useRef(0);
+    const cargar = useCallback(async (silencioso = false) => {
+        const id = ++pedido.current;
+        if (!silencioso) setCargando(true);
+        setError(null);
         try {
-            const [dsRes, opRes] = await Promise.all([
-                fetch('/api/datasets'),
-                fetch('/api/operators'),
-            ]);
-            if (dsRes.ok) setDatasets(await dsRes.json());
-            if (opRes.ok) {
-                const data = await opRes.json();
-                setOperators(data.filter((o: any) => o.activo));
-            }
-        } catch (err) { 
-            console.error(err); 
-            showToast('Error al cargar datasets', 'error');
-        } finally { 
-            setLoading(false); 
+            const [ds, cats] = await Promise.all([fetch('/api/datasets'), fetch('/api/datasets/categorias')]);
+            if (!ds.ok) throw new Error(await errorDeRespuesta(ds, 'No se pudieron cargar los datasets'));
+            const [lista, listaCats] = await Promise.all([ds.json(), cats.ok ? cats.json() : Promise.resolve([])]);
+            if (id !== pedido.current) return;
+            setDatasets(lista);
+            setCategorias(listaCats);
+        } catch (e: any) {
+            if (id === pedido.current) setError(e.message || 'No se pudieron cargar los datasets');
+        } finally {
+            if (id === pedido.current) setCargando(false);
         }
     }, []);
 
-    useEffect(() => {
-        fetchData();
-    }, [fetchData]);
+    const cargarCategorias = useCallback(async () => {
+        const res = await fetch('/api/datasets/categorias');
+        if (res.ok) setCategorias(await res.json());
+        await cargar(true);
+    }, [cargar]);
 
-    // Borrador que deja el diccionario de datos ("Crear dataset"): abre el formulario completado,
-    // sin guardar nada hasta que la persona confirme.
+    useEffect(() => { cargar(); }, [cargar]);
+
+    useEffect(() => {
+        fetch('/api/operators')
+            .then(r => (r.ok ? r.json() : []))
+            .then((lista: Operador[]) => setOperadores(lista.filter(o => o.activo !== false)))
+            .catch(() => setOperadores([]));
+    }, []);
+
+    // Enlaces que llegan por la URL: borrador del diccionario, aviso de falla (dataset + ejecución) o
+    // ejecuciones fallidas. Se leen una vez y se limpia la URL.
     useEffect(() => {
         const params = new URLSearchParams(window.location.search);
-        if (params.get('borrador') !== '1') return;
-        params.delete('borrador');
-        const resto = params.toString();
-        window.history.replaceState(null, '', `${window.location.pathname}${resto ? `?${resto}` : ''}`);
-        const borrador = tomarBorradorDataset();
-        if (!borrador) return;
-        setEditingDataset(borrador);
-        setShowFormModal(true);
-    }, []);
+        const borrador = params.get('borrador') === '1';
+        const datasetId = params.get('dataset');
+        const ejecucionId = params.get('ejecucion');
+        const pestana = params.get('tab');
+        const estado = params.get('estado');
+        if (!borrador && !datasetId && !pestana) return;
+        window.history.replaceState(null, '', window.location.pathname);
 
-    const handleSaveDataset = async (data: any) => {
-        const isEditing = editingDataset && editingDataset.id;
-        const url = isEditing ? `/api/datasets/${editingDataset.id}` : '/api/datasets';
-        const method = isEditing ? 'PUT' : 'POST';
-        try {
-            const res = await fetch(url, {
-                method,
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(data),
-            });
-            if (res.ok) {
-                setShowFormModal(false);
-                setEditingDataset(null);
-                showToast(isEditing ? 'Dataset actualizado correctamente.' : 'Dataset creado correctamente.', 'success');
-                fetchData();
-            } else {
-                const err = await res.json().catch(() => ({ error: 'Error inesperado del servidor' }));
-                showToast(`Error: ${err.error || 'Error del servidor'}${err.detalles ? `\n${err.detalles.join('\n')}` : ''}`, 'error');
-            }
-        } catch (err: any) {
-            console.error(err);
-            showToast(`Error de conexión: ${err.message || 'Error de red'}`, 'error');
+        if (borrador) {
+            const b = tomarBorradorDataset();
+            if (b) setFormulario({ dataset: b });
         }
-    };
-
-    const handleExecute = async (datasetId: string) => {
-        setExecuting(datasetId);
-        try {
-            const res = await fetch(`/api/datasets/${datasetId}/ejecutar`, { method: 'POST' });
-            const data = await res.json();
-            if (res.ok) {
-                showToast(`Ejecución exitosa en ${data.duracionMs}ms. Registros: ${data.cantidadRegistros}`, 'success');
-                fetchData();
-            } else {
-                showToast(`Error de ejecución: ${data.error}`, 'error');
-            }
-        } catch (err) { 
-            console.error(err); 
-            showToast('Error al ejecutar el dataset', 'error');
-        } finally { 
-            setExecuting(null); 
+        if (datasetId) setPanel({ datasetId, ejecucionId });
+        if (pestana === 'ejecuciones') {
+            setVista({ pestana: 'ejecuciones' });
+            if (estado) setEstadoInicialEjecuciones(estado);
         }
-    };
+    }, [setVista]);
 
-    const handleDuplicate = (ds: any) => {
-        const clone = {
-            ...ds,
-            id: undefined,
-            codigoDataset: undefined,
-            nombre: `${ds.nombre} (Copia)`,
-            descripcion: ds.descripcion ? `${ds.descripcion} - Copia` : '',
-        };
-        setEditingDataset(clone);
-        setShowFormModal(true);
-        showToast(`Clonando "${ds.nombre}" como nuevo dataset`, 'info');
-    };
-
-    const handleDelete = (datasetId: string) => {
-        setDatasetToDelete(datasetId);
-    };
-
-    const executeDelete = async (datasetId: string) => {
+    // ── Acciones ───────────────────────────────────────────────────────────
+    const ejecutar = useCallback(async (ds: DatasetFila) => {
+        setEjecutando(prev => new Set(prev).add(ds.id));
         try {
-            const res = await fetch(`/api/datasets/${datasetId}`, { method: 'DELETE' });
+            const res = await fetch(`/api/datasets/${ds.id}/ejecutar`, { method: 'POST' });
+            const cuerpo = await res.json().catch(() => ({}));
             if (res.ok) {
-                showToast('Dataset eliminado correctamente.', 'success');
-                fetchData();
+                const filas = Number(cuerpo.cantidadRegistros ?? 0);
+                showToast(`${ds.codigoDataset}: ${filas.toLocaleString('es-AR')} ${filas === 1 ? 'fila' : 'filas'} en ${duracionLegible(cuerpo.duracionMs)}`, 'success');
             } else {
-                const err = await res.json();
-                showToast(`Error: ${err.error}`, 'error');
+                showToast(`${ds.codigoDataset} falló: ${cuerpo.error || 'error al ejecutar'}`, 'error');
             }
-        } catch (err) { 
-            console.error(err); 
-            showToast('Error de conexión al eliminar', 'error');
+        } catch {
+            showToast('No se pudo conectar con el servidor', 'error');
         } finally {
-            setDatasetToDelete(null);
+            setEjecutando(prev => { const s = new Set(prev); s.delete(ds.id); return s; });
+            setVersion(v => v + 1);
+            cargar(true);
+        }
+    }, [cargar]);
+
+    /** Trae el dataset completo (con la consulta) para editar o duplicar. */
+    const traerCompleto = async (ds: DatasetFila) => {
+        setAbriendo(ds.id);
+        try {
+            const res = await fetch(`/api/datasets/${ds.id}`);
+            if (!res.ok) throw new Error(await errorDeRespuesta(res, 'No se pudo abrir el dataset'));
+            return await res.json();
+        } catch (e: any) {
+            showToast(e.message, 'error');
+            return null;
+        } finally {
+            setAbriendo(null);
         }
     };
 
-    // Filtered and searched datasets
-    const filteredDatasets = useMemo(() => {
-        return datasets.filter(ds => {
-            // Text search
-            if (searchQuery.trim()) {
-                const q = searchQuery.toLowerCase();
-                const matchName = ds.nombre?.toLowerCase().includes(q);
-                const matchCode = ds.codigoDataset?.toLowerCase().includes(q);
-                const matchDesc = ds.descripcion?.toLowerCase().includes(q);
-                const matchSQL = ds.consultaSQL?.toLowerCase().includes(q);
-                if (!matchName && !matchCode && !matchDesc && !matchSQL) return false;
-            }
+    const editar = async (ds: DatasetFila) => {
+        const completo = await traerCompleto(ds);
+        if (completo) setFormulario({ dataset: completo });
+    };
 
-            // Tab filter
-            if (filterTab === 'sql') return ds.modoConsulta === 'SQL';
-            if (filterTab === 'visual') return ds.modoConsulta === 'Visual';
-            if (filterTab === 'activos') return ds.estado === 'Activo' && ds.habilitado !== false;
-            if (filterTab === 'programados') return ds.tipoEjecucion === 'Programada';
-            if (filterTab === 'error') return ds.estado === 'Error';
-
-            return true;
+    const duplicar = async (ds: DatasetFila) => {
+        const completo = await traerCompleto(ds);
+        if (!completo) return;
+        setFormulario({
+            dataset: {
+                ...completo,
+                id: undefined,
+                codigoDataset: undefined,
+                estado: 'Activo',
+                nombre: `${completo.nombre} (copia)`,
+            },
         });
-    }, [datasets, searchQuery, filterTab]);
+    };
 
-    // Summary statistics
-    const stats = useMemo(() => {
-        const total = datasets.length;
-        const activos = datasets.filter(d => d.estado === 'Activo' && d.habilitado !== false).length;
-        const errores = datasets.filter(d => d.estado === 'Error').length;
-        const programados = datasets.filter(d => d.tipoEjecucion === 'Programada').length;
-        const totalVinculados = datasets.reduce((acc, d) => 
-            acc + (d._count?.kpisAsociados || 0) + (d._count?.graficosAsociados || 0), 0
-        );
-        return { total, activos, errores, programados, totalVinculados };
-    }, [datasets]);
+    const guardar = async (datos: any) => {
+        const id = formulario?.dataset?.id as string | undefined;
+        try {
+            const res = await fetch(id ? `/api/datasets/${id}` : '/api/datasets', {
+                method: id ? 'PUT' : 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(datos),
+            });
+            if (!res.ok) {
+                showToast(await errorDeRespuesta(res, 'No se pudo guardar el dataset'), 'error');
+                return;
+            }
+            const guardado = await res.json();
+            setFormulario(null);
+            showToast(id ? 'Dataset actualizado' : `Dataset ${guardado.codigoDataset} creado`, 'success');
+            cargar(true);
+        } catch {
+            showToast('No se pudo conectar con el servidor', 'error');
+        }
+    };
 
-    return (
-        <div className="space-y-6">
-            {/* Header */}
-            <ModuleHeader
-                title="Datasets"
-                description="Motor de extracción de datos, agregaciones y consultas SQL/Visuales para KPIs y Gráficos."
-                icon={<Database className="w-5 h-5" />}
-                toolbar={
-                    <>
-                <div className="flex items-center gap-2.5">
+    const cambiarHabilitado = async (ds: DatasetFila) => {
+        const res = await fetch(`/api/datasets/${ds.id}`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ habilitado: !ds.habilitado }),
+        });
+        if (res.ok) {
+            showToast(ds.habilitado ? `${ds.codigoDataset} desactivado: no se ejecuta hasta reactivarlo` : `${ds.codigoDataset} activado`, 'success');
+            cargar(true);
+        } else {
+            showToast(await errorDeRespuesta(res, 'No se pudo cambiar el estado'), 'error');
+        }
+    };
+
+    const seguir = async (ds: DatasetFila) => {
+        const res = ds.siguiendo
+            ? await fetch(`/api/datasets/suscripciones?datasetId=${ds.id}`, { method: 'DELETE' })
+            : await fetch('/api/datasets/suscripciones', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ datasetId: ds.id }),
+            });
+        if (res.ok) {
+            showToast(ds.siguiendo ? `Dejaste de seguir ${ds.codigoDataset}` : `Te vamos a avisar si ${ds.codigoDataset} falla`, 'success');
+            cargar(true);
+        } else {
+            showToast(await errorDeRespuesta(res, 'No se pudo guardar'), 'error');
+        }
+    };
+
+    const pedirEliminar = async (ds: DatasetFila) => {
+        if (ds._count.kpisAsociados + ds._count.graficosAsociados > 0) {
+            const completo = await traerCompleto(ds);
+            if (!completo) return;
+            setBloqueo({
+                dataset: ds,
+                usos: [
+                    ...(completo.kpisAsociados ?? []).map((k: any) => ({ tipo: 'kpi' as const, codigo: k.codigoKpi, nombre: k.nombre })),
+                    ...(completo.graficosAsociados ?? []).map((g: any) => ({ tipo: 'grafico' as const, codigo: g.codigoGrafico, nombre: g.nombre })),
+                ],
+            });
+            return;
+        }
+        setAEliminar(ds);
+    };
+
+    const eliminar = async (motivo: string) => {
+        if (!aEliminar) return;
+        setEliminando(true);
+        try {
+            const res = await fetch(`/api/datasets/${aEliminar.id}`, {
+                method: 'DELETE',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ motivo }),
+            });
+            if (res.status === 409) {
+                const cuerpo = await res.json();
+                setBloqueo({ dataset: aEliminar, usos: cuerpo.usos ?? [] });
+                setAEliminar(null);
+                return;
+            }
+            if (!res.ok) {
+                showToast(await errorDeRespuesta(res, 'No se pudo eliminar'), 'error');
+                return;
+            }
+            showToast(`${aEliminar.codigoDataset} eliminado. Su historial queda guardado.`, 'success');
+            if (panel?.datasetId === aEliminar.id) setPanel(null);
+            setAEliminar(null);
+            cargar(true);
+        } finally {
+            setEliminando(false);
+        }
+    };
+
+    // ── Atajos del buscador global ─────────────────────────────────────────
+    const registerCommand = useCommandStore(s => s.registerCommand);
+    const unregisterCommand = useCommandStore(s => s.unregisterCommand);
+    const ultimas = useRef({ cargar, puedeGestionar });
+    ultimas.current = { cargar, puedeGestionar };
+    useEffect(() => {
+        registerCommand({ id: 'datasets-refresh', label: 'Actualizar datasets', category: 'Contextual', action: () => ultimas.current.cargar() });
+        registerCommand({
+            id: 'datasets-nuevo',
+            label: 'Nuevo dataset',
+            category: 'Contextual',
+            keywords: ['consulta', 'sql'],
+            action: () => { if (ultimas.current.puedeGestionar) setFormulario({ dataset: null }); },
+        });
+        return () => { unregisterCommand('datasets-refresh'); unregisterCommand('datasets-nuevo'); };
+    }, [registerCommand, unregisterCommand]);
+
+    // ── Filtros y columnas ─────────────────────────────────────────────────
+    const v = filtros.valores;
+    const filtrados = useMemo(() => datasets.filter(d =>
+        coincideBusqueda(filtros.busqueda, [d.codigoDataset, d.nombre, d.descripcion, d.categoria?.nombre, d.responsable?.nombreCompleto])
+        && coincideFiltro(v.categoria, d.categoriaId ?? '')
+        && coincideFiltro(v.estado, estadoDataset(d).clave)
+        && coincideFiltro(v.programacion, d.tipoEjecucion === 'Programada' ? 'programada' : 'manual')
+        && coincideFiltro(v.responsable, d.responsableId ?? '')
+        && (!v.seguimiento?.length || d.siguiendo || d.siguiendoPorCategoria)
+    ), [datasets, filtros.busqueda, v]);
+
+    const definiciones: DefinicionFiltro[] = useMemo(() => {
+        const nombreCategoria = new Map(categorias.map(c => [c.id, c.nombre]));
+        const nombreResponsable = new Map(datasets.filter(d => d.responsable).map(d => [d.responsableId!, d.responsable!.nombreCompleto]));
+        return [
+            { id: 'categoria', etiqueta: 'Categoría', opciones: opcionesDesde(datasets, d => d.categoriaId ?? '', id => (id ? nombreCategoria.get(id) ?? 'Sin categoría' : 'Sin categoría')) },
+            { id: 'estado', etiqueta: 'Estado', opciones: opcionesDesde(datasets, d => estadoDataset(d).clave, c => ESTADOS_DATASET[c as keyof typeof ESTADOS_DATASET]?.etiqueta ?? c) },
+            { id: 'programacion', etiqueta: 'Programación', opciones: opcionesDesde(datasets, d => (d.tipoEjecucion === 'Programada' ? 'programada' : 'manual'), x => (x === 'programada' ? 'Programados' : 'Manuales')) },
+            { id: 'responsable', etiqueta: 'Responsable', opciones: opcionesDesde(datasets, d => d.responsableId ?? '', id => (id ? nombreResponsable.get(id) ?? id : 'Sin responsable')) },
+            { id: 'seguimiento', etiqueta: 'Seguimiento', multiple: false, opciones: [{ valor: 'sigo', etiqueta: 'Los que sigo', cantidad: datasets.filter(d => d.siguiendo || d.siguiendoPorCategoria).length }] },
+        ];
+    }, [datasets, categorias]);
+
+    const accionesFila = useCallback((ds: DatasetFila): AccionMenu[] => [
+        { id: 'historial', etiqueta: 'Historial de ejecuciones', icono: <History />, onClick: () => setPanel({ datasetId: ds.id, ejecucionId: null }) },
+        { id: 'previa', etiqueta: 'Vista previa (10 filas)', icono: <Eye />, onClick: () => setVistaPrevia(ds) },
+        ...(puedeGestionar ? [
+            { id: 'editar', etiqueta: 'Editar', icono: <Pencil />, onClick: () => editar(ds) },
+            { id: 'duplicar', etiqueta: 'Duplicar', icono: <Copy />, onClick: () => duplicar(ds) },
+        ] : []),
+        {
+            id: 'seguir',
+            etiqueta: ds.siguiendo ? 'Dejar de seguir' : 'Seguir (avisarme si falla)',
+            icono: ds.siguiendo ? <BellOff /> : <BellRing />,
+            onClick: () => seguir(ds),
+        },
+        ...(puedeGestionar ? [
+            { id: 'habilitar', etiqueta: ds.habilitado ? 'Desactivar' : 'Activar', icono: ds.habilitado ? <Pause /> : <Play />, onClick: () => cambiarHabilitado(ds) },
+            { id: 'eliminar', etiqueta: 'Eliminar', icono: <Trash2 />, peligro: true, onClick: () => pedirEliminar(ds) },
+        ] : []),
+    ], [puedeGestionar]);
+
+    const columnas: ColumnaTabla<DatasetFila>[] = useMemo(() => [
+        { id: 'estado', encabezado: 'Estado', ancho: 104, valor: d => estadoDataset(d).etiqueta, celda: d => <EstadoDatasetCelda dataset={d} /> },
+        { id: 'codigo', encabezado: 'Código', ancho: 80, ocultable: false, valor: d => d.codigoDataset, clase: 'tabular-nums text-muted-foreground' },
+        {
+            id: 'nombre', encabezado: 'Nombre', ocultable: false, valor: d => d.nombre,
+            celda: d => (
+                <span className="flex min-w-0 items-center gap-1.5" title={d.descripcion ?? undefined}>
+                    <span className="truncate font-medium text-foreground">{d.nombre}</span>
+                    {(d.siguiendo || d.siguiendoPorCategoria) && <Bell className="w-3 h-3 shrink-0 text-muted-foreground" aria-label="Lo seguís" />}
+                </span>
+            ),
+        },
+        { id: 'categoria', encabezado: 'Categoría', ancho: 132, valor: d => d.categoria?.nombre ?? '', oculta: vista.agrupar },
+        {
+            id: 'programacion', encabezado: 'Programación', ancho: 150, valor: d => d.programacion,
+            celda: d => <span className={cn('whitespace-nowrap', d.tipoEjecucion !== 'Programada' && 'text-muted-foreground')}>{d.programacion}{d.tipoEjecucion === 'Programada' && !d.habilitado && ' (pausado)'}</span>,
+        },
+        {
+            id: 'ultima', encabezado: 'Última ejecución', ancho: 124, valor: d => (d.ultima ? new Date(d.ultima.fechaEjecucion) : null),
+            celda: d => d.ultima ? (
+                <span className="whitespace-nowrap" title={`${formatDateTimeInline(d.ultima.fechaEjecucion)} · ${d.ultima.usuarioNombre ?? 'proceso automático'}${d.ultima.mensajeError ? `\n${d.ultima.mensajeError}` : ''}`}>
+                    {haceCuanto(d.ultima.fechaEjecucion)}
+                </span>
+            ) : <span className="text-muted-foreground">Nunca</span>,
+        },
+        {
+            id: 'duracion', encabezado: 'Duración', alinear: 'fin', ancho: 76,
+            valor: d => (d.ultima && d.ultima.estado !== 'EnCurso' ? d.ultima.duracionMs : null),
+            celda: d => <span className="tabular-nums">{d.ultima && d.ultima.estado !== 'EnCurso' ? duracionLegible(d.ultima.duracionMs) : '—'}</span>,
+        },
+        { id: 'filas', encabezado: 'Filas', alinear: 'fin', ancho: 68, valor: d => (d.ultima?.estado === 'Exitosa' ? d.ultima.cantidadRegistros : null) },
+        { id: 'usos', encabezado: 'Usos', ancho: 96, valor: d => textoUsos(d._count), ayuda: 'KPI y gráficos que usan este dataset', clase: 'text-muted-foreground whitespace-nowrap' },
+        { id: 'responsable', encabezado: 'Responsable', ancho: 140, valor: d => d.responsable?.nombreCompleto ?? '' },
+        {
+            id: 'proxima', encabezado: 'Próxima', ancho: 120, oculta: true,
+            valor: d => (d.tipoEjecucion === 'Programada' && d.habilitado && d.proximaEjecucion ? new Date(d.proximaEjecucion) : null),
+            celda: d => (d.tipoEjecucion === 'Programada' && d.habilitado && d.proximaEjecucion ? <span className="whitespace-nowrap">{haceCuanto(d.proximaEjecucion)}</span> : null),
+        },
+        {
+            id: 'acciones', encabezado: '', ancho: 76, alinear: 'fin', ordenable: false, ocultable: false, exportable: false, fija: 'fin',
+            celda: d => (
+                <span className="inline-flex items-center gap-0.5">
                     <button
                         type="button"
-                        onClick={fetchData}
-                        disabled={loading}
-                        className="p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
-                        title="Actualizar listado"
+                        className="btn btn-ghost btn-icon btn-sm btn-icon-inline"
+                        aria-label={`Ejecutar ${d.codigoDataset}`}
+                        title={d.habilitado ? 'Ejecutar ahora' : 'Activalo para ejecutarlo'}
+                        disabled={ejecutando.has(d.id) || !d.habilitado}
+                        onClick={() => ejecutar(d)}
                     >
-                        <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+                        {ejecutando.has(d.id) ? <Spinner className="w-3.5 h-3.5" /> : <Play aria-hidden="true" />}
                     </button>
-                    <button 
-                        onClick={() => { setEditingDataset(null); setShowFormModal(true); }} 
-                        className="flex items-center gap-2 h-10 px-5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-bold transition-all"
-                    >
-                        <Plus className="w-4 h-4" /> Nuevo Dataset
-                    </button>
-                </div>
-                    </>
-                }
+                    {abriendo === d.id ? <Spinner className="w-3.5 h-3.5 mx-2" /> : <MenuAcciones etiqueta={`Acciones de ${d.codigoDataset}`} acciones={accionesFila(d)} />}
+                </span>
+            ),
+        },
+    ], [vista.agrupar, ejecutando, abriendo, ejecutar, accionesFila]);
+
+    // ── Resumen ────────────────────────────────────────────────────────────
+    const resumen = useMemo(() => resumenListado(datasets), [datasets]);
+    const filtrarEstado = (clave: string) => filtros.setValor('estado', [clave]);
+
+    const panelDataset = panel ? datasets.find(d => d.id === panel.datasetId) ?? null : null;
+    // Un enlace a un dataset que no está (dado de baja o sin acceso) no deja el panel abierto en blanco.
+    useEffect(() => {
+        if (panel && !cargando && datasets.length > 0 && !panelDataset) {
+            showToast('Ese dataset ya no está disponible', 'info');
+            setPanel(null);
+        }
+    }, [panel, panelDataset, cargando, datasets.length]);
+
+    const sinDatasets = !cargando && !error && datasets.length === 0;
+    const pestana = vista.pestana;
+
+    const accionesEncabezado = [
+        { id: 'avisos', label: 'Mis avisos', icon: <Bell className="w-4 h-4" />, onClick: () => setDialogo('avisos'), variant: 'ghost' as const, hideLabelOnMobile: true },
+        ...(puedeGestionar ? [
+            { id: 'categorias', label: 'Categorías', icon: <FolderTree className="w-4 h-4" />, onClick: () => setDialogo('categorias'), variant: 'outline' as const, hideLabelOnMobile: true },
+            { id: 'nuevo', label: 'Nuevo dataset', icon: <Plus className="w-4 h-4" />, onClick: () => setFormulario({ dataset: null }), variant: 'primary' as const },
+        ] : []),
+    ];
+
+    return (
+        <div className="flex flex-col gap-4">
+            <ModuleHeader
+                title="Datasets"
+                description="Consultas que alimentan indicadores, gráficos y tableros."
+                icon={<Database className="w-5 h-5" />}
+                tabs={[
+                    { id: 'datasets', label: 'Datasets', count: datasets.length || undefined },
+                    { id: 'ejecuciones', label: 'Ejecuciones' },
+                ]}
+                activeTabId={pestana}
+                onTabChange={id => setVista({ pestana: id as Pestana })}
+                actions={accionesEncabezado}
             />
 
-            {/* Quick Metrics Bar */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                <div className="bg-card text-card-foreground p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs flex items-center gap-3">
-                    <div className="w-9 h-9 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 flex items-center justify-center text-indigo-600 dark:text-indigo-400">
-                        <Layers className="w-4 h-4" />
-                    </div>
-                    <div>
-                        <div className="text-lg font-bold text-slate-800 dark:text-slate-100">{stats.total}</div>
-                        <div className="text-[11px] font-bold text-slate-400 uppercase tracking-wide">Total Datasets</div>
-                    </div>
-                </div>
-
-                <div className="bg-card text-card-foreground p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs flex items-center gap-3">
-                    <div className="w-9 h-9 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 flex items-center justify-center text-emerald-600 dark:text-emerald-400">
-                        <CheckCircle2 className="w-4 h-4" />
-                    </div>
-                    <div>
-                        <div className="text-lg font-bold text-emerald-600 dark:text-emerald-400">{stats.activos}</div>
-                        <div className="text-[11px] font-bold text-slate-400 uppercase tracking-wide">Activos</div>
-                    </div>
-                </div>
-
-                <div className="bg-card text-card-foreground p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs flex items-center gap-3">
-                    <div className="w-9 h-9 rounded-lg bg-amber-50 dark:bg-amber-950/60 flex items-center justify-center text-amber-600 dark:text-amber-400">
-                        <Clock className="w-4 h-4" />
-                    </div>
-                    <div>
-                        <div className="text-lg font-bold text-amber-600 dark:text-amber-400">{stats.programados}</div>
-                        <div className="text-[11px] font-bold text-slate-400 uppercase tracking-wide">Programados</div>
-                    </div>
-                </div>
-
-                <div className="bg-card text-card-foreground p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs flex items-center gap-3">
-                    <div className="w-9 h-9 rounded-lg bg-rose-50 dark:bg-rose-950/60 flex items-center justify-center text-rose-600 dark:text-rose-400">
-                        <AlertTriangle className="w-4 h-4" />
-                    </div>
-                    <div>
-                        <div className="text-lg font-bold text-rose-600 dark:text-rose-400">{stats.errores}</div>
-                        <div className="text-[11px] font-bold text-slate-400 uppercase tracking-wide">Con Error</div>
-                    </div>
-                </div>
-            </div>
-
-            {/* Search and Filters Toolbar */}
-            <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
-                <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0 custom-scrollbar">
-                    {[
-                        { key: 'todos', label: 'Todos' },
-                        { key: 'sql', label: 'Modo SQL' },
-                        { key: 'visual', label: 'Modo Visual' },
-                        { key: 'activos', label: 'Activos' },
-                        { key: 'programados', label: 'Programados' },
-                        { key: 'error', label: 'Con Error' },
-                    ].map(tab => (
-                        <button
-                            key={tab.key}
-                            type="button"
-                            onClick={() => setFilterTab(tab.key as FilterType)}
-                            className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all shrink-0 ${
-                                filterTab === tab.key
-                                    ? 'bg-indigo-600 text-white shadow-xs'
-                                    : 'bg-card text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800'
-                            }`}
-                        >
-                            {tab.label}
-                        </button>
-                    ))}
-                </div>
-
-                <div className="relative w-full sm:w-72">
-                    <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-                    <input 
-                        type="text" 
-                        value={searchQuery}
-                        onChange={e => setSearchQuery(e.target.value)}
-                        placeholder="Buscar por nombre, código o SQL..."
-                        className="w-full h-9 pl-9 pr-3 text-xs bg-card text-card-foreground border border-slate-200 dark:border-slate-700 rounded-xl outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 transition-all"
+            {pestana === 'datasets' ? (
+                <>
+                    {!cargando && datasets.length > 0 && (
+                        <p className="text-[13px] text-muted-foreground" aria-live="polite">
+                            {resumen.total} {resumen.total === 1 ? 'dataset' : 'datasets'}
+                            {resumen.conError > 0 && (
+                                <> · <button type="button" className="text-danger-700 dark:text-danger-400 hover:underline" onClick={() => filtrarEstado('error')}>
+                                    {resumen.conError} con error
+                                </button></>
+                            )}
+                            {resumen.programados > 0 && <> · {resumen.programados} {resumen.programados === 1 ? 'programado' : 'programados'}</>}
+                            {resumen.proxima && <> · próxima ejecución {haceCuanto(resumen.proxima)}</>}
+                        </p>
+                    )}
+                    {!sinDatasets && (
+                        <FilterBar
+                            busqueda={filtros.busqueda}
+                            onBusqueda={filtros.setBusqueda}
+                            placeholder="Buscar por código, nombre o responsable…"
+                            filtros={definiciones}
+                            valores={filtros.valores}
+                            onCambio={filtros.setValor}
+                            onLimpiar={filtros.limpiar}
+                            extra={
+                                <button
+                                    type="button"
+                                    className={cn('btn btn-sm', vista.agrupar ? 'btn-tonal' : 'btn-ghost')}
+                                    aria-pressed={vista.agrupar}
+                                    onClick={() => setVista({ agrupar: !vista.agrupar })}
+                                >
+                                    <Layers aria-hidden="true" /> Agrupar por categoría
+                                </button>
+                            }
+                        />
+                    )}
+                    <DataTable
+                        etiqueta="Datasets"
+                        datos={filtrados}
+                        columnas={columnas}
+                        idFila={d => d.id}
+                        nombreFila={d => `${d.codigoDataset} ${d.nombre}`}
+                        unidad={['dataset', 'datasets']}
+                        claveVista="datasets"
+                        ordenInicial={{ id: 'codigo' }}
+                        agrupar={vista.agrupar ? {
+                            clave: d => d.categoria?.nombre ?? null,
+                            orden: categorias.map(c => c.nombre),
+                            sinGrupo: 'Sin categoría',
+                            resumen: filas => {
+                                const errores = filas.filter(f => estadoDataset(f).clave === 'error').length;
+                                return errores > 0 ? <span className="text-danger-700 dark:text-danger-400">{errores} con error</span> : null;
+                            },
+                        } : null}
+                        exportar="datasets"
+                        onFila={d => setPanel({ datasetId: d.id, ejecucionId: null })}
+                        filaActiva={panel?.datasetId}
+                        claseFila={d => (!d.habilitado ? 'opacity-60' : undefined)}
+                        cargando={cargando}
+                        error={error}
+                        onReintentar={() => cargar()}
+                        vacio={sinDatasets ? (
+                            <EmptyState
+                                icon={<Database className="w-6 h-6" />}
+                                title="Todavía no hay datasets"
+                                description="Un dataset es una consulta guardada que alimenta indicadores y gráficos."
+                                action={puedeGestionar ? <Button icon={<Plus />} onClick={() => setFormulario({ dataset: null })}>Nuevo dataset</Button> : undefined}
+                            />
+                        ) : (
+                            <EmptyState title="Ningún dataset coincide con los filtros" action={<Button variant="secondary" onClick={filtros.limpiar}>Limpiar filtros</Button>} />
+                        )}
                     />
-                    {searchQuery && (
-                        <button 
-                            type="button"
-                            onClick={() => setSearchQuery('')}
-                            className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
-                        >
-                            <XCircle className="w-3.5 h-3.5" />
-                        </button>
-                    )}
-                </div>
-            </div>
-
-            {/* Datasets Grid */}
-            {loading ? (
-                <div className="flex flex-col items-center justify-center py-20 gap-3">
-                    <div className="w-10 h-10 border-4 border-indigo-200 border-t-indigo-600 rounded-full animate-spin" />
-                    <p className="text-xs text-slate-400">Cargando catálogo de datasets...</p>
-                </div>
-            ) : filteredDatasets.length === 0 ? (
-                <div className="bg-card text-card-foreground border border-dashed border-slate-300 dark:border-slate-700 rounded-2xl p-12 text-center">
-                    <Database className="w-12 h-12 mx-auto mb-3 text-slate-300 dark:text-slate-600" />
-                    <h3 className="text-base font-bold text-slate-700 dark:text-slate-300 mb-1">
-                        {searchQuery || filterTab !== 'todos' ? 'No se encontraron datasets' : 'Sin Datasets Registrados'}
-                    </h3>
-                    <p className="text-xs text-slate-400 max-w-md mx-auto mb-4">
-                        {searchQuery || filterTab !== 'todos'
-                            ? 'Probá cambiando el filtro o los términos de búsqueda para encontrar los datasets deseados.'
-                            : 'Creá tu primer dataset para consultar la base de datos y alimentar KPIs y gráficos.'}
-                    </p>
-                    {searchQuery || filterTab !== 'todos' ? (
-                        <button 
-                            type="button"
-                            onClick={() => { setSearchQuery(''); setFilterTab('todos'); }}
-                            className="px-4 py-2 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-xs font-bold rounded-xl transition-colors"
-                        >
-                            Restablecer Filtros
-                        </button>
-                    ) : (
-                        <button 
-                            onClick={() => { setEditingDataset(null); setShowFormModal(true); }}
-                            className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-xl transition-all"
-                        >
-                            Crear Nuevo Dataset
-                        </button>
-                    )}
-                </div>
+                </>
             ) : (
-                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                    {filteredDatasets.map(ds => {
-                        const isSQL = ds.modoConsulta === 'SQL';
-                        const lastExecDate = ds.ultimaEjecucion ? new Date(ds.ultimaEjecucion).toLocaleString() : 'Sin ejecución';
-
-                        return (
-                            <div 
-                                key={ds.id} 
-                                className="bg-card text-card-foreground border border-slate-200 dark:border-slate-800 rounded-2xl shadow-xs hover:shadow-md transition-all p-5 flex flex-col group relative"
-                            >
-                                <div className="flex justify-between items-start mb-3 gap-3">
-                                    <div className="min-w-0">
-                                        <div className="flex items-center gap-2 mb-1.5 flex-wrap">
-                                            <span className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-900/40 px-2 py-0.5 rounded uppercase tracking-wider font-mono">
-                                                {ds.codigoDataset}
-                                            </span>
-                                            <span className={`text-[11px] font-bold px-2 py-0.5 rounded uppercase ${
-                                                ds.estado === 'Activo' ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-400' :
-                                                ds.estado === 'Error' ? 'bg-rose-50 text-rose-600 dark:bg-rose-950/60 dark:text-rose-400' :
-                                                'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400'
-                                            }`}>
-                                                {ds.estado}
-                                            </span>
-                                            <span className="text-[11px] font-semibold text-slate-500 bg-slate-100 dark:bg-slate-800 px-2 py-0.5 rounded">
-                                                {isSQL ? 'SQL' : 'Visual'}
-                                            </span>
-                                            {!ds.habilitado && (
-                                                <span className="text-[11px] font-bold bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300 px-2 py-0.5 rounded uppercase">
-                                                    Deshabilitado
-                                                </span>
-                                            )}
-                                        </div>
-                                        <h3 className="text-base font-bold text-slate-800 dark:text-slate-100 truncate" title={ds.nombre}>
-                                            {ds.nombre}
-                                        </h3>
-                                    </div>
-
-                                    {/* Action buttons on card header */}
-                                    <div className="flex items-center gap-1 opacity-90 sm:opacity-0 group-hover:opacity-100 transition-opacity">
-                                        <button 
-                                            onClick={() => setShowPreviewModal(ds)} 
-                                            className="p-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg text-slate-400 hover:text-indigo-600 transition-colors" 
-                                            title="Previsualizar Datos"
-                                        >
-                                            <Eye className="w-4 h-4" />
-                                        </button>
-                                        <button 
-                                            onClick={() => handleDuplicate(ds)} 
-                                            className="p-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg text-slate-400 hover:text-indigo-600 transition-colors" 
-                                            title="Duplicar Dataset"
-                                        >
-                                            <Copy className="w-4 h-4" />
-                                        </button>
-                                        <button 
-                                            onClick={() => { setEditingDataset(ds); setShowFormModal(true); }} 
-                                            className="p-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg text-slate-400 hover:text-indigo-600 transition-colors" 
-                                            title="Editar Dataset"
-                                        >
-                                            <Edit2 className="w-4 h-4" />
-                                        </button>
-                                        <button 
-                                            onClick={() => handleDelete(ds.id)} 
-                                            className="p-1.5 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg text-slate-400 hover:text-rose-600 transition-colors" 
-                                            title="Eliminar Dataset"
-                                        >
-                                            <Trash2 className="w-4 h-4" />
-                                        </button>
-                                    </div>
-                                </div>
-
-                                <p className="text-xs text-slate-500 dark:text-slate-400 line-clamp-2 mb-3.5 flex-1">
-                                    {ds.descripcion || 'Sin descripción detallada.'}
-                                </p>
-                                
-                                {/* Info Box */}
-                                <div className="grid grid-cols-2 gap-2 text-xs text-slate-500 dark:text-slate-400 mb-3.5 bg-slate-50/70 dark:bg-slate-900/40 p-2.5 rounded-xl border border-slate-100 dark:border-slate-800">
-                                    <div className="flex items-center gap-1.5 truncate">
-                                        <TableIcon className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                                        <span className="truncate">{isSQL ? 'Query SQL' : 'Visual Builder'}</span>
-                                    </div>
-                                    <div className="flex items-center gap-1.5 truncate">
-                                        <Clock className="w-3.5 h-3.5 text-slate-400 shrink-0" /> 
-                                        <span className="truncate">{ds.tipoEjecucion === 'Manual' ? 'Manual' : `Cron: ${ds.frecuencia}`}</span>
-                                    </div>
-                                    <div className="flex items-center gap-1.5">
-                                        <Activity className="w-3.5 h-3.5 text-slate-400 shrink-0" /> 
-                                        <span>KPIs: <strong>{ds._count?.kpisAsociados || 0}</strong></span>
-                                    </div>
-                                    <div className="flex items-center gap-1.5">
-                                        <LayoutDashboard className="w-3.5 h-3.5 text-slate-400 shrink-0" /> 
-                                        <span>Gráficos: <strong>{ds._count?.graficosAsociados || 0}</strong></span>
-                                    </div>
-                                </div>
-
-                                <div className="text-[11px] text-slate-400 mb-3 flex items-center justify-between">
-                                    <span>Última ejec: <strong className="text-slate-600 dark:text-slate-300 font-normal">{lastExecDate}</strong></span>
-                                    {ds.limiteRegistros && (
-                                        <span className="font-mono text-[11px]">Máx {ds.limiteRegistros} filas</span>
-                                    )}
-                                </div>
-
-                                {/* Footer actions */}
-                                <div className="flex items-center justify-between border-t border-slate-100 dark:border-slate-800 pt-3 mt-auto">
-                                    <button 
-                                        onClick={() => setShowHistoryModal(ds)} 
-                                        className="flex items-center gap-1.5 text-xs font-bold text-slate-500 hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors"
-                                    >
-                                        <History className="w-3.5 h-3.5" /> Historial ({ds._count?.historico || 0})
-                                    </button>
-                                    <button 
-                                        onClick={() => handleExecute(ds.id)} 
-                                        disabled={executing === ds.id}
-                                        className="flex items-center gap-1.5 h-8 px-3.5 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 rounded-lg text-xs font-bold hover:bg-indigo-100 dark:hover:bg-indigo-900/60 transition-all disabled:opacity-50"
-                                    >
-                                        <Play className={`w-3.5 h-3.5 ${executing === ds.id ? 'animate-spin' : ''}`} /> 
-                                        {executing === ds.id ? 'Ejecutando...' : 'Ejecutar Ahora'}
-                                    </button>
-                                </div>
-                            </div>
-                        );
-                    })}
-                </div>
-            )}
-
-            {showFormModal && (
-                <DatasetFormModal 
-                    dataset={editingDataset} 
-                    operators={operators} 
-                    onClose={() => { setShowFormModal(false); setEditingDataset(null); }} 
-                    onSave={handleSaveDataset} 
+                <ListaEjecuciones
+                    categorias={categorias}
+                    datasets={datasets}
+                    estadoInicial={estadoInicialEjecuciones}
+                    version={version}
+                    filaActiva={detalleGlobal?.ejecucionId}
+                    onAbrir={e => setDetalleGlobal({ datasetId: e.datasetId, ejecucionId: e.id, titulo: `${e.dataset.codigoDataset} · ${e.dataset.nombre}` })}
                 />
             )}
-            {showPreviewModal && (
-                <DatasetPreviewModal 
-                    dataset={showPreviewModal} 
-                    onClose={() => setShowPreviewModal(null)} 
-                />
-            )}
-            {showHistoryModal && (
-                <DatasetHistoryModal 
-                    dataset={showHistoryModal} 
-                    onClose={() => setShowHistoryModal(null)} 
-                />
-            )}
-            <ConfirmModal 
-                isOpen={datasetToDelete !== null} 
-                onClose={() => setDatasetToDelete(null)} 
-                onConfirm={() => { if (datasetToDelete) executeDelete(datasetToDelete); }} 
-                title="Eliminar Dataset" 
-                message="¿Estás seguro de que deseas eliminar este dataset? Si tiene KPIs vinculados se desactivará automáticamente para preservar la integridad de datos." 
-                isDestructive={true} 
+
+            <PanelDataset
+                dataset={panelDataset}
+                ejecucionInicial={panel?.ejecucionId}
+                usuarioId={usuarioId}
+                puedeGestionar={puedeGestionar}
+                operadores={operadores}
+                ejecutando={!!panelDataset && ejecutando.has(panelDataset.id)}
+                version={version}
+                onCerrar={() => setPanel(null)}
+                onEjecutar={ejecutar}
+                onEditar={editar}
+                onCambio={() => cargar(true)}
             />
+
+            <Drawer
+                isOpen={!!detalleGlobal}
+                onClose={() => setDetalleGlobal(null)}
+                size="md"
+                title={detalleGlobal?.titulo}
+                subtitle="Detalle de la ejecución"
+                actions={detalleGlobal && datasets.some(d => d.id === detalleGlobal.datasetId) ? (
+                    <Button variant="ghost" size="sm" onClick={() => { const d = detalleGlobal; setDetalleGlobal(null); setPanel({ datasetId: d.datasetId, ejecucionId: null }); }}>
+                        Ver dataset
+                    </Button>
+                ) : undefined}
+            >
+                {detalleGlobal && <div className="p-4 sm:p-5"><DetalleEjecucion datasetId={detalleGlobal.datasetId} ejecucionId={detalleGlobal.ejecucionId} /></div>}
+            </Drawer>
+
+            {formulario && (
+                <DatasetFormModal
+                    dataset={formulario.dataset}
+                    operators={operadores}
+                    categorias={categorias}
+                    onClose={() => setFormulario(null)}
+                    onSave={guardar}
+                />
+            )}
+            {vistaPrevia && <DatasetPreviewModal dataset={vistaPrevia} onClose={() => setVistaPrevia(null)} />}
+
+            <ConfirmarEliminacion
+                open={!!aEliminar}
+                onCancel={() => setAEliminar(null)}
+                onConfirm={eliminar}
+                tipo="dataset"
+                nombre={aEliminar?.nombre ?? ''}
+                codigo={aEliminar?.codigoDataset}
+                afectados={aEliminar ? [
+                    ...(aEliminar._count.historico > 0 ? [`${aEliminar._count.historico.toLocaleString('es-AR')} ejecuciones en el historial (se conservan)`] : []),
+                    ...(aEliminar._count.suscripciones > 0 ? [`${aEliminar._count.suscripciones} ${aEliminar._count.suscripciones === 1 ? 'persona deja' : 'personas dejan'} de recibir sus avisos`] : []),
+                ] : []}
+                consecuencia="Deja de aparecer en el listado y no se vuelve a ejecutar. Su historial queda guardado y la eliminación se registra en la auditoría."
+                exigirCodigo={(aEliminar?._count.historico ?? 0) > 0}
+                cargando={eliminando}
+            />
+
+            <Dialog
+                open={!!bloqueo}
+                onClose={() => setBloqueo(null)}
+                title={bloqueo ? `No se puede eliminar ${bloqueo.dataset.codigoDataset}` : ''}
+                description="Lo usan estos indicadores o gráficos. Quitalo de ahí antes de eliminarlo, o desactivalo para que no se ejecute."
+                size="md"
+                footer={bloqueo && (
+                    <>
+                        <Button variant="secondary" onClick={() => setBloqueo(null)}>Cerrar</Button>
+                        {bloqueo.dataset.habilitado && (
+                            <Button variant="primary" icon={<Pause />} onClick={() => { const ds = bloqueo.dataset; setBloqueo(null); cambiarHabilitado(ds); }}>
+                                Desactivar
+                            </Button>
+                        )}
+                    </>
+                )}
+            >
+                <ul className="divide-y divide-border rounded-lg border border-border">
+                    {bloqueo?.usos.map(u => (
+                        <li key={`${u.tipo}-${u.codigo}`} className="flex items-center gap-2 px-3 py-2 text-[13px]">
+                            <span className="text-muted-foreground w-14 shrink-0">{u.tipo === 'kpi' ? 'KPI' : 'Gráfico'}</span>
+                            <span className="tabular-nums text-muted-foreground">{u.codigo}</span>
+                            <span className="truncate text-foreground">{u.nombre}</span>
+                        </li>
+                    ))}
+                </ul>
+            </Dialog>
+
+            {puedeGestionar && (
+                <CategoriasDialog open={dialogo === 'categorias'} categorias={categorias} onClose={() => setDialogo(null)} onCambio={cargarCategorias} />
+            )}
+            <AvisosDialog open={dialogo === 'avisos'} categorias={categorias} onClose={() => setDialogo(null)} onCambio={() => cargar(true)} />
         </div>
     );
 }

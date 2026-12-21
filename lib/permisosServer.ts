@@ -17,7 +17,7 @@ import { NextResponse } from 'next/server';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { getSessionFromRequest } from '@/lib/auth';
-import { AjusteRolFuncion, EfectoPermiso, FuncionId, PermisoEspecial, aplicarFuncionesPorRol, normalizarRol, puedeFuncion } from '@/lib/permisos';
+import { type AjusteRolFuncion, type EfectoPermiso, type FuncionId, type PermisoEspecial, aplicarFuncionesPorRol, normalizarRol, puedeFuncion } from '@/lib/permisos';
 
 /**
  * La tabla OperatorPermiso todavía no existe en la base (falta `prisma db push`).
