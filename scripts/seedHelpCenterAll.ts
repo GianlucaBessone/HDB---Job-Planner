@@ -82,8 +82,8 @@ async function main() {
 3. Si el proyecto requiere GPS, la aplicación validará que se encuentre dentro del radio permitido (geovalla configurada).
 4. Presione **Confirmar Fichada**.
 
-### Modo Offline
-Si no tiene conexión a internet en el sitio, la fichada se guardará localmente en la base de datos interna de su dispositivo (Modo Offline) y se sincronizará automáticamente cuando recupere la conexión. Las fichadas offline se marcan de color naranja y quedan pendientes de validación por el supervisor.`,
+### Sin conexión
+La fichada necesita conexión en el momento: no se guarda en el teléfono para enviarla después. Si no hay señal, la pantalla avisa que la fichada no se registró; vuelva a fichar cuando tenga conexión. La jornada está registrada cuando aparece en **Jornadas activas**.`,
       objetivo: 'Garantizar el registro preciso de asistencia, tiempos de traslado y ubicación del personal en tiempo real.',
       comoAcceder: 'Desde el menú de navegación lateral o la pantalla de inicio del operador, seleccione "Fichado (GPS/QR)".',
       buenasPracticas: '- Asegúrese de tener el GPS activo y otorgar permisos de ubicación a la aplicación.\n- Fiche su egreso al finalizar la jornada para evitar inconsistencias en las liquidaciones.',

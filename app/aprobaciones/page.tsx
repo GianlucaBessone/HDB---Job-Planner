@@ -21,6 +21,7 @@ import {
 import { safeApiRequest } from "@/lib/offline";
 import { formatDate } from "@/lib/formatDate";
 import { showToast } from "@/components/Toast";
+import { Badge } from "@/components/ui";
 import TimeEntryMapView from "@/components/TimeEntryMapView";
 
 const parseFlags = (flags: any): string[] => {
@@ -117,6 +118,9 @@ export default function ApprovalsPage() {
                 showToast(action === 'APPROVED' ? "Fichada aprobada" : "Fichada rechazada", "success");
                 loadEntries();
                 setSelectedEntry(null);
+            } else {
+                const err = await res.json().catch(() => null);
+                showToast(err?.error || (action === 'APPROVED' ? 'No se pudo aprobar la fichada' : 'No se pudo rechazar la fichada'), "error");
             }
         } catch (error) {
             showToast("Error al procesar acción", "error");
@@ -290,6 +294,8 @@ export default function ApprovalsPage() {
 
 function EntryDetail({ entry, onAction }: { entry: any, onAction: (id: string, action: 'APPROVED' | 'REJECTED') => void }) {
     const flags = parseFlags(entry.validationFlags);
+    // Rechazar borra la fichada: con la jornada abierta el operador no podría marcar la salida.
+    const jornadaAbierta = !entry.horaEgreso;
     
     return (
         <div className="bg-card text-card-foreground rounded-3xl border border-slate-200 dark:border-slate-700 shadow-xl overflow-hidden animate-in zoom-in-95 duration-200">
@@ -344,6 +350,7 @@ function EntryDetail({ entry, onAction }: { entry: any, onAction: (id: string, a
                              <div className="flex items-center gap-2">
                                  <Clock className="w-4 h-4 text-primary" />
                                 <span className="text-sm font-bold text-slate-700 dark:text-slate-200">{formatDate(entry.fecha)} a las {entry.horaIngreso || entry.horaEgreso}</span>
+                                {jornadaAbierta && <Badge tone="warning">Jornada abierta</Badge>}
                              </div>
                              <div className="flex items-center gap-2">
                                 <AlertTriangle className="w-4 h-4 text-amber-500" />
@@ -352,19 +359,28 @@ function EntryDetail({ entry, onAction }: { entry: any, onAction: (id: string, a
                         </div>
                     </div>
 
-                    <div className="flex gap-3">
-                        <button 
-                            onClick={() => onAction(entry.id, 'REJECTED')}
-                            className="px-6 py-3 bg-rose-50 text-rose-600 rounded-2xl font-semibold text-xs border border-rose-100 hover:bg-rose-100 transition-all flex items-center gap-2"
-                        >
-                            <XCircle className="w-4 h-4" /> Rechazar
-                        </button>
-                        <button 
-                            onClick={() => onAction(entry.id, 'APPROVED')}
-                            className="px-8 py-3 bg-emerald-500 text-white rounded-2xl font-semibold text-xs hover:bg-emerald-600 transition-all flex items-center gap-2"
-                        >
-                            <CheckCircle2 className="w-4 h-4" /> Aprobar Fichada
-                        </button>
+                    <div className="flex flex-col items-end gap-2">
+                        <div className="flex gap-3">
+                            <button 
+                                onClick={() => onAction(entry.id, 'REJECTED')}
+                                disabled={jornadaAbierta}
+                                title={jornadaAbierta ? 'Se puede rechazar cuando el operador marque la salida' : undefined}
+                                className="px-6 py-3 bg-rose-50 text-rose-600 rounded-2xl font-semibold text-xs border border-rose-100 hover:bg-rose-100 transition-all flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-rose-50"
+                            >
+                                <XCircle className="w-4 h-4" /> Rechazar
+                            </button>
+                            <button 
+                                onClick={() => onAction(entry.id, 'APPROVED')}
+                                className="px-8 py-3 bg-emerald-500 text-white rounded-2xl font-semibold text-xs hover:bg-emerald-600 transition-all flex items-center gap-2"
+                            >
+                                <CheckCircle2 className="w-4 h-4" /> Aprobar Fichada
+                            </button>
+                        </div>
+                        {jornadaAbierta && (
+                            <p className="text-xs text-muted-foreground max-w-xs text-right">
+                                La jornada sigue abierta: rechazarla la borraría y el operador no podría marcar la salida. Podés aprobarla ahora o rechazarla cuando fiche la salida.
+                            </p>
+                        )}
                     </div>
                 </div>
 

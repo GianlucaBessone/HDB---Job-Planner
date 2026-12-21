@@ -368,9 +368,9 @@ export default function PunchInPage() {
                     setForceConfirmed(false);
                     return;
                 }
-                // La jornada ya no está abierta (cerrada desde otro dispositivo o por un supervisor)
+                // La jornada ya no figura abierta en el servidor (p. ej. se cerró desde otro equipo).
                 if (res.status === 404 && action === 'OUT') {
-                    showToast("Esta jornada ya estaba cerrada.", "info");
+                    showToast("Esa jornada ya no figura abierta. Actualizamos la lista: si falta tu jornada, avisale a tu supervisor.", "info");
                     await loadData(currentUser.id);
                     return;
                 }
