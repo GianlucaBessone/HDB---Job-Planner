@@ -293,6 +293,28 @@ automático no responde".
 Las próximas fechas las calcula el servidor (`POST /api/datasets/programacion/previsualizar`): lo que se ve es lo que
 va a pasar.
 
+**Implementado (fase 4a).** Migración `prisma/sql/20261221_bi_programacion` (aditiva). Diferencias con el boceto:
+
+- La zona horaria no va en el JSON: sigue siendo `Dataset.zonaHoraria` (la misma que usan las variables de fecha).
+  `inicio` es opcional (sin él, rige desde ahora). `una_vez` guarda `fecha` y `hora` por separado.
+- Las próximas fechas del editor las calcula el navegador con el **mismo** motor puro (`lib/datos/programacion.ts`)
+  que usa el servidor, sin un endpoint aparte. Al guardar, el servidor recalcula la próxima ejecución y rechaza una
+  programación activa que ya no tiene fechas futuras.
+- La toma atómica no usa una columna `ejecucionTomadaEn`: el cron reclama cada dataset con
+  `UPDATE … WHERE "proximaEjecucion" = <valor leído>` y en la misma sentencia escribe la siguiente. Probado con dos
+  llamadas simultáneas: ninguna ejecución doble. `una_vez` queda pausada al ejecutarse.
+- El cron responde enseguida y ejecuta después de responder (`after()` de Next), para que el tiempo límite del
+  servicio que lo llama no lo corte; `?esperar=1` espera el resultado. Presupuesto de 240 s, 2 en paralelo; lo que
+  no entra queda para el próximo llamado. Un dataset atrasado se ejecuta **una vez**, no se recuperan las corridas
+  perdidas.
+- El paso 6 (actualizar los KPI automáticos) queda para la fase 8.
+- Disparador: en Datasets, quien tiene `datasets.gestionar` usa **Configurar disparador**, que crea o actualiza por
+  API el trabajo de cron-job.org (cada 5 minutos, con el secreto en un encabezado) y queda en la auditoría. Necesita
+  `CRON_SECRET` y `CRONJOB_ORG_API_KEY` en el servidor de producción; en las vistas previas y en local no se ofrece.
+  La tabla `CronLatido` guarda el último llamado y su resultado; el aviso aparece si hay datasets programados y el
+  último llamado tiene más de 15 minutos.
+- Las columnas viejas (`frecuencia`, `horaEjecucion`, `cronExpresion`) ya no se escriben; se retiran en la limpieza.
+
 ---
 
 ## 6. Editor de consultas (fases 4a–4c)
@@ -389,6 +411,27 @@ servidor [R6].
 
 No se propone IA: el problema es de descubrimiento (qué tablas, cómo se unen) y lo resuelven el diccionario y las
 claves foráneas de forma exacta.
+
+**Implementado (fase 4a, modo SQL).** El formulario modal se reemplazó por una página (`/datasets/nuevo`,
+`/datasets/[id]`) con dos pestañas, **Consulta** y **Programación**, y tres columnas: tablas y variables, SQL con el
+resultado de la prueba debajo, y propiedades.
+
+- Editor: CodeMirror 6 (`@uiw/react-codemirror` y paquetes `@codemirror/*`, MIT). Reemplaza a
+  `react-simple-code-editor` y `prismjs`, que se quitaron.
+- Autocompletado de tablas, de columnas (también sin escribir la tabla delante, para las tablas del `FROM`/`JOIN`) y
+  de variables, con las comillas que exige PostgreSQL.
+- Validación mientras se escribe (`POST /api/datasets/validar`):
+  - **Errores**, que impiden guardar: sintaxis con línea y columna, variables no definidas, reglas de seguridad.
+  - **Avisos**, que no lo impiden: tablas fuera del diccionario, columnas que no existen (con sugerencia, y el caso
+    típico de un nombre con mayúsculas sin comillas), `SELECT *`, tabla grande sin filtro. Las columnas son aviso y
+    no error porque el diccionario puede estar desactualizado.
+- Probar con 10, 50 o 100 filas (Ctrl+Enter) y ver 5 filas de cualquier tabla desde el panel. El resultado tiene
+  Filas, Perfil y el SQL ejecutado. Ctrl+S guarda; con cambios sin guardar, salir pide confirmación.
+- Quien solo tiene `datasets.usar` abre la consulta en solo lectura ("Ver consulta") y puede probarla.
+- Las plantillas del formulario viejo se quitaron; para empezar quedan "Crear dataset" desde el diccionario y
+  Duplicar.
+- Pendiente: el constructor visual nuevo (4b; mientras tanto, el modo Visual usa el constructor anterior), la
+  sincronización SQL ↔ visual y el costo con `EXPLAIN` (4c).
 
 ---
 

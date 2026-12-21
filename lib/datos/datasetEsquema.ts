@@ -1,6 +1,6 @@
 /** Validación de los datos de un dataset que llegan a la API (alta y edición). */
 import { z } from 'zod';
-import { FRECUENCIAS } from './programacion';
+import { programacionEsquema } from './programacion';
 
 const textoOpcional = (max: number) =>
     z.string().max(max).nullable().optional().transform((v) => (v === undefined ? undefined : v?.trim() ? v.trim() : null));
@@ -22,12 +22,9 @@ export const datasetEsquema = z.object({
     consultaSQL: z.string().max(200_000, 'La consulta es demasiado larga').nullable().optional(),
     definicionVisual: z.record(z.string(), z.any()).nullable().optional(),
     variables: z.array(variableEsquema).max(50).nullable().optional(),
-    tipoEjecucion: z.enum(['Manual', 'Programada']).optional(),
-    cronExpresion: textoOpcional(120),
-    frecuencia: z.union([z.enum(FRECUENCIAS), z.literal(''), z.null()]).optional().transform((v) => (v === '' ? null : v)),
-    horaEjecucion: z.union([z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'La hora debe tener el formato HH:MM'), z.literal(''), z.null()])
-        .optional()
-        .transform((v) => (v === '' ? null : v)),
+    /** null = manual. La zona horaria es la del dataset (`zonaHoraria`). */
+    programacion: programacionEsquema.nullable().optional(),
+    programacionActiva: z.boolean().optional(),
     zonaHoraria: textoOpcional(64),
     timeoutSegundos: z.coerce.number().int().min(1, 'El tiempo límite es de 1 a 300 segundos').max(300, 'El tiempo límite es de 1 a 300 segundos').optional(),
     limiteRegistros: z.coerce.number().int().min(1, 'El límite de filas es de 1 a 50.000').max(50_000, 'El límite de filas es de 1 a 50.000').optional(),

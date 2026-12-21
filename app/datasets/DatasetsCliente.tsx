@@ -2,9 +2,10 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-    Bell, BellOff, BellRing, Copy, Database, Eye, FolderTree, History, Layers, Pause, Pencil, Play, Plus, Trash2,
+    Bell, BellOff, BellRing, Code2, Copy, Database, Eye, FolderTree, History, Layers, Pause, Pencil, Play, Plus, Trash2,
 } from 'lucide-react';
 import ModuleHeader from '@/components/ModuleHeader';
+import AvisoDisparador from './AvisoDisparador';
 import { showToast } from '@/components/Toast';
 import {
     Button, ConfirmarEliminacion, DataTable, Dialog, Drawer, EmptyState, FilterBar, MenuAcciones, Spinner, useFiltros,
@@ -16,9 +17,18 @@ import { useViewState } from '@/lib/hooks/useViewState';
 import { useAcceso } from '@/lib/store/useAccessStore';
 import { useCommandStore } from '@/lib/store/useCommandStore';
 import { coincideBusqueda, coincideFiltro, opcionesDesde } from '@/lib/tablas/filtrar';
-import { tomarBorradorDataset } from '@/lib/datos/borradorDataset';
-import { ESTADOS_DATASET, duracionLegible, estadoDataset, haceCuanto, resumenListado, textoUsos } from '@/lib/datos/listadoDatasets';
-import DatasetFormModal from './DatasetFormModal';
+import { useRouter } from 'next/navigation';
+import {
+    ESTADOS_DATASET,
+    ETIQUETA_PROGRAMACION,
+    claveProgramacion,
+    duracionLegible,
+    estadoDataset,
+    haceCuanto,
+    resumenListado,
+    textoUsos,
+    type ClaveProgramacion,
+} from '@/lib/datos/listadoDatasets';
 import DatasetPreviewModal from './DatasetPreviewModal';
 import { PanelDataset } from './PanelDataset';
 import { ListaEjecuciones } from './ListaEjecuciones';
@@ -37,9 +47,11 @@ interface Bloqueo {
 
 /**
  * Motor de datasets: listado compacto con filtros y agrupación por categoría, historial de ejecuciones
- * (por dataset y global), avisos de falla y categorías. El editor de la consulta sigue en DatasetFormModal.
+ * (por dataset y global), avisos de falla y categorías. La consulta y la programación se editan en
+ * `/datasets/[id]` (editor/EditorDataset.tsx).
  */
 export default function DatasetsCliente({ usuarioId }: { usuarioId: string }) {
+    const router = useRouter();
     const acceso = useAcceso();
     const puedeGestionar = acceso.puede('datasets.gestionar');
 
@@ -58,7 +70,6 @@ export default function DatasetsCliente({ usuarioId }: { usuarioId: string }) {
     const [ejecutando, setEjecutando] = useState<Set<string>>(new Set());
     const [version, setVersion] = useState(0);
 
-    const [formulario, setFormulario] = useState<{ dataset: any } | null>(null);
     const [abriendo, setAbriendo] = useState<string | null>(null);
     const [vistaPrevia, setVistaPrevia] = useState<DatasetFila | null>(null);
     const [aEliminar, setAEliminar] = useState<DatasetFila | null>(null);
@@ -113,10 +124,8 @@ export default function DatasetsCliente({ usuarioId }: { usuarioId: string }) {
         if (!borrador && !datasetId && !pestana) return;
         window.history.replaceState(null, '', window.location.pathname);
 
-        if (borrador) {
-            const b = tomarBorradorDataset();
-            if (b) setFormulario({ dataset: b });
-        }
+        // Enlaces viejos del diccionario: el borrador ahora se abre en el editor.
+        if (borrador) { router.replace('/datasets/nuevo?borrador=1'); return; }
         if (datasetId) setPanel({ datasetId, ejecucionId });
         if (pestana === 'ejecuciones') {
             setVista({ pestana: 'ejecuciones' });
@@ -160,45 +169,9 @@ export default function DatasetsCliente({ usuarioId }: { usuarioId: string }) {
         }
     };
 
-    const editar = async (ds: DatasetFila) => {
-        const completo = await traerCompleto(ds);
-        if (completo) setFormulario({ dataset: completo });
-    };
-
-    const duplicar = async (ds: DatasetFila) => {
-        const completo = await traerCompleto(ds);
-        if (!completo) return;
-        setFormulario({
-            dataset: {
-                ...completo,
-                id: undefined,
-                codigoDataset: undefined,
-                estado: 'Activo',
-                nombre: `${completo.nombre} (copia)`,
-            },
-        });
-    };
-
-    const guardar = async (datos: any) => {
-        const id = formulario?.dataset?.id as string | undefined;
-        try {
-            const res = await fetch(id ? `/api/datasets/${id}` : '/api/datasets', {
-                method: id ? 'PUT' : 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(datos),
-            });
-            if (!res.ok) {
-                showToast(await errorDeRespuesta(res, 'No se pudo guardar el dataset'), 'error');
-                return;
-            }
-            const guardado = await res.json();
-            setFormulario(null);
-            showToast(id ? 'Dataset actualizado' : `Dataset ${guardado.codigoDataset} creado`, 'success');
-            cargar(true);
-        } catch {
-            showToast('No se pudo conectar con el servidor', 'error');
-        }
-    };
+    const editar = (ds: DatasetFila) => router.push(`/datasets/${ds.id}`);
+    const duplicar = (ds: DatasetFila) => router.push(`/datasets/nuevo?duplicar=${ds.id}`);
+    const nuevo = () => router.push('/datasets/nuevo');
 
     const cambiarHabilitado = async (ds: DatasetFila) => {
         const res = await fetch(`/api/datasets/${ds.id}`, {
@@ -277,8 +250,8 @@ export default function DatasetsCliente({ usuarioId }: { usuarioId: string }) {
     // ── Atajos del buscador global ─────────────────────────────────────────
     const registerCommand = useCommandStore(s => s.registerCommand);
     const unregisterCommand = useCommandStore(s => s.unregisterCommand);
-    const ultimas = useRef({ cargar, puedeGestionar });
-    ultimas.current = { cargar, puedeGestionar };
+    const ultimas = useRef({ cargar, puedeGestionar, nuevo });
+    ultimas.current = { cargar, puedeGestionar, nuevo };
     useEffect(() => {
         registerCommand({ id: 'datasets-refresh', label: 'Actualizar datasets', category: 'Contextual', action: () => ultimas.current.cargar() });
         registerCommand({
@@ -286,7 +259,7 @@ export default function DatasetsCliente({ usuarioId }: { usuarioId: string }) {
             label: 'Nuevo dataset',
             category: 'Contextual',
             keywords: ['consulta', 'sql'],
-            action: () => { if (ultimas.current.puedeGestionar) setFormulario({ dataset: null }); },
+            action: () => { if (ultimas.current.puedeGestionar) ultimas.current.nuevo(); },
         });
         return () => { unregisterCommand('datasets-refresh'); unregisterCommand('datasets-nuevo'); };
     }, [registerCommand, unregisterCommand]);
@@ -297,7 +270,7 @@ export default function DatasetsCliente({ usuarioId }: { usuarioId: string }) {
         coincideBusqueda(filtros.busqueda, [d.codigoDataset, d.nombre, d.descripcion, d.categoria?.nombre, d.responsable?.nombreCompleto])
         && coincideFiltro(v.categoria, d.categoriaId ?? '')
         && coincideFiltro(v.estado, estadoDataset(d).clave)
-        && coincideFiltro(v.programacion, d.tipoEjecucion === 'Programada' ? 'programada' : 'manual')
+        && coincideFiltro(v.programacion, claveProgramacion(d))
         && coincideFiltro(v.responsable, d.responsableId ?? '')
         && (!v.seguimiento?.length || d.siguiendo || d.siguiendoPorCategoria)
     ), [datasets, filtros.busqueda, v]);
@@ -308,7 +281,7 @@ export default function DatasetsCliente({ usuarioId }: { usuarioId: string }) {
         return [
             { id: 'categoria', etiqueta: 'Categoría', opciones: opcionesDesde(datasets, d => d.categoriaId ?? '', id => (id ? nombreCategoria.get(id) ?? 'Sin categoría' : 'Sin categoría')) },
             { id: 'estado', etiqueta: 'Estado', opciones: opcionesDesde(datasets, d => estadoDataset(d).clave, c => ESTADOS_DATASET[c as keyof typeof ESTADOS_DATASET]?.etiqueta ?? c) },
-            { id: 'programacion', etiqueta: 'Programación', opciones: opcionesDesde(datasets, d => (d.tipoEjecucion === 'Programada' ? 'programada' : 'manual'), x => (x === 'programada' ? 'Programados' : 'Manuales')) },
+            { id: 'programacion', etiqueta: 'Programación', opciones: opcionesDesde(datasets, d => claveProgramacion(d), x => ETIQUETA_PROGRAMACION[x as ClaveProgramacion] ?? x) },
             { id: 'responsable', etiqueta: 'Responsable', opciones: opcionesDesde(datasets, d => d.responsableId ?? '', id => (id ? nombreResponsable.get(id) ?? id : 'Sin responsable')) },
             { id: 'seguimiento', etiqueta: 'Seguimiento', multiple: false, opciones: [{ valor: 'sigo', etiqueta: 'Los que sigo', cantidad: datasets.filter(d => d.siguiendo || d.siguiendoPorCategoria).length }] },
         ];
@@ -320,7 +293,9 @@ export default function DatasetsCliente({ usuarioId }: { usuarioId: string }) {
         ...(puedeGestionar ? [
             { id: 'editar', etiqueta: 'Editar', icono: <Pencil />, onClick: () => editar(ds) },
             { id: 'duplicar', etiqueta: 'Duplicar', icono: <Copy />, onClick: () => duplicar(ds) },
-        ] : []),
+        ] : [
+            { id: 'consulta', etiqueta: 'Ver consulta', icono: <Code2 />, onClick: () => editar(ds) },
+        ]),
         {
             id: 'seguir',
             etiqueta: ds.siguiendo ? 'Dejar de seguir' : 'Seguir (avisarme si falla)',
@@ -347,8 +322,15 @@ export default function DatasetsCliente({ usuarioId }: { usuarioId: string }) {
         },
         { id: 'categoria', encabezado: 'Categoría', ancho: 132, valor: d => d.categoria?.nombre ?? '', oculta: vista.agrupar },
         {
-            id: 'programacion', encabezado: 'Programación', ancho: 150, valor: d => d.programacion,
-            celda: d => <span className={cn('whitespace-nowrap', d.tipoEjecucion !== 'Programada' && 'text-muted-foreground')}>{d.programacion}{d.tipoEjecucion === 'Programada' && !d.habilitado && ' (pausado)'}</span>,
+            id: 'programacion', encabezado: 'Programación', ancho: 170, valor: d => d.programacionTexto,
+            celda: d => {
+                const clave = claveProgramacion(d);
+                return (
+                    <span className={cn('block truncate', clave !== 'programada' && 'text-muted-foreground')} title={d.programacionTexto}>
+                        {d.programacionTexto}{clave === 'pausada' && ' · pausada'}
+                    </span>
+                );
+            },
         },
         {
             id: 'ultima', encabezado: 'Última ejecución', ancho: 124, valor: d => (d.ultima ? new Date(d.ultima.fechaEjecucion) : null),
@@ -368,8 +350,8 @@ export default function DatasetsCliente({ usuarioId }: { usuarioId: string }) {
         { id: 'responsable', encabezado: 'Responsable', ancho: 140, valor: d => d.responsable?.nombreCompleto ?? '' },
         {
             id: 'proxima', encabezado: 'Próxima', ancho: 120, oculta: true,
-            valor: d => (d.tipoEjecucion === 'Programada' && d.habilitado && d.proximaEjecucion ? new Date(d.proximaEjecucion) : null),
-            celda: d => (d.tipoEjecucion === 'Programada' && d.habilitado && d.proximaEjecucion ? <span className="whitespace-nowrap">{haceCuanto(d.proximaEjecucion)}</span> : null),
+            valor: d => (claveProgramacion(d) === 'programada' && d.proximaEjecucion ? new Date(d.proximaEjecucion) : null),
+            celda: d => (claveProgramacion(d) === 'programada' && d.proximaEjecucion ? <span className="whitespace-nowrap">{haceCuanto(d.proximaEjecucion)}</span> : null),
         },
         {
             id: 'acciones', encabezado: '', ancho: 76, alinear: 'fin', ordenable: false, ocultable: false, exportable: false, fija: 'fin',
@@ -411,7 +393,7 @@ export default function DatasetsCliente({ usuarioId }: { usuarioId: string }) {
         { id: 'avisos', label: 'Mis avisos', icon: <Bell className="w-4 h-4" />, onClick: () => setDialogo('avisos'), variant: 'ghost' as const, hideLabelOnMobile: true },
         ...(puedeGestionar ? [
             { id: 'categorias', label: 'Categorías', icon: <FolderTree className="w-4 h-4" />, onClick: () => setDialogo('categorias'), variant: 'outline' as const, hideLabelOnMobile: true },
-            { id: 'nuevo', label: 'Nuevo dataset', icon: <Plus className="w-4 h-4" />, onClick: () => setFormulario({ dataset: null }), variant: 'primary' as const },
+            { id: 'nuevo', label: 'Nuevo dataset', icon: <Plus className="w-4 h-4" />, onClick: nuevo, variant: 'primary' as const },
         ] : []),
     ];
 
@@ -432,6 +414,7 @@ export default function DatasetsCliente({ usuarioId }: { usuarioId: string }) {
 
             {pestana === 'datasets' ? (
                 <>
+                    <AvisoDisparador puedeGestionar={puedeGestionar} version={version} />
                     {!cargando && datasets.length > 0 && (
                         <p className="text-[13px] text-muted-foreground" aria-live="polite">
                             {resumen.total} {resumen.total === 1 ? 'dataset' : 'datasets'}
@@ -495,7 +478,7 @@ export default function DatasetsCliente({ usuarioId }: { usuarioId: string }) {
                                 icon={<Database className="w-6 h-6" />}
                                 title="Todavía no hay datasets"
                                 description="Un dataset es una consulta guardada que alimenta indicadores y gráficos."
-                                action={puedeGestionar ? <Button icon={<Plus />} onClick={() => setFormulario({ dataset: null })}>Nuevo dataset</Button> : undefined}
+                                action={puedeGestionar ? <Button icon={<Plus />} onClick={nuevo}>Nuevo dataset</Button> : undefined}
                             />
                         ) : (
                             <EmptyState title="Ningún dataset coincide con los filtros" action={<Button variant="secondary" onClick={filtros.limpiar}>Limpiar filtros</Button>} />
@@ -542,15 +525,6 @@ export default function DatasetsCliente({ usuarioId }: { usuarioId: string }) {
                 {detalleGlobal && <div className="p-4 sm:p-5"><DetalleEjecucion datasetId={detalleGlobal.datasetId} ejecucionId={detalleGlobal.ejecucionId} /></div>}
             </Drawer>
 
-            {formulario && (
-                <DatasetFormModal
-                    dataset={formulario.dataset}
-                    operators={operadores}
-                    categorias={categorias}
-                    onClose={() => setFormulario(null)}
-                    onSave={guardar}
-                />
-            )}
             {vistaPrevia && <DatasetPreviewModal dataset={vistaPrevia} onClose={() => setVistaPrevia(null)} />}
 
             <ConfirmarEliminacion

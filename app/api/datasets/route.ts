@@ -3,14 +3,17 @@ import { prisma } from '@/lib/prisma';
 import { exigirAcceso } from '@/lib/permisosServer';
 import { logAudit } from '@/lib/audit';
 import { generateCodigoDataset } from '@/lib/codeGenerator';
-import { validarSQL, calcularProximaEjecucion, construirSQLDesdeVisual, DefinicionVisual } from '@/lib/datasetEngine';
+import { Prisma } from '@prisma/client';
+import { validarSQL, construirSQLDesdeVisual, DefinicionVisual } from '@/lib/datasetEngine';
 import { CAMPOS_DATASET, CAMPOS_DATASET_LISTADO, datasetParaAuditoria } from '@/lib/datos/datasetCampos';
 import { datasetEsquema, mensajeZod } from '@/lib/datos/datasetEsquema';
 import { categoriaValida, suscribirResponsable, ultimasEjecuciones } from '@/lib/datos/datasetsServidor';
-import { describirProgramacion } from '@/lib/datos/programacion';
+import { describirProgramacion, estadoProgramacion, programacionDeDataset } from '@/lib/datos/programacion';
 import { ZONA_HORARIA_PREDETERMINADA, zonaValida } from '@/lib/datos/zonaHoraria';
 
 export const dynamic = 'force-dynamic';
+
+const SIN_PROXIMAS = 'La programación no tiene ejecuciones futuras: revisá la fecha (una sola vez) o la fecha de fin. Para guardarla igual, pausala.';
 
 /**
  * Listado liviano de datasets (sin la consulta): categoría, responsable, usos, última ejecución,
@@ -54,13 +57,17 @@ export async function GET(req: NextRequest) {
         const sigoCategoria = new Set(suscripciones.map((s) => s.categoriaId).filter(Boolean));
 
         return NextResponse.json(
-            datasets.map((d) => ({
-                ...d,
-                programacion: describirProgramacion(d),
+            datasets.map(({ frecuencia, horaEjecucion, ...d }) => {
+                const programacion = programacionDeDataset({ ...d, frecuencia, horaEjecucion });
+                return {
+                    ...d,
+                    programacion,
+                    programacionTexto: describirProgramacion(programacion),
                 ultima: ultimas.get(d.id) ?? null,
                 siguiendo: sigoDataset.has(d.id),
-                siguiendoPorCategoria: !!d.categoriaId && sigoCategoria.has(d.categoriaId),
-            })),
+                    siguiendoPorCategoria: !!d.categoriaId && sigoCategoria.has(d.categoriaId),
+                };
+            }),
             { headers: { 'Cache-Control': 'private, no-store' } }
         );
     } catch (error) {
@@ -105,10 +112,12 @@ export async function POST(req: NextRequest) {
 
         const codigoDataset = await generateCodigoDataset();
 
-        const tipoEjecucion = body.tipoEjecucion ?? 'Manual';
-        const proximaEjecucion = tipoEjecucion === 'Programada' && body.frecuencia
-            ? calcularProximaEjecucion(body.frecuencia, body.horaEjecucion, zonaHoraria)
-            : null;
+        const programacion = body.programacion ?? null;
+        const programacionActiva = body.programacionActiva !== false;
+        const { tipoEjecucion, proximaEjecucion } = estadoProgramacion(programacion, programacionActiva, zonaHoraria);
+        if (programacion && programacionActiva && !proximaEjecucion) {
+            return NextResponse.json({ error: SIN_PROXIMAS }, { status: 400 });
+        }
 
         const dataset = await prisma.dataset.create({
             data: {
@@ -123,9 +132,8 @@ export async function POST(req: NextRequest) {
                 definicionVisual: (body.definicionVisual ?? undefined) as any,
                 variables: variables as any,
                 tipoEjecucion,
-                cronExpresion: body.cronExpresion ?? null,
-                frecuencia: body.frecuencia ?? null,
-                horaEjecucion: body.horaEjecucion ?? null,
+                programacion: programacion ? (programacion as unknown as Prisma.InputJsonValue) : Prisma.DbNull,
+                programacionActiva,
                 zonaHoraria,
                 proximaEjecucion,
                 timeoutSegundos: body.timeoutSegundos ?? 30,

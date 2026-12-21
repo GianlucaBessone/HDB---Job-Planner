@@ -3,7 +3,9 @@ import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
 import { exigirAcceso } from '@/lib/permisosServer';
 import { logAudit } from '@/lib/audit';
-import { validarSQL, calcularProximaEjecucion, construirSQLDesdeVisual, DefinicionVisual } from '@/lib/datasetEngine';
+import { Prisma } from '@prisma/client';
+import { validarSQL, construirSQLDesdeVisual, DefinicionVisual } from '@/lib/datasetEngine';
+import { estadoProgramacion, leerProgramacion, programacionDeDataset } from '@/lib/datos/programacion';
 import { CAMPOS_DATASET, datasetParaAuditoria } from '@/lib/datos/datasetCampos';
 import { datasetEdicionEsquema, mensajeZod } from '@/lib/datos/datasetEsquema';
 import { categoriaValida, suscribirResponsable } from '@/lib/datos/datasetsServidor';
@@ -83,13 +85,19 @@ export async function PUT(req: NextRequest, { params: paramsPromise }: Params) {
             }
         }
 
-        // La próxima ejecución se recalcula con la programación que queda.
-        const tipoEjecucion = body.tipoEjecucion ?? existing.tipoEjecucion;
-        const frecuencia = body.frecuencia !== undefined ? body.frecuencia : existing.frecuencia;
-        const horaEjecucion = body.horaEjecucion !== undefined ? body.horaEjecucion : existing.horaEjecucion;
-        const proximaEjecucion = tipoEjecucion === 'Programada' && frecuencia
-            ? calcularProximaEjecucion(frecuencia, horaEjecucion, zonaHoraria)
-            : null;
+        // La próxima ejecución se recalcula con la programación que queda (la vieja se convierte a la nueva).
+        const programacion = body.programacion !== undefined ? body.programacion : programacionDeDataset(existing);
+        const programacionActiva = body.programacionActiva ?? existing.programacionActiva;
+        const { tipoEjecucion, proximaEjecucion } = estadoProgramacion(programacion, programacionActiva, zonaHoraria);
+        // Solo se exige una ejecución futura al cambiar la programación o reactivarla: una "una sola vez" que ya
+        // corrió no impide editar la consulta.
+        const tocaProgramacion = body.programacion !== undefined && JSON.stringify(body.programacion) !== JSON.stringify(leerProgramacion(existing.programacion))
+            || (body.programacionActiva === true && !existing.programacionActiva);
+        if (programacion && programacionActiva && !proximaEjecucion && tocaProgramacion) {
+            return NextResponse.json({
+                error: 'La programación no tiene ejecuciones futuras: revisá la fecha (una sola vez) o la fecha de fin. Para guardarla igual, pausala.',
+            }, { status: 400 });
+        }
 
         const dataset = await prisma.dataset.update({
             where: { id: params.id },
@@ -105,9 +113,9 @@ export async function PUT(req: NextRequest, { params: paramsPromise }: Params) {
                 definicionVisual: (definicionVisual ?? undefined) as any,
                 variables: (variables ?? []) as any,
                 tipoEjecucion,
-                cronExpresion: body.cronExpresion !== undefined ? body.cronExpresion : existing.cronExpresion,
-                frecuencia,
-                horaEjecucion,
+                programacion: programacion ? (programacion as unknown as Prisma.InputJsonValue) : Prisma.DbNull,
+                // Una programación que ya no tiene ejecuciones (vencida o "una sola vez" que ya corrió) queda pausada.
+                programacionActiva: programacionActiva && (!programacion || !!proximaEjecucion),
                 zonaHoraria,
                 proximaEjecucion,
                 timeoutSegundos: body.timeoutSegundos ?? existing.timeoutSegundos,

@@ -5,11 +5,10 @@ import { resolverVariables, valoresDeVariables, type VariableDefinicion } from '
 import { CODIGOS_PROPIOS, interpretarErrorSQL, type ErrorEjecucion } from './datos/erroresSQL';
 import { limiteRecordatorio, tipoAvisoFalla, type EventoAlerta } from './datos/alertas';
 import { enviarAvisosDatasets } from './datos/avisosDataset';
-import { calcularProximaEjecucion } from './datos/programacion';
 import { motivoTablaProtegida, esColumnaProtegida } from './datos/protegidos';
 
 // Lo que antes vivía acá y sigue importándose desde este módulo.
-export { construirSQLDesdeVisual, calcularProximaEjecucion };
+export { construirSQLDesdeVisual };
 export type { DefinicionVisual, VariableDefinicion };
 
 // ── Tipos ─────────────────────────────────────────────────────────────────
