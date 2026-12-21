@@ -29,8 +29,16 @@ export default function SyncIndicator() {
       }
     };
 
+    // Cambios encolados que se apartaron sin enviar (rechazados, vencidos o que requerían conexión).
+    const handleSyncError = (e: any) => {
+      if (e.detail?.message) {
+        showToast(e.detail.message, 'error');
+      }
+    };
+
     window.addEventListener('offline-save', handleSave);
     window.addEventListener('offline-sync', handleSync);
+    window.addEventListener('offline-sync-error', handleSyncError);
 
     // 3. Trigger initial sync check
     processSyncQueue();
@@ -39,6 +47,7 @@ export default function SyncIndicator() {
       unsubscribe();
       window.removeEventListener('offline-save', handleSave);
       window.removeEventListener('offline-sync', handleSync);
+      window.removeEventListener('offline-sync-error', handleSyncError);
     };
   }, []);
 

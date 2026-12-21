@@ -1,5 +1,6 @@
 import { openDB, DBSchema, IDBPDatabase } from 'idb';
 import { v4 as uuidv4 } from 'uuid';
+import { accionVencida, avisoNoEncolable, clasificarRespuestaSync } from './offlineReglas';
 
 // =============  DB Schema  =============
 
@@ -15,6 +16,8 @@ interface OfflineDB extends DBSchema {
       timestamp: number;
       retryCount: number;
       status: 'pending' | 'syncing' | 'failed';
+      // Motivo por el que quedó apartada (status 'failed'): no se vuelve a enviar.
+      error?: string;
     };
   };
   cachedData: {
@@ -75,7 +78,8 @@ let currentStatus: SyncStatus = typeof navigator !== 'undefined' && navigator.on
 async function notifyObservers() {
   try {
     const db = await getDB();
-    const actions = await db.getAll('pendingActions');
+    // Las apartadas (failed) no se van a enviar: no cuentan como pendientes.
+    const actions = (await db.getAll('pendingActions')).filter(a => a.status !== 'failed');
     const status = !navigator.onLine ? 'offline' : currentStatus;
     observers.forEach(obs => obs(status, actions.length));
   } catch {
@@ -99,24 +103,6 @@ function createOfflineResponse(data: any, ok = true, status = 200): Response {
       'X-Offline-Response': 'true'
     }
   });
-}
-
-// ============= Endpoints que nunca se encolan =============
-
-/**
- * Mutaciones que no pueden quedar en la cola offline. La firma toma al firmante
- * de la sesión vigente al momento del envío: reenviarla más tarde podría
- * registrarla a nombre de otro usuario que haya iniciado sesión en el equipo.
- */
-const ENDPOINTS_NO_ENCOLABLES = ['/api/signatures/sign'];
-
-function esEndpointNoEncolable(endpoint: string): boolean {
-  let path = endpoint;
-  try {
-    path = new URL(endpoint, 'http://local').pathname;
-  } catch { /* usar el endpoint tal cual */ }
-  path = path.replace(/\/+$/, '');
-  return ENDPOINTS_NO_ENCOLABLES.includes(path);
 }
 
 // ============= Safe API Request =============
@@ -201,13 +187,11 @@ async function handleOfflineRequest(
       return createOfflineResponse({ error: 'Sin conexión y sin datos en caché' }, false, 503);
     }
 
-    if (esEndpointNoEncolable(endpoint)) {
+    // Firmas y fichadas requieren conexión en el momento (lib/offlineReglas.ts).
+    const aviso = avisoNoEncolable(endpoint);
+    if (aviso) {
       console.warn(`[SafeAPI] ${method} ${endpoint} no se encola offline: requiere conexión.`);
-      return createOfflineResponse(
-        { error: 'Sin conexión. La firma no se guarda offline: volvé a firmar cuando haya conexión.' },
-        false,
-        503
-      );
+      return createOfflineResponse({ error: aviso }, false, 503);
     }
 
     // For mutation requests (POST, PUT, DELETE) → queue them
@@ -309,7 +293,9 @@ export async function verifyRealConnectivity(): Promise<boolean> {
 
 /**
  * Sequential FIFO sync execution loop.
- * Halts processing immediately on transient or permanent failures to prevent out-of-order execution.
+ * Un error transitorio (red, 5xx) frena la cola para respetar el orden y se reintenta después.
+ * Un cambio que el servidor rechaza (4xx) se aparta y la cola sigue: antes quedaba primero en la
+ * fila, se reintentaba cada 20 s con el mismo error y trababa todo lo que venía detrás.
  */
 async function executeSyncLoop() {
   const db = await getDB();
@@ -327,21 +313,45 @@ async function executeSyncLoop() {
   isSyncing = true;
   setStatus('syncing');
   let syncedCount = 0;
+  // Lo que no se va a enviar, para avisarle al usuario una sola vez al final.
+  let rechazadas = 0;
+  let primerError: string | null = null;
+  let vencidas = 0;
+  let noEncolables = 0;
+
+  const apartar = async (action: (typeof pending)[number], motivo: string) => {
+    action.status = 'failed';
+    action.error = motivo;
+    await db.put('pendingActions', action);
+  };
 
   for (const action of pending) {
-    if (esEndpointNoEncolable(action.endpoint)) {
+    // Apartada en una vuelta anterior: no se reintenta ni frena la cola.
+    if (action.status === 'failed') continue;
+
+    if (avisoNoEncolable(action.endpoint)) {
+      // Firma o fichada encolada por una versión anterior: reenviarla ahora la registraría
+      // con la sesión y la hora actuales, o abriría una jornada vieja.
       console.warn(
-        `[SyncEngine] Descartando ${action.method} ${action.endpoint} (ID: ${action.id}) sin reenviar: ` +
-        'la firma se registraría con la sesión actual, que puede ser de otro usuario.'
+        `[SyncEngine] Descartando ${action.method} ${action.endpoint} (ID: ${action.id}) sin reenviar: requiere conexión en el momento.`
       );
       await db.delete('pendingActions', action.id);
+      noEncolables++;
+      continue;
+    }
+
+    if (accionVencida(action.timestamp, Date.now())) {
+      console.warn(`[SyncEngine] Action ${action.id} tiene más de 7 días: no se envía.`);
+      await apartar(action, 'Vencida: se guardó hace más de 7 días');
+      vencidas++;
       continue;
     }
 
     if (action.retryCount >= MAX_RETRIES) {
       console.error(`[SyncEngine] Action ${action.id} reached max retries. Mark status as failed.`);
-      action.status = 'failed';
-      await db.put('pendingActions', action);
+      await apartar(action, 'El servidor no respondió después de varios intentos');
+      rechazadas++;
+      primerError ??= 'el servidor no respondió después de varios intentos';
       continue;
     }
 
@@ -364,16 +374,22 @@ async function executeSyncLoop() {
         body: action.payload ? JSON.stringify(action.payload) : undefined,
       });
 
-      if (response.ok) {
+      const resultado = clasificarRespuestaSync(response.status);
+      if (resultado === 'ok') {
         await db.delete('pendingActions', action.id);
         syncedCount++;
         console.log(`[SyncEngine] Successfully synced ${action.id}`);
-      } else if (response.status >= 400 && response.status < 500 && response.status !== 409 && response.status !== 408) {
-        // Permanent application error (Business logic / Validation failure)
-        console.error(`[SyncEngine] Permanent failure (Status ${response.status}) on ${action.id}. Halting queue to preserve consistency.`);
-        action.status = 'failed';
-        await db.put('pendingActions', action);
+      } else if (resultado === 'sin-sesion') {
+        // Sin sesión todo falla igual: se espera a que el usuario vuelva a entrar.
+        console.warn(`[SyncEngine] Sin sesión (401) al enviar ${action.id}. Se reintenta más tarde.`);
         break;
+      } else if (resultado === 'rechazada') {
+        const cuerpo = await response.json().catch(() => null);
+        const motivo = String(cuerpo?.message || cuerpo?.error || `Error ${response.status}`);
+        console.error(`[SyncEngine] Rechazada (Status ${response.status}) ${action.id}: ${motivo}. Se aparta y la cola sigue.`);
+        await apartar(action, motivo);
+        rechazadas++;
+        primerError ??= motivo;
       } else {
         // Transient errors (5xx server errors, timeouts, etc.)
         console.warn(`[SyncEngine] Transient failure (Status ${response.status}) for ${action.id}. Will retry later.`);
@@ -397,6 +413,18 @@ async function executeSyncLoop() {
     window.dispatchEvent(
       new CustomEvent('offline-sync', {
         detail: { message: `Datos sincronizados correctamente. (${syncedCount})` },
+      })
+    );
+  }
+
+  const avisos: string[] = [];
+  if (rechazadas > 0) avisos.push(`${rechazadas} no se aceptaron (${primerError})`);
+  if (vencidas > 0) avisos.push(`${vencidas} tenían más de 7 días`);
+  if (noEncolables > 0) avisos.push(`${noEncolables} eran fichadas o firmas, que no se guardan sin conexión`);
+  if (avisos.length > 0 && typeof window !== 'undefined') {
+    window.dispatchEvent(
+      new CustomEvent('offline-sync-error', {
+        detail: { message: `Cambios guardados sin conexión que no se enviaron: ${avisos.join('; ')}. Volvé a cargarlos si hace falta.` },
       })
     );
   }
