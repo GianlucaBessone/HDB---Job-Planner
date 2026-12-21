@@ -1,12 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { exigirAcceso } from '@/lib/permisosServer';
-import {
-    testearSQL,
-    construirSQLDesdeVisual,
-    consultaMuestraTabla,
-    DefinicionVisual,
-} from '@/lib/datasetEngine';
+import { testearSQL, consultaMuestraTabla } from '@/lib/datasetEngine';
+import { compilarVisual } from '@/lib/datos/compilador';
 import { respuestaErrorDataset } from '@/lib/datos/apiDatasets';
 
 export const dynamic = 'force-dynamic';
@@ -39,8 +35,12 @@ export async function POST(req: NextRequest) {
         if (muestraTabla) {
             queryToExecute = await consultaMuestraTabla(muestraTabla, 5);
             limite = 5;
-        } else if (modoConsulta === 'Visual' && definicionVisual) {
-            queryToExecute = construirSQLDesdeVisual(definicionVisual as unknown as DefinicionVisual);
+        } else if (modoConsulta === 'Visual') {
+            const compilado = compilarVisual(definicionVisual, { zonaHoraria });
+            if (!compilado.sql) {
+                return NextResponse.json({ error: 'La consulta visual está incompleta', detalles: compilado.problemas }, { status: 400 });
+            }
+            queryToExecute = compilado.sql;
         }
 
         if (!queryToExecute) {

@@ -1,6 +1,6 @@
 import { prisma } from './prisma';
 import { analizarSQL, aplicarLimite } from './datos/analizarSQL';
-import { construirSQLDesdeVisual, type DefinicionVisual } from './datos/consultaVisual';
+import { compilarVisual } from './datos/compilador';
 import { resolverVariables, valoresDeVariables, type VariableDefinicion } from './datos/variables';
 import { CODIGOS_PROPIOS, interpretarErrorSQL, type ErrorEjecucion } from './datos/erroresSQL';
 import { limiteRecordatorio, tipoAvisoFalla, type EventoAlerta } from './datos/alertas';
@@ -8,8 +8,7 @@ import { enviarAvisosDatasets } from './datos/avisosDataset';
 import { motivoTablaProtegida, esColumnaProtegida } from './datos/protegidos';
 
 // Lo que antes vivía acá y sigue importándose desde este módulo.
-export { construirSQLDesdeVisual };
-export type { DefinicionVisual, VariableDefinicion };
+export type { VariableDefinicion };
 
 // ── Tipos ─────────────────────────────────────────────────────────────────
 
@@ -155,6 +154,48 @@ export async function consultaMuestraTabla(nombreTabla: string, limite = 5): Pro
     return `SELECT ${permitidas.map(q).join(', ')}\nFROM ${q(nombreTabla)}\nLIMIT ${Math.max(1, Math.min(50, limite))}`;
 }
 
+/** Hasta cuántos valores distintos devuelve `valoresDistintos`. */
+export const LIMITE_VALORES_DISTINTOS = 100;
+
+/**
+ * Valores distintos de una columna, como texto, para elegir el valor de un filtro sin escribirlo.
+ * Respeta las tablas y columnas protegidas y corre con el mismo aislamiento de solo lectura que las pruebas.
+ */
+export async function valoresDistintos(
+    nombreTabla: string,
+    columna: string,
+    buscar?: string | null
+): Promise<{ valores: string[]; hayMas: boolean }> {
+    const motivo = motivoTablaProtegida(nombreTabla);
+    if (motivo) throw new ErrorConsultaDataset([`La tabla "${nombreTabla}" está protegida (${motivo}).`]);
+    if (esColumnaProtegida(nombreTabla, columna)) {
+        throw new ErrorConsultaDataset([`La columna "${columna}" de "${nombreTabla}" está protegida.`]);
+    }
+    const existe = await prisma.$queryRaw<{ n: number }[]>`
+        SELECT 1 AS n FROM information_schema.columns
+        WHERE table_schema = 'public' AND table_name = ${nombreTabla} AND column_name = ${columna}
+    `;
+    if (existe.length === 0) throw new ErrorConsultaDataset([`La columna "${columna}" no existe en "${nombreTabla}".`]);
+
+    const q = (s: string) => `"${s.replace(/"/g, '""')}"`;
+    const texto = (s: string) => `'${s.replace(/'/g, "''")}'`;
+    const col = `${q(columna)}::text`;
+    const filtro = buscar?.trim()
+        ? ` AND ${col} ILIKE ${texto(`%${buscar.trim().replace(/[\\%_]/g, m => `\\${m}`)}%`)}`
+        : '';
+    const sql = `SELECT DISTINCT ${col} AS valor FROM ${q(nombreTabla)} WHERE ${q(columna)} IS NOT NULL${filtro} ORDER BY 1 LIMIT ${LIMITE_VALORES_DISTINTOS + 1}`;
+
+    let filas: Record<string, any>[];
+    try {
+        filas = await ejecutarSoloLectura(sql, 5_000);
+    } catch (err) {
+        const e = interpretarErrorSQL(err, 5);
+        throw new ErrorEjecucionDataset(e.mensaje, { ejecucionId: null, codigo: e.codigo, sugerencia: e.sugerencia });
+    }
+    const valores = filas.map(f => String(f.valor));
+    return { valores: valores.slice(0, LIMITE_VALORES_DISTINTOS), hayMas: valores.length > LIMITE_VALORES_DISTINTOS };
+}
+
 // ── Ejecutar Dataset ──────────────────────────────────────────────────────
 
 export type OrigenEjecucion = 'manual' | 'programada' | 'kpi' | 'grafico';
@@ -294,8 +335,11 @@ export async function ejecutarDataset(datasetId: string, opciones: OpcionesEjecu
     try {
         base = consultaBase(dataset);
     } catch (err: any) {
-        const codigo = err instanceof ErrorConsultaDataset ? CODIGOS_PROPIOS.SIN_CONSULTA : CODIGOS_PROPIOS.VISUAL_INVALIDA;
-        const mensaje = err instanceof ErrorConsultaDataset ? err.errores.join(' ') : `La consulta visual no se pudo armar: ${err?.message ?? err}`;
+        const visual = dataset.modoConsulta === 'Visual' && !!dataset.definicionVisual;
+        const codigo = visual ? CODIGOS_PROPIOS.VISUAL_INVALIDA : CODIGOS_PROPIOS.SIN_CONSULTA;
+        const mensaje = err instanceof ErrorConsultaDataset
+            ? (visual ? `La consulta visual está incompleta: ${err.errores.join(' ')}` : err.errores.join(' '))
+            : `La consulta visual no se pudo armar: ${err?.message ?? err}`;
         return fallar({ codigo, mensaje, tecnico: String(err?.message ?? err), esTimeout: false }, {});
     }
     const valores = valoresDeVariables(base, variables, { zonaHoraria: dataset.zonaHoraria });
@@ -337,9 +381,11 @@ export async function ejecutarDataset(datasetId: string, opciones: OpcionesEjecu
     return resultado;
 }
 
-function consultaBase(dataset: { modoConsulta: string; consultaSQL: string | null; definicionVisual: unknown }): string {
+function consultaBase(dataset: { modoConsulta: string; consultaSQL: string | null; definicionVisual: unknown; zonaHoraria?: string | null }): string {
     if (dataset.modoConsulta === 'Visual' && dataset.definicionVisual) {
-        return construirSQLDesdeVisual(dataset.definicionVisual as unknown as DefinicionVisual);
+        const r = compilarVisual(dataset.definicionVisual, { zonaHoraria: dataset.zonaHoraria });
+        if (!r.sql) throw new ErrorConsultaDataset(r.problemas);
+        return r.sql;
     }
     if (dataset.consultaSQL?.trim()) return dataset.consultaSQL;
     throw new ErrorConsultaDataset(['El dataset no tiene una consulta definida.']);
