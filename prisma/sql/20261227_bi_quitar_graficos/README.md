@@ -27,3 +27,6 @@ hacen falta.
 2. `psql "$DATABASE_URL" -f prisma/sql/20261227_bi_quitar_graficos/up.sql`
 
 Vuelta atrás: volver el código y correr `down.sql`.
+
+**Estado: aplicada en producción el 22/12/2026**, después del merge de #132 y del despliegue. Antes de borrar se
+comprobó que la tabla tuviera solo los 4 registros de arriba; `GraficoConfig` ya no existe.
