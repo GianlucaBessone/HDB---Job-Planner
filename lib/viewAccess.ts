@@ -13,7 +13,7 @@
  * no hay roles escritos a mano en ningún otro lugar.
  */
 
-import { PermisoEspecial, claveVista, efectoEspecial, puedeFuncion, getFuncion } from './permisos';
+import { type PermisoEspecial, claveVista, efectoEspecial, puedeFuncion, getFuncion } from './permisos';
 
 // ── Types ──────────────────────────────────────────────────────────
 
