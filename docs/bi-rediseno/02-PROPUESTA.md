@@ -2,8 +2,8 @@
 
 Base: el diagnóstico de [01-AUDITORIA.md](01-AUDITORIA.md). Los códigos entre corchetes (S1, D3, F8…) remiten a sus
 hallazgos. Lo ya implementado se indica al final de cada sección ("Implementado (fase N)"), con lo que cambió
-respecto del boceto. Hechas: fases 0 a 12 (las dos migraciones destructivas de la fase 12 se aplican en producción
-después de publicar el código; ver §12).
+respecto del boceto. Hechas: fases 0 a 12, con todas sus migraciones aplicadas en producción (las dos destructivas de
+la fase 12, el 22/12/2026, después de publicar el código; ver §12).
 
 ---
 

@@ -20,3 +20,6 @@ vacíos. `down.sql` los repone. `up.sql` se detiene sin borrar nada si encuentra
 2. `psql "$DATABASE_URL" -f prisma/sql/20261227_bi_quitar_programacion_vieja/up.sql`
 
 Vuelta atrás: volver el código y correr `down.sql`.
+
+**Estado: aplicada en producción el 22/12/2026**, después del merge de #132 y del despliegue. Ningún dataset
+programado estaba sin `programacion`; DS-001 sigue semanal (próxima ejecución el domingo 27/12, 09:00).
