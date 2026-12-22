@@ -2,7 +2,7 @@
 
 Base: el diagnóstico de [01-AUDITORIA.md](01-AUDITORIA.md). Los códigos entre corchetes (S1, D3, F8…) remiten a sus
 hallazgos. Lo ya implementado se indica al final de cada sección ("Implementado (fase N)"), con lo que cambió
-respecto del boceto. Hechas: fases 0 a 9.
+respecto del boceto. Hechas: fases 0 a 10.
 
 ---
 
@@ -908,6 +908,43 @@ eficacia.
    (configurable, por defecto 2) el KPI vuelve a cumplir, se sugiere "Eficaz"; si no, "No eficaz" y la opción de abrir
    un plan nuevo o escalar a no conformidad (`/calidad/mejora`). Se registra con `VerificacionEficacia`, que ya apunta
    a `Tarea`.
+
+**Implementado (fase 10).** Migración aditiva `prisma/sql/20261226_bi_planes_accion` (aplicada en producción):
+`Tarea.kpiRegistroId`, el registro que originó el plan (clave foránea a `KpiHistorico` con `ON DELETE SET NULL`, e
+índice). Si ese registro se corrige, el plan sigue apuntando al original, que queda como "reemplazado", y el detalle lo
+indica. Lógica pura en `lib/okr/planes.ts` (con pruebas en `tests-unit/okrPlanes.test.ts`): desvío, si está tratado,
+vencimiento, eficacia sugerida y texto del avance. Servidor en `lib/okr/planesServidor.ts`; el alta de la tarea es
+una sola (`lib/okr/planTarea.ts`), la usan el alta directa y el registro de un valor.
+
+- **Desvío:** el último registro vigente no cumple, o los dos últimos están en riesgo. Está tratado si hay un plan
+  abierto, o uno para ese registro o creado después, salvo que se haya verificado como no eficaz (entonces hace falta
+  otro). Un indicador inactivo no marca desvíos.
+- **Dónde se ve:** grilla de Indicadores (marca "Desvío sin tratar" en el cumplimiento, filtro "Sin plan de acción",
+  aviso en el resumen y acción "Abrir plan de acción" en el menú de la fila); detalle del indicador (aviso con "Abrir
+  plan de acción" y la lista de sus planes, que abre cada uno); pestaña Planes de acción ("N desvíos sin tratar" abre
+  la lista con "Abrir plan" en cada uno). Al registrar un valor que no cumple, el plan se puede abrir en el mismo
+  paso: la causa es la observación del registro.
+- **Alta (Zod, en el formulario y en la API):** acción, responsable y fecha de compromiso obligatorios (no en el
+  pasado); causa y prioridad opcionales (se propone "alta" si el indicador no cumple). El responsable propuesto es el
+  del indicador, o quien lo carga. Sin desvío, el plan queda como plan de mejora. El responsable recibe un aviso y lo
+  ve en Mis tareas, que ahora abre el plan en esta pestaña.
+- **Pestaña Planes de acción:** `DataTable` con indicador y desvío, acción con el último comentario, responsable,
+  compromiso ("Vencido hace 5 días" en rojo, "Vence en 3 días" en amarillo), avance, estado y prioridad, eficacia;
+  columnas ocultas con área, causa, resultado, cierre y creación. Filtros por estado (por defecto, abiertos),
+  compromiso, eficacia, área, responsable, indicador, prioridad y "Míos". El resumen enlaza vencidos, los que vencen
+  en 7 días, los que esperan verificación de eficacia y los desvíos sin tratar. Exporta CSV.
+- **Seguimiento:** "Registrar avance" (porcentaje y qué se hizo) pasa el plan a En curso y queda en la historia
+  como comentario de la tarea; usa control de concurrencia (dos personas a la vez: la segunda recibe un aviso para
+  recargar). "Cerrar plan" pide el resultado y la fecha de cierre (no futura) y deja la eficacia por verificar.
+  "Reabrir" vuelve a En curso con el avance real. El aviso de vencidos sale con los recordatorios diarios, una vez
+  por plan.
+- **Eficacia:** se sugiere con los 2 períodos siguientes al cierre que sean posteriores al desvío: todos cumplen,
+  eficaz; alguno no, no eficaz; con menos registros, todavía no hay sugerencia. Se registra con
+  `VerificacionEficacia`. Un plan no eficaz muestra "Abrir otro plan" y "Registrar no conformidad" (`/calidad/mejora`,
+  si se tiene acceso).
+- **Permisos:** ver con `okr.ver` u `okr.gestionar`; registrar avance y cerrar, quien gestiona indicadores o el
+  responsable del plan; crear, editar, reabrir y verificar la eficacia, `okr.gestionar`. Todo queda en auditoría
+  (entidad `PLAN_ACCION_KPI`).
 
 ---
 

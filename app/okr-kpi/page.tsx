@@ -61,6 +61,9 @@ function OkrKpiPage() {
         }
     }, [activeTab]);
 
+    // Desde Indicadores: la pestaña de planes, o el detalle de un plan (por la URL, como los avisos).
+    const irAPlanes = (planId?: string) => (planId ? router.push(`/okr-kpi?tab=planes&plan=${planId}`) : setActiveTab('planes'));
+
     const role = currentUser?.role?.toLowerCase() || 'operador';
 
     // P17: pestañas por función del catálogo (antes, lista de roles)
@@ -121,7 +124,7 @@ function OkrKpiPage() {
                 )}
                 {visitedTabs['kpi'] && (
                     <div className={activeTab === 'kpi' ? '' : 'hidden'}>
-                        <KpiTab user={currentUser} isActive={activeTab === 'kpi'} okrFiltro={kpiDeOkr} onIrAPlanes={() => setActiveTab('planes')} />
+                        <KpiTab user={currentUser} isActive={activeTab === 'kpi'} okrFiltro={kpiDeOkr} onIrAPlanes={irAPlanes} />
                     </div>
                 )}
                 {visitedTabs['graficos'] && (
@@ -132,7 +135,7 @@ function OkrKpiPage() {
                 {visitedTabs['objetivos'] && (
                     <div className={activeTab === 'objetivos' ? '' : 'hidden'}>
                         {/* Objetivos de calidad = KPI marcados como SGI (P30) */}
-                        <KpiTab user={currentUser} isActive={activeTab === 'objetivos'} soloSgi onIrAPlanes={() => setActiveTab('planes')} />
+                        <KpiTab user={currentUser} isActive={activeTab === 'objetivos'} soloSgi onIrAPlanes={irAPlanes} />
                     </div>
                 )}
                 {visitedTabs['planes'] && (

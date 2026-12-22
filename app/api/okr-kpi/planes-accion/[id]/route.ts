@@ -1,47 +1,44 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { Prisma } from '@prisma/client';
-import { prisma } from '@/lib/prisma';
 import { exigirAcceso } from '@/lib/permisosServer';
 import { logAudit } from '@/lib/audit';
-import { INCLUIR_RESPONSABLE, WHERE_PLAN_KPI, asignarResponsable, comoPlanKpi, estadoTareaDesdeKpi } from '@/lib/acciones';
+import { mensajeZod, planEdicionEsquema } from '@/lib/okr/esquemas';
+import { respuestaDeError } from '@/lib/okr/errores';
+import { detallePlan, editarPlan } from '@/lib/okr/planesServidor';
 
 export const dynamic = 'force-dynamic';
 
-const INCLUIR = { ...INCLUIR_RESPONSABLE, kpi: { select: { id: true, codigoKpi: true, nombre: true } } };
+type Params = { params: Promise<{ id: string }> };
 
-/** Plan de acción de KPI = tarea con KPI (P31). */
-export async function PUT(req: NextRequest, { params: paramsPromise }: { params: Promise<{ id: string }> }) {
+/** Detalle: el plan, su historia (avances y comentarios, también los de "Mis tareas") y sus verificaciones. */
+export async function GET(req: NextRequest, { params: paramsPromise }: Params) {
+    const params = await paramsPromise;
+    const auth = await exigirAcceso(req, ['okr.ver', 'okr.gestionar']);
+    if (auth instanceof NextResponse) return auth;
+    try {
+        const detalle = await detallePlan(params.id, { userId: auth.userId, gestiona: auth.puede('okr.gestionar') });
+        if (!detalle) return NextResponse.json({ error: 'Plan de acción no encontrado' }, { status: 404 });
+        return NextResponse.json(detalle, { headers: { 'Cache-Control': 'private, no-store' } });
+    } catch (error) {
+        console.error('Error fetching plan de acción:', error);
+        return NextResponse.json({ error: 'No se pudo leer el plan de acción' }, { status: 500 });
+    }
+}
+
+/** Edición (acción, causa, responsable, compromiso, prioridad) o reapertura de un plan cerrado. */
+export async function PUT(req: NextRequest, { params: paramsPromise }: Params) {
     const params = await paramsPromise;
     const auth = await exigirAcceso(req, ['okr.gestionar']);
     if (auth instanceof NextResponse) return auth;
-
     try {
-        const body = await req.json();
-        const existing = await prisma.tarea.findFirst({ where: { id: params.id, ...WHERE_PLAN_KPI }, include: INCLUIR });
-        if (!existing) return NextResponse.json({ error: 'Plan de acción no encontrado' }, { status: 404 });
-
-        const data: Prisma.TareaUncheckedUpdateInput = {};
-        if (body.descripcion !== undefined) {
-            data.descripcion = body.descripcion;
-            data.titulo = String(body.descripcion).trim().split('\n')[0].slice(0, 140) || existing.titulo;
-        }
-        if (body.causa !== undefined) data.causa = body.causa;
-        if (body.accionCorrectiva !== undefined) data.accionCorrectiva = body.accionCorrectiva;
-        if (body.fechaCompromiso !== undefined) data.fechaVencimiento = body.fechaCompromiso ? new Date(body.fechaCompromiso) : null;
-        if (body.fechaCierre !== undefined) data.fechaCompletada = body.fechaCierre ? new Date(body.fechaCierre) : null;
-        if (body.estado !== undefined) data.estado = estadoTareaDesdeKpi(body.estado);
-
-        const plan = await prisma.$transaction(async (tx) => {
-            await tx.tarea.update({ where: { id: params.id }, data });
-            await asignarResponsable(tx, params.id, body.responsableId);
-            return tx.tarea.findUniqueOrThrow({ where: { id: params.id }, include: INCLUIR });
-        });
-
-        const resultado = comoPlanKpi(plan);
-        await logAudit({ userId: auth.userId, action: 'UPDATE', entity: 'PLAN_ACCION_KPI', entityId: plan.id, oldValue: comoPlanKpi(existing), newValue: resultado });
-        return NextResponse.json(resultado);
+        const datos = planEdicionEsquema.safeParse(await req.json().catch(() => null));
+        if (!datos.success) return NextResponse.json(mensajeZod(datos.error), { status: 400 });
+        const { anterior, plan } = await editarPlan(params.id, datos.data, { userId: auth.userId, nombre: auth.nombre });
+        await logAudit({ userId: auth.userId, userName: auth.nombre, action: 'UPDATE', entity: 'PLAN_ACCION_KPI', entityId: plan.id, oldValue: anterior, newValue: plan, metadata: datos.data.reabrir ? { reabierto: true } : undefined });
+        return NextResponse.json(plan);
     } catch (error) {
+        const r = respuestaDeError(error);
+        if (r) return NextResponse.json(r.cuerpo, { status: r.estado });
         console.error('Error updating plan de acción:', error);
-        return NextResponse.json({ error: 'Error del servidor al actualizar plan de acción' }, { status: 500 });
+        return NextResponse.json({ error: 'No se pudo guardar el plan de acción' }, { status: 500 });
     }
 }

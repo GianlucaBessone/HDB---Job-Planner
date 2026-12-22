@@ -74,7 +74,8 @@ export async function misTareas(userId: string, ahora = new Date()): Promise<MiT
             estado: (t.estado === 'en_progreso' ? 'en_curso' : 'pendiente') as EstadoComun,
             vence: fecha(t.fechaVencimiento),
             vencida: !!t.fechaVencimiento && t.fechaVencimiento < ahora,
-            href: HREF[origen],
+            // Un plan de KPI abre su detalle en la pestaña Planes de acción.
+            href: origen === 'plan_kpi' ? `${HREF.plan_kpi}&plan=${t.id}` : HREF[origen],
         };
     });
 

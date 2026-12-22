@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { AlertTriangle, BarChart3, ClipboardList, Database, Download, Eye, FolderTree, Pencil, PencilLine, PenLine, Plus, Power, RefreshCw, Trash2 } from 'lucide-react';
+import { AlertTriangle, BarChart3, ClipboardCheck, ClipboardList, Database, Download, Eye, FolderTree, Pencil, PencilLine, PenLine, Plus, Power, RefreshCw, Trash2 } from 'lucide-react';
 import { showToast } from '@/components/Toast';
 import { useCommandStore } from '@/lib/store/useCommandStore';
 import {
@@ -24,6 +24,8 @@ import DetalleIndicador from './kpi/DetalleIndicador';
 import CategoriasKpi from './kpi/CategoriasKpi';
 import { BajaElemento, type ElementoBaja } from './okr/BajaElemento';
 import { fechaCorta } from './okr/formato';
+import PlanFormulario from './planes/PlanFormulario';
+import { textoDesvioKpi } from './planes/formatoPlan';
 
 type Agrupar = 'ninguno' | 'area' | 'categoria' | 'okr';
 
@@ -31,6 +33,7 @@ const PENDIENTES = 'carga';
 const MIOS = 'mios';
 const FALLAS = 'actualizacion';
 const FICHA = 'ficha';
+const DESVIO = 'desvio';
 
 const ETIQUETA_CUMPLIMIENTO: Record<string, string> = { Cumple: 'Cumple', 'En Riesgo': 'En riesgo', 'No Cumple': 'No cumple', '': 'Sin datos' };
 
@@ -115,7 +118,8 @@ export default function KpiTab({
     soloSgi?: boolean;
     /** Abre la pestaña filtrada por un objetivo (desde Objetivos). `n` cambia en cada pedido. */
     okrFiltro?: { id: string; n: number } | null;
-    onIrAPlanes?: () => void;
+    /** Abre Planes de acción (con un plan, su detalle). */
+    onIrAPlanes?: (planId?: string) => void;
 }) {
     const { puede } = useAcceso();
     const puedeGestionar = puede('okr.gestionar');
@@ -157,6 +161,7 @@ export default function KpiTab({
     const [verCategorias, setVerCategorias] = useState(false);
     const [baja, setBaja] = useState<ElementoBaja | null>(null);
     const [actualizando, setActualizando] = useState<string | null>(null);
+    const [nuevoPlan, setNuevoPlan] = useState<KpiFila | null>(null);
 
     const cargar = useCallback(async () => {
         setCargando(true);
@@ -277,6 +282,7 @@ export default function KpiTab({
             { id: 'cumplimiento', etiqueta: 'Cumplimiento', opciones: opcionesDesde(propios, k => k.estadoCumplimiento ?? '', c => ETIQUETA_CUMPLIMIENTO[c] ?? c) },
             { id: 'estado', etiqueta: 'Estado', opciones: opcionesDesde(propios, k => k.estado) },
             { id: PENDIENTES, etiqueta: 'Carga', multiple: false, opciones: [{ valor: 'si', etiqueta: 'Falta cargar', cantidad: propios.filter(faltaCargar).length }] },
+            ...(propios.some(k => k.desvioSinTratar) ? [{ id: DESVIO, etiqueta: 'Desvío', multiple: false, opciones: [{ valor: 'si', etiqueta: 'Sin plan de acción', cantidad: propios.filter(k => k.desvioSinTratar).length }] }] : []),
             ...(soloSgi && propios.some(fichaIncompleta) ? [{ id: FICHA, etiqueta: 'Planificación', multiple: false, opciones: [{ valor: 'si', etiqueta: 'Incompleta', cantidad: propios.filter(fichaIncompleta).length }] }] : []),
             ...(propios.some(conFalla) ? [{ id: FALLAS, etiqueta: 'Actualización', multiple: false, opciones: [{ valor: 'si', etiqueta: 'Con error', cantidad: propios.filter(conFalla).length }] }] : []),
             ...(user?.id ? [{ id: MIOS, etiqueta: 'Míos', multiple: false, opciones: [{ valor: 'si', etiqueta: soloSgi ? 'Mis objetivos' : 'Mis indicadores', cantidad: mios }] }] : []),
@@ -299,6 +305,7 @@ export default function KpiTab({
             coincideFiltro(v.cumplimiento, k.estadoCumplimiento ?? '') &&
             coincideFiltro(v.estado, k.estado) &&
             (!(v[PENDIENTES]?.length) || faltaCargar(k)) &&
+            (!(v[DESVIO]?.length) || k.desvioSinTratar) &&
             (!(v[FALLAS]?.length) || conFalla(k)) &&
             (!(v[MIOS]?.length) || esMio(k))
         );
@@ -316,6 +323,7 @@ export default function KpiTab({
             porVencer: activos.filter(k => k.vigencia.estado === 'por_vencer').length,
             vencidos: activos.filter(k => k.vigencia.estado === 'vencido').length,
             incompletos: activos.filter(fichaIncompleta).length,
+            sinTratar: activos.filter(k => k.desvioSinTratar).length,
         };
     }, [propios]);
 
@@ -324,6 +332,9 @@ export default function KpiTab({
         { id: 'ver', etiqueta: 'Ver detalle', icono: <Eye />, onClick: () => setDetalle(k.id) },
         ...(puedeGestionar && k.automatico && k.permiteCargaManual
             ? [{ id: 'manual', etiqueta: 'Cargar a mano', icono: <PencilLine />, onClick: () => setRegistrar(k), deshabilitada: k.estado !== 'Activo' }]
+            : []),
+        ...(puedeGestionar && k.estado === 'Activo'
+            ? [{ id: 'plan', etiqueta: k.desvioSinTratar ? 'Abrir plan de acción' : 'Nuevo plan de acción', icono: <ClipboardCheck />, onClick: () => setNuevoPlan(k) }]
             : []),
         ...(puedeGestionar ? [
             { id: 'editar', etiqueta: 'Editar', icono: <Pencil />, onClick: () => setFormulario({ kpi: k }) },
@@ -384,6 +395,11 @@ export default function KpiTab({
                 <div>
                     <BarraAvance porcentaje={Math.min(k.porcentaje, 100)} estado={k.estadoCumplimiento} etiqueta={`Cumplimiento de ${k.codigoKpi}`} />
                     <EstadoCumplimiento estado={k.estadoCumplimiento} variante="punto" className="mt-0.5 text-xs" />
+                    {k.desvioSinTratar && (
+                        <Tooltip content={k.desvio ? `${textoDesvioKpi(k.desvio, k)}. No tiene un plan de acción.` : 'No tiene un plan de acción.'}>
+                            <span tabIndex={0} className="block text-xs font-medium text-danger-700 dark:text-danger-400">Desvío sin tratar</span>
+                        </Tooltip>
+                    )}
                 </div>
             ) : <span className="text-xs text-muted-foreground">Sin datos</span>,
         },
@@ -566,6 +582,11 @@ export default function KpiTab({
                                     {resumen.incompletos} con la planificación incompleta
                                 </button></>
                             )}
+                            {resumen.sinTratar > 0 && (
+                                <> · <button type="button" className="btn-icon-inline text-danger-700 dark:text-danger-400 hover:underline" onClick={() => filtros.setValor(DESVIO, ['si'])}>
+                                    {resumen.sinTratar} {resumen.sinTratar === 1 ? 'desvío' : 'desvíos'} sin plan de acción
+                                </button></>
+                            )}
                             {resumen.noCumplen > 0 && (
                                 <> · <button type="button" className="btn-icon-inline text-danger-700 dark:text-danger-400 hover:underline" onClick={() => filtros.setValor('cumplimiento', ['No Cumple'])}>
                                     {resumen.noCumplen} no {resumen.noCumplen === 1 ? 'cumple' : 'cumplen'}
@@ -690,7 +711,23 @@ export default function KpiTab({
                 onActualizar={actualizar}
                 actualizando={!!detalle && actualizando === detalle}
                 onEditar={k => setFormulario({ kpi: k })}
-                onIrAPlanes={onIrAPlanes ? () => { setDetalle(null); onIrAPlanes(); } : undefined}
+                onIrAPlanes={onIrAPlanes ? planId => { setDetalle(null); onIrAPlanes(planId); } : undefined}
+                onAbrirPlan={k => setNuevoPlan(k)}
+            />
+
+            <PlanFormulario
+                abierto={!!nuevoPlan}
+                kpi={nuevoPlan}
+                personas={personas}
+                onCerrar={() => setNuevoPlan(null)}
+                onGuardado={async p => {
+                    setNuevoPlan(null);
+                    showToast(`Plan de acción de ${p.kpi.codigoKpi} creado${p.responsable && p.responsable.id !== user?.id ? `: se avisó a ${p.responsable.nombreCompleto}` : ''}`);
+                    // La fila deja de marcar el desvío sin tratar.
+                    const r = await fetch(`/api/okr-kpi/kpi/${p.kpi.id}`).catch(() => null);
+                    const json = r && r.ok ? await r.json().catch(() => null) : null;
+                    if (json?.kpi) ponerFila(json.kpi);
+                }}
             />
 
             <CategoriasKpi

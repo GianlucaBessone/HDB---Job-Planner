@@ -3,6 +3,7 @@ import type { EstadoCumplimientoOkr, MotivoAtencion, TipoOkr } from './objetivos
 import type { EstadoCumplimientoKpi, Sentido, TipoValor } from './indicadores';
 import type { Frecuencia, Periodo } from './periodos';
 import type { PuntoIso, Vigencia } from './calidad';
+import type { Desvio, Eficacia, EstadoPlan, PrioridadPlan, SugerenciaEficacia, Vencimiento } from './planes';
 
 export interface Persona {
     id: string;
@@ -87,6 +88,10 @@ export interface KpiFila {
     registros: number;
     planesAbiertos: number;
     planesVencidos: number;
+    /** El último registro no cumple (o los dos últimos están en riesgo). */
+    desvio: Desvio | null;
+    /** Hay desvío y ningún plan lo trata (ni abierto ni creado para él). */
+    desvioSinTratar: boolean;
     fechaCreacion: string;
     eliminadoEn: string | null;
 }
@@ -190,11 +195,66 @@ export interface PlanKpi {
     createdAt: string;
 }
 
+/** Un plan de acción en la pestaña Planes de acción (`GET /api/okr-kpi/planes-accion`). */
+export interface PlanFila {
+    id: string;
+    /** Qué se va a hacer. */
+    accion: string;
+    causa: string | null;
+    /** De la versión anterior del formulario (se muestra si existe). */
+    accionCorrectiva: string | null;
+    estado: EstadoPlan;
+    prioridad: PrioridadPlan;
+    responsable: Persona | null;
+    creadoPor: string;
+    /** AAAA-MM-DD. */
+    fechaCompromiso: string | null;
+    fechaCierre: string | null;
+    resultado: string | null;
+    avance: number;
+    vencimiento: Vencimiento;
+    /** Solo un plan cerrado: Pendiente hasta que se verifica. */
+    eficacia: Eficacia | null;
+    /** Cerrado sin verificar: lo que sugieren los períodos siguientes. */
+    sugerencia: SugerenciaEficacia | null;
+    kpi: {
+        id: string;
+        codigoKpi: string;
+        nombre: string;
+        esSgi: boolean;
+        area: Referencia | null;
+        sector: Referencia | null;
+        sentido: Sentido;
+        tipoValor: TipoValor;
+        unidadMedida: string | null;
+        valorObjetivo: number;
+        valorMinimoAceptable: number | null;
+        valorMaximoEsperado: number | null;
+        frecuencia: Frecuencia;
+        estadoCumplimiento: EstadoCumplimientoKpi | null;
+    };
+    /** El registro que originó el plan. */
+    desvio: { registroId: string; clave: string; etiqueta: string; valor: number; estado: EstadoCumplimientoKpi; reemplazado: boolean } | null;
+    ultimoComentario: { mensaje: string; autor: string; fecha: string } | null;
+    comentarios: number;
+    createdAt: string;
+    updatedAt: string;
+}
+
+/** `GET /api/okr-kpi/planes-accion/:id`: el plan con su historia y sus verificaciones. */
+export interface DetallePlan {
+    plan: PlanFila;
+    historia: { id: string; mensaje: string; autor: string; fecha: string }[];
+    verificaciones: { id: string; fecha: string; eficaz: boolean; resultado: string; observaciones: string | null; responsable: string | null }[];
+    /** Quien mira puede registrar avance (gestiona o es el responsable). */
+    puedeAvanzar: boolean;
+}
+
 /** `GET /api/okr-kpi/kpi/:id`. */
 export interface DetalleKpi {
     kpi: KpiFila;
     registros: RegistroFila[];
-    planes: PlanKpi[];
+    planes: PlanFila[];
 }
 
 /** Un registro en "Registros" (`GET /api/okr-kpi/registros`), con su indicador. */

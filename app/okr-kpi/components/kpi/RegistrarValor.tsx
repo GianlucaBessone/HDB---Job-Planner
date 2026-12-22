@@ -19,6 +19,7 @@ import {
 import { periodosParaRegistrar } from '@/lib/okr/periodos';
 import type { DetalleKpi, KpiFila, RegistroFila } from '@/lib/okr/tipos';
 import { fechaCorta, fechaHora } from '../okr/formato';
+import { hoyLocal, responsablePropuesto, sumarDias } from '../planes/formatoPlan';
 
 interface Anterior {
     id: string;
@@ -52,7 +53,7 @@ export default function RegistrarValor({
     const [valor, setValor] = useState('');
     const [observaciones, setObservaciones] = useState('');
     const [conPlan, setConPlan] = useState(false);
-    const [plan, setPlan] = useState({ descripcion: '', responsableId: '', fechaCompromiso: '' });
+    const [plan, setPlan] = useState({ descripcion: '', responsableId: '', fechaCompromiso: '', prioridad: 'alta' });
     const [errores, setErrores] = useState<Record<string, string>>({});
     const [errorGeneral, setErrorGeneral] = useState<string | null>(null);
     const [conflictos, setConflictos] = useState<Record<string, Anterior>>({});
@@ -78,7 +79,7 @@ export default function RegistrarValor({
         setValor('');
         setObservaciones('');
         setConPlan(false);
-        setPlan({ descripcion: '', responsableId: kpi.responsableCarga?.id ?? '', fechaCompromiso: '' });
+        setPlan({ descripcion: '', responsableId: responsablePropuesto(kpi), fechaCompromiso: sumarDias(hoyLocal(), 30), prioridad: 'alta' });
         setErrores({});
         setErrorGeneral(null);
         setConflictos({});
@@ -118,7 +119,12 @@ export default function RegistrarValor({
         if (pideObservacion && observaciones.trim().length < 5) {
             errs.observaciones = cargaManualDeAutomatico ? 'Contá por qué se carga a mano (al menos 5 caracteres)' : 'El valor no cumple: contá brevemente por qué (al menos 5 caracteres)';
         }
-        if (conPlan && noCumple && plan.descripcion.trim().length < 5) errs.plan = 'Describí la acción (al menos 5 caracteres)';
+        if (conPlan && noCumple) {
+            if (plan.descripcion.trim().length < 5) errs.plan = 'Describí la acción (al menos 5 caracteres)';
+            if (!plan.responsableId) errs.planResponsable = 'Elegí el responsable';
+            if (!plan.fechaCompromiso) errs.planFecha = 'Indicá la fecha de compromiso';
+            else if (plan.fechaCompromiso < hoyLocal()) errs.planFecha = 'La fecha de compromiso no puede ser anterior a hoy';
+        }
         setErrores(errs);
         if (Object.keys(errs).length > 0 || numero === null) return;
 
@@ -133,7 +139,7 @@ export default function RegistrarValor({
                     valor: numero,
                     observaciones: observaciones.trim() || null,
                     reemplazaId: anterior?.id ?? null,
-                    plan: conPlan && noCumple ? { descripcion: plan.descripcion, responsableId: plan.responsableId || null, fechaCompromiso: plan.fechaCompromiso || null } : null,
+                    plan: conPlan && noCumple ? { descripcion: plan.descripcion.trim(), responsableId: plan.responsableId, fechaCompromiso: plan.fechaCompromiso, prioridad: plan.prioridad } : null,
                 }),
             });
             const json = await r.json().catch(() => null);
@@ -318,18 +324,29 @@ export default function RegistrarValor({
                                     </div>
                                     <PersonaSelect
                                         label="Responsable"
+                                        required
                                         personas={personas}
                                         value={plan.responsableId}
-                                        onChange={(id: string) => setPlan(p => ({ ...p, responsableId: id }))}
-                                        placeholder="Sin responsable"
+                                        onChange={(id: string) => {
+                                            setPlan(p => ({ ...p, responsableId: id }));
+                                            setErrores(prev => ({ ...prev, planResponsable: '' }));
+                                        }}
+                                        error={errores.planResponsable}
+                                        allowClear={false}
                                     />
                                     <Input
                                         label="Fecha de compromiso"
+                                        required
                                         type="date"
                                         value={plan.fechaCompromiso}
-                                        min={hoy.slice(0, 10)}
-                                        onChange={e => setPlan(p => ({ ...p, fechaCompromiso: e.target.value }))}
+                                        min={hoyLocal()}
+                                        onChange={e => {
+                                            setPlan(p => ({ ...p, fechaCompromiso: e.target.value }));
+                                            setErrores(prev => ({ ...prev, planFecha: '' }));
+                                        }}
+                                        error={errores.planFecha}
                                     />
+                                    <p className="sm:col-span-2 text-xs text-muted-foreground">La causa del plan es la observación de arriba. El seguimiento sigue en Planes de acción.</p>
                                 </div>
                             )}
                         </div>

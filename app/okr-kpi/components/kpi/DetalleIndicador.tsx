@@ -3,7 +3,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import dynamic from 'next/dynamic';
-import { AlertTriangle, CalendarClock, Pencil, PenLine, RefreshCw } from 'lucide-react';
+import { AlertTriangle, CalendarClock, Pencil, PenLine, Plus, RefreshCw } from 'lucide-react';
 import { Badge, BarraAvance, Button, Drawer, EmptyState, ErrorState, EstadoCumplimiento, LoadingState, Select, Skeleton } from '@/components/ui';
 import { cn } from '@/lib/cn';
 import { COLOR_ESTADO, formatoEje } from '@/lib/graficos/tema';
@@ -15,6 +15,7 @@ import { etiquetaCorta, periodoDeClave, periodosParaRegistrar } from '@/lib/okr/
 import type { DetalleKpi, KpiFila, RegistroFila } from '@/lib/okr/tipos';
 import { fechaCorta, fechaHora } from '../okr/formato';
 import { textoFaltantes, textoVigencia } from '@/lib/okr/calidad';
+import { CLASE_VENCIMIENTO, TONO_ESTADO_PLAN, eficaciaDe, textoDesvioKpi } from '../planes/formatoPlan';
 
 // ECharts se carga recién al abrir un detalle.
 const PanelGrafico = dynamic(() => import('@/components/ui/PanelGrafico').then(m => m.PanelGrafico), {
@@ -37,6 +38,7 @@ export default function DetalleIndicador({
     onActualizar,
     onEditar,
     onIrAPlanes,
+    onAbrirPlan,
     actualizando = false,
 }: {
     kpiId: string | null;
@@ -48,7 +50,10 @@ export default function DetalleIndicador({
     /** Sin período: "Actualizar ahora"; con período: recalcular ese período. */
     onActualizar: (k: KpiFila, periodo?: string) => void;
     onEditar: (k: KpiFila) => void;
-    onIrAPlanes?: () => void;
+    /** Abre la pestaña Planes de acción (con un plan, su detalle). */
+    onIrAPlanes?: (planId?: string) => void;
+    /** Nuevo plan de acción para este indicador (desde su desvío). */
+    onAbrirPlan?: (k: KpiFila) => void;
     actualizando?: boolean;
 }) {
     const [detalle, setDetalle] = useState<DetalleKpi | null>(null);
@@ -145,7 +150,6 @@ export default function DetalleIndicador({
 
     const correcciones = (detalle?.registros ?? []).filter(r => r.estado === 'reemplazado').length;
     const registros = (detalle?.registros ?? []).filter(r => verCorrecciones || r.estado === 'vigente');
-    const hoy = new Date().toISOString().slice(0, 10);
 
     const acciones = k && puedeGestionar ? (
         <div className="flex items-center gap-2">
@@ -284,27 +288,42 @@ export default function DetalleIndicador({
                         <section aria-labelledby="planes-kpi">
                             <div className="mb-2 flex items-center gap-2">
                                 <h3 id="planes-kpi" className="mr-auto text-sm font-semibold text-foreground">Planes de acción</h3>
-                                {onIrAPlanes && detalle.planes.length > 0 && <button type="button" className="btn btn-sm btn-ghost" onClick={onIrAPlanes}>Ver en Planes de acción</button>}
+                                {onIrAPlanes && detalle.planes.length > 0 && <button type="button" className="btn btn-sm btn-ghost" onClick={() => onIrAPlanes()}>Ver en Planes de acción</button>}
+                                {puedeGestionar && onAbrirPlan && k.estado === 'Activo' && !k.desvioSinTratar && (
+                                    <Button size="sm" variant="ghost" icon={<Plus />} onClick={() => onAbrirPlan(k)}>Nuevo plan</Button>
+                                )}
                             </div>
+                            {k.desvioSinTratar && k.desvio && (
+                                <div role="status" className="mb-2 flex flex-wrap items-center gap-2 rounded-md border border-danger-200 bg-danger-50 px-3 py-2 text-sm text-danger-800 dark:border-danger-900 dark:bg-danger-950/40 dark:text-danger-300">
+                                    <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
+                                    <span className="mr-auto">Desvío sin tratar: {textoDesvioKpi(k.desvio, k)}.</span>
+                                    {puedeGestionar && onAbrirPlan && <Button size="sm" variant="secondary" icon={<Plus />} onClick={() => onAbrirPlan(k)}>Abrir plan de acción</Button>}
+                                </div>
+                            )}
                             {detalle.planes.length === 0 ? (
-                                <p className="text-sm text-muted-foreground">Sin planes de acción. Se abre uno al registrar un valor que no cumple.</p>
+                                !k.desvioSinTratar && <p className="text-sm text-muted-foreground">Sin planes de acción. Se abre uno cuando el indicador no cumple: desde acá o al registrar el valor.</p>
                             ) : (
                                 <ul className="divide-y divide-border rounded-lg border border-border bg-card">
-                                    {detalle.planes.map(p => {
-                                        const vencido = p.estado !== 'Cerrado' && !!p.fechaCompromiso && p.fechaCompromiso.slice(0, 10) < hoy;
-                                        return (
-                                            <li key={p.id} className="flex items-start gap-3 px-3 py-2 text-sm">
+                                    {detalle.planes.map(p => (
+                                        <li key={p.id}>
+                                            <button type="button" className="flex w-full items-start gap-3 px-3 py-2 text-left text-sm hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default disabled:hover:bg-transparent"
+                                                onClick={() => onIrAPlanes?.(p.id)} disabled={!onIrAPlanes}>
                                                 <div className="min-w-0 flex-1">
-                                                    <p className="text-foreground">{p.descripcion}</p>
+                                                    <p className="text-foreground">{p.accion}</p>
                                                     <p className="text-xs text-muted-foreground">
+                                                        {p.desvio ? `${p.desvio.etiqueta} · ` : ''}
                                                         {p.responsable?.nombreCompleto ?? 'Sin responsable'}
-                                                        {p.fechaCompromiso && <> · compromiso <span className={cn('tabular-nums', vencido && 'font-medium text-danger-700 dark:text-danger-400')}>{fechaCorta(p.fechaCompromiso)}{vencido ? ' (vencido)' : ''}</span></>}
+                                                        {p.estado !== 'Cerrado' && <> · avance {p.avance} %</>}
+                                                        {(p.fechaCompromiso || p.estado === 'Cerrado') && <> · <span className={cn('tabular-nums', CLASE_VENCIMIENTO[p.vencimiento.estado])}>{p.vencimiento.texto}</span></>}
                                                     </p>
                                                 </div>
-                                                <Badge tone={p.estado === 'Cerrado' ? 'neutral' : p.estado === 'En Curso' ? 'info' : 'warning'}>{p.estado}</Badge>
-                                            </li>
-                                        );
-                                    })}
+                                                <span className="flex shrink-0 flex-col items-end gap-1">
+                                                    <Badge tone={TONO_ESTADO_PLAN[p.estado]}>{p.estado}</Badge>
+                                                    {eficaciaDe(p) && <Badge tone={eficaciaDe(p)!.tono}>{eficaciaDe(p)!.texto}</Badge>}
+                                                </span>
+                                            </button>
+                                        </li>
+                                    ))}
                                 </ul>
                             )}
                         </section>
