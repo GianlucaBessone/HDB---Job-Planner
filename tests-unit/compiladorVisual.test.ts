@@ -107,6 +107,7 @@ test('resumir: medidas por agrupaciones, mes en la hora local, orden y límite',
         ...base(),
         columnas: [{ id: 'c1', ref: { alias: 'p', campo: 'nombre' } }], // se ignora al resumir
         resumen: {
+            condiciones: [],
             dimensiones: [
                 { id: 'd1', ref: { alias: 'p', campo: 'estado', tipo: 'texto' } },
                 { id: 'd2', ref: { alias: 'p', campo: 'createdAt', tipo: 'fechaHora' }, fecha: 'mes' },
@@ -142,6 +143,7 @@ test('problemas: unión sin condición, alias que ya no está, suma de texto, ag
         ...base(),
         uniones: [{ id: 'u1', tabla: 'Tarea', alias: 't', tipo: 'interna', condiciones: [] }],
         resumen: {
+            condiciones: [],
             dimensiones: [{ id: 'd1', ref: { alias: 'p', campo: 'estado', tipo: 'texto' }, fecha: 'mes' }],
             medidas: [
                 { id: 'm1', funcion: 'suma', ref: { alias: 'p', campo: 'nombre', tipo: 'texto' } },

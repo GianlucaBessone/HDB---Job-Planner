@@ -21,6 +21,7 @@ import {
     type FuncionMedida,
     type OperadorFiltro,
     type RefCampo,
+    type TipoCampo,
     type TipoUnion,
 } from '@/lib/datos/compilador';
 import {
@@ -98,7 +99,7 @@ export default function PropiedadesElemento({ def, onChange, tablas, seleccion, 
         </div>
     );
 
-    const selectorCampo = (valor: RefCampo | null | undefined, onElegir: (ref: RefCampo) => void, etiqueta: string, opciones?: { filtro?: (c: ReturnType<typeof campoDeRef> & object) => boolean; ayuda?: string; grupos?: typeof grupos }) => (
+    const selectorCampo = (valor: RefCampo | null | undefined, onElegir: (ref: RefCampo) => void, etiqueta: string, opciones?: { filtro?: (c: { tipo: TipoCampo }) => boolean; ayuda?: string; grupos?: typeof grupos }) => (
         <SelectorCampo
             grupos={opciones?.grupos ?? grupos}
             valor={valor}

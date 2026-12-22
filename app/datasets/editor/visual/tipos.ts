@@ -1,5 +1,6 @@
 /** Tipos y ayudas del constructor visual. */
-import { aliasesDe, tipoCampo, type DefinicionVisualV2, type RefCampo, type TipoCampo } from '@/lib/datos/compilador';
+import { aliasesDe, tipoCampo, type CampoCalculado, type DefinicionVisualV2, type RefCampo, type TipoCampo } from '@/lib/datos/compilador';
+import { columnasDeFormula, compilarFormula, type ErrorFormula } from '@/lib/datos/formulas';
 
 /** Columna del diccionario, como la usa el constructor. */
 export interface CampoVisual {
@@ -25,7 +26,7 @@ export interface TablaVisual {
 /** Lo que está elegido en el constructor: sus propiedades se editan en el panel derecho. */
 export type Seleccion =
     | { tipo: 'tabla' }
-    | { tipo: 'union' | 'columna' | 'regla' | 'grupo' | 'medida' | 'dimension' | 'orden'; id: string }
+    | { tipo: 'union' | 'columna' | 'regla' | 'grupo' | 'medida' | 'dimension' | 'orden' | 'calculado' | 'condicion'; id: string }
     | null;
 
 /** Las tablas de la consulta, con sus columnas, para elegir una columna. */
@@ -74,4 +75,54 @@ export function claseFicha(elegida: boolean, apagada = false): string {
             : 'border-border bg-card text-foreground hover:border-slate-300 hover:bg-slate-50 dark:hover:border-slate-600 dark:hover:bg-slate-800/40',
         apagada ? 'opacity-55' : '',
     ].join(' ');
+}
+
+// ── Campos calculados ────────────────────────────────────────────────────────
+
+/** Tipo en pocas palabras, para las fichas y los menús. */
+export const TIPO_CORTO: Record<TipoCampo, string> = {
+    texto: 'texto', numero: 'número', fecha: 'fecha', fechaHora: 'fecha y hora', fechaHoraZona: 'fecha y hora', logico: 'sí/no', otro: 'valor',
+};
+
+/** Tipo de una columna según el diccionario: null si el alias no es una tabla de la consulta. */
+export function tipoColumnaDiccionario(def: DefinicionVisualV2, tablas: TablaVisual[]) {
+    const porAlias = new Map(aliasesDe(def).map(a => [a.alias, tablas.find(t => t.nombreTabla === a.tabla)]));
+    return (alias: string, campo: string): TipoCampo | undefined | null => {
+        if (!porAlias.has(alias)) return null;
+        return porAlias.get(alias)?.campos.find(c => c.nombreCampo === campo)?.tipo;
+    };
+}
+
+/** Columnas que usa una fórmula, con el tipo del diccionario (así las guarda el campo calculado). */
+export function columnasParaFormula(def: DefinicionVisualV2, tablas: TablaVisual[], formula: string): RefCampo[] {
+    const tipo = tipoColumnaDiccionario(def, tablas);
+    return columnasDeFormula(formula).map(c => {
+        const t = tipo(c.alias, c.campo);
+        return { alias: c.alias, campo: c.campo, ...(t ? { tipo: t } : {}) };
+    });
+}
+
+/** Un campo calculado con lo que da su fórmula: tipo, SQL, error y columnas que no están en el diccionario. */
+export interface CalculadoVisual {
+    c: CampoCalculado;
+    tipo: TipoCampo | null;
+    sql: string | null;
+    error: ErrorFormula | null;
+    /** Columnas de la fórmula que no existen en su tabla (con su posición, para marcarlas). */
+    desconocidas: { texto: string; desde: number; hasta: number }[];
+}
+
+export function analizarCalculado(def: DefinicionVisualV2, tablas: TablaVisual[], c: CampoCalculado, zona: string): CalculadoVisual {
+    const tipoColumna = tipoColumnaDiccionario(def, tablas);
+    const tablaDe = (alias: string) => aliasesDe(def).find(a => a.alias === alias)?.tabla;
+    if (!c.formula.trim()) return { c, tipo: null, sql: null, error: { mensaje: 'Escribí la fórmula.', desde: 0, hasta: 0 }, desconocidas: [] };
+    const r = compilarFormula(c.formula, { zona, tipoColumna, tablaDe });
+    const desconocidas = r.error ? [] : columnasDeFormula(c.formula)
+        .filter(x => tipoColumna(x.alias, x.campo) === undefined && tablas.some(t => t.nombreTabla === tablaDe(x.alias)))
+        .map(x => ({ texto: `${x.alias}.${x.campo}`, desde: x.desde, hasta: x.hasta }));
+    return { c, tipo: r.resultado?.tipo ?? null, sql: r.resultado?.sql ?? null, error: r.error, desconocidas };
+}
+
+export function calculadosVisuales(def: DefinicionVisualV2, tablas: TablaVisual[], zona: string): CalculadoVisual[] {
+    return def.calculados.map(c => analizarCalculado(def, tablas, c, zona));
 }
