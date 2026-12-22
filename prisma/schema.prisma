@@ -2036,7 +2036,14 @@ model Kpi {
   datasetId         String?
   dataset           Dataset? @relation("KpiDataset", fields: [datasetId], references: [id], onDelete: SetNull)
   campoValor        String? // Columna del resultado del Dataset a usar como valor
-  funcionAgregacion String? // SUM | AVG | COUNT | MIN | MAX | LAST | null
+  funcionAgregacion String? // SUM | AVG | MIN | MAX | LAST | COUNT | COUNT_DISTINCT | null (primer valor)
+  // Actualización automática (fase 8): qué período calcula y cómo salió la última vez.
+  periodoCalculo      String    @default("anterior") // anterior | en_curso
+  ultimaActualizacion DateTime? // última que terminó bien
+  ultimoIntento       DateTime?
+  estadoActualizacion String? // ok | error
+  errorActualizacion  String?   @db.Text
+  ultimaEjecucionId   String? // DatasetEjecucion del último intento
 
   // Cumplimiento calculado (snapshot del último registro)
   ultimoValor        Float?

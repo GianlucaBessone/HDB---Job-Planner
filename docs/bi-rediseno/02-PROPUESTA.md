@@ -2,7 +2,7 @@
 
 Base: el diagnóstico de [01-AUDITORIA.md](01-AUDITORIA.md). Los códigos entre corchetes (S1, D3, F8…) remiten a sus
 hallazgos. Lo ya implementado se indica al final de cada sección ("Implementado (fase N)"), con lo que cambió
-respecto del boceto. Hechas: fases 0 a 7.
+respecto del boceto. Hechas: fases 0 a 8.
 
 ---
 
@@ -797,6 +797,34 @@ indicadores para registrar de noviembre".
   del KPI (una vez por falla, como en §4.3) y marca roja en la grilla.
 - Manual y automático se distinguen siempre (ícono + texto en grilla, detalle y tablero). La API de registro
   rechaza valores manuales en automáticos salvo `permiteCargaManual` [F7].
+
+**Implementado (fase 8).** Migración aditiva `prisma/sql/20261224_bi_kpi_automaticos` (aplicada en producción): en
+`Kpi`, `periodoCalculo` (`anterior` | `en_curso`) y el estado de la actualización (`ultimaActualizacion`,
+`ultimoIntento`, `estadoActualizacion`, `errorActualizacion`, `ultimaEjecucionId`). Los automáticos que ya existían
+quedan en `en_curso`, que es lo que calculaba "Actualizar" hasta ahora. Lógica pura en `lib/okr/automaticos.ts` (con
+pruebas) y servidor en `lib/okr/kpiAutomatico.ts`. Diferencias con el boceto:
+
+- La frecuencia de actualización es la programación del dataset: no hay una programación aparte por indicador. El
+  formulario, el detalle y la grilla muestran cuándo se ejecuta el dataset y avisan si no está programado (el
+  indicador solo se actualiza con "Actualizar ahora"), con un enlace a Datasets para quien puede verlos.
+- Las columnas salen del último esquema del dataset. Si el dataset todavía no se ejecutó, la columna se escribe a
+  mano (es el único caso) y la compatibilidad se controla al actualizar. Las columnas `numeric` que antes quedaban
+  como `json` (por el tipo `Decimal` de Prisma, corregido en esta fase) aceptan todas las funciones hasta que el
+  dataset se vuelve a ejecutar.
+- Funciones: primer valor, último valor (ahora sí la última fila), suma, promedio, mínimo, máximo, cantidad y
+  cantidad distinta. La función se elige después del campo y solo se ofrecen las que sirven para su tipo.
+- `{{INICIO_PERIODO}}` y `{{FIN_PERIODO}}` valen el mes en curso cuando el dataset corre solo. Si el período que
+  calcula un indicador es otro, el cron ejecuta el dataset una vez por período distinto (origen `kpi`); si es el mes
+  en curso, reusa la ejecución programada. Una ejecución de otro período queda en el historial pero no reemplaza el
+  último resultado del dataset. Sin esas variables, el período anterior guardaría datos de hoy: el formulario lo
+  advierte y, al elegir un dataset así, propone el período en curso. Recalcular un período pasado exige las variables.
+- Si el valor no cambió, no se crea registro ("sin cambios"). Si cambió, reemplaza el vigente del período (también
+  uno cargado a mano), con la ejecución vinculada y auditoría `KPI_MEDICION` marcada como automática.
+- Aviso al responsable de carga solo al pasar a error (no en cada falla repetida, ni a quien hizo clic en
+  "Actualizar ahora"). No hay aviso de recuperación: la marca roja desaparece sola.
+- `POST /api/okr-kpi/kpi/[id]/sincronizar` acepta `{ periodo }` opcional y responde 201 (actualizado), 200 (sin
+  cambios) o 422 (falló el dataset o el cálculo, con el error guardado en el indicador).
+  `GET /api/okr-kpi/fuentes/vista-previa` calcula el valor con el último resultado guardado, sin ejecutar el dataset.
 
 ---
 

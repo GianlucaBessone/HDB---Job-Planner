@@ -14,6 +14,24 @@ export interface Referencia {
 }
 
 /** Fila de un indicador (`GET /api/okr-kpi/kpi` y los indicadores de cada objetivo). */
+export interface ActualizacionKpi {
+    /** null: todavía no se actualizó con la configuración actual. */
+    estado: 'ok' | 'error' | null;
+    error: string | null;
+    /** Última que terminó bien y último intento. */
+    ultima: string | null;
+    intento: string | null;
+    ejecucionId: string | null;
+    /** El período que calcula una actualización hoy. */
+    periodo: Periodo;
+    /** El dataset se ejecuta con programación (y con él, el indicador). */
+    programado: boolean;
+    programacion: string;
+    proxima: string | null;
+    /** La consulta usa {{INICIO_PERIODO}} y {{FIN_PERIODO}}: se puede recalcular un período pasado. */
+    usaPeriodo: boolean;
+}
+
 export interface KpiFila {
     id: string;
     codigoKpi: string;
@@ -39,6 +57,9 @@ export interface KpiFila {
     dataset: { id: string; codigoDataset: string; nombre: string } | null;
     campoValor: string | null;
     funcionAgregacion: string | null;
+    periodoCalculo: 'anterior' | 'en_curso';
+    /** Automático: cómo y cuándo se actualiza y cómo salió la última vez. */
+    actualizacion: ActualizacionKpi | null;
     formulaCalculo: string | null;
     fuenteDatos: string | null;
     /** Valor vigente del período más reciente registrado, y su cumplimiento con la meta actual. */
@@ -237,4 +258,23 @@ export interface ResultadoLote {
     conflictos: number;
     errores: number;
     filas: ResultadoFilaLote[];
+}
+
+/** Un dataset que puede usar un indicador automático (`/api/okr-kpi/fuentes`). */
+export interface FuenteDataset {
+    id: string;
+    codigoDataset: string;
+    nombre: string;
+    categoria: string | null;
+    estado: string;
+    habilitado: boolean;
+    ultimaEjecucion: string | null;
+    /** La última ejecución falló. */
+    conError: boolean;
+    /** Columnas de la última ejecución (sin datos). */
+    columnas: { nombre: string; tipo: string }[];
+    programado: boolean;
+    programacion: string;
+    proxima: string | null;
+    usaPeriodo: boolean;
 }

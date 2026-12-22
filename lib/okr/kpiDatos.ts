@@ -6,8 +6,29 @@ import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import type { DatosKpi } from './esquemas';
 import { validarAreaSector } from './servidor';
+import { agregacionDe, errorDeAgregacion } from './automaticos';
 
-type Actual = { okrId: string | null; areaId: string | null; sectorId: string | null; categoriaId: string | null; datasetId: string | null } | null;
+type Actual = {
+    okrId: string | null;
+    areaId: string | null;
+    sectorId: string | null;
+    categoriaId: string | null;
+    datasetId: string | null;
+    campoValor?: string | null;
+    funcionAgregacion?: string | null;
+    periodoCalculo?: string | null;
+    tipoRegistro?: string | null;
+} | null;
+
+/** Columnas de la última ejecución del dataset (nombre → tipo), o null si nunca se ejecutó. */
+function columnasDeEsquema(esquema: unknown): Map<string, string> | null {
+    if (!Array.isArray(esquema) || esquema.length === 0) return null;
+    const m = new Map<string, string>();
+    for (const c of esquema as { nombre?: unknown; tipo?: unknown }[]) {
+        if (typeof c?.nombre === 'string') m.set(c.nombre, typeof c.tipo === 'string' ? c.tipo : 'string');
+    }
+    return m.size > 0 ? m : null;
+}
 
 /** Datos para crear o actualizar el indicador, o el motivo para rechazarlo. */
 export async function datosDeKpi(d: DatosKpi, actual: Actual): Promise<{ error: string | null; datos: Prisma.KpiUncheckedUpdateInput | null }> {
@@ -38,9 +59,24 @@ export async function datosDeKpi(d: DatosKpi, actual: Actual): Promise<{ error: 
     }
 
     const automatico = d.tipoRegistro === 'Dataset';
-    if (automatico && d.datasetId && d.datasetId !== actual?.datasetId) {
-        const ds = await prisma.dataset.findFirst({ where: { id: d.datasetId, eliminadoEn: null }, select: { id: true } });
+    const funcion = d.funcionAgregacion ?? null;
+    // Cambió de dónde sale el valor: se controla contra la última ejecución del dataset y se reinicia el estado de
+    // la actualización (el error anterior ya no corresponde).
+    const cambioFuente = automatico && (
+        !actual || actual.tipoRegistro !== 'Dataset' || d.datasetId !== actual.datasetId || (d.campoValor ?? null) !== (actual.campoValor ?? null) ||
+        (funcion ?? null) !== (actual.funcionAgregacion ? String(actual.funcionAgregacion).toUpperCase() : null) ||
+        (d.periodoCalculo !== undefined && d.periodoCalculo !== actual.periodoCalculo)
+    );
+    if (automatico && d.datasetId && cambioFuente) {
+        const ds = await prisma.dataset.findFirst({ where: { id: d.datasetId, eliminadoEn: null }, select: { id: true, codigoDataset: true, ultimoSchema: true } });
         if (!ds) return rechazar('El dataset elegido no existe o está dado de baja');
+        const columnas = columnasDeEsquema(ds.ultimoSchema);
+        const campo = d.campoValor?.trim() || null;
+        if (columnas && campo && !columnas.has(campo)) {
+            return rechazar(`El dataset ${ds.codigoDataset} no devuelve la columna «${campo}» (según su última ejecución). Elegí una de sus columnas.`);
+        }
+        const problema = errorDeAgregacion(agregacionDe(funcion), campo, campo && columnas ? columnas.get(campo) : undefined);
+        if (problema) return rechazar(problema);
     }
 
     const rango = d.sentido === 'rango';
@@ -71,6 +107,8 @@ export async function datosDeKpi(d: DatosKpi, actual: Actual): Promise<{ error: 
             campoValor: automatico ? d.campoValor ?? null : null,
             funcionAgregacion: automatico ? d.funcionAgregacion ?? null : null,
             permiteCargaManual: automatico ? d.permiteCargaManual === true : false,
+            ...(d.periodoCalculo !== undefined && { periodoCalculo: d.periodoCalculo }),
+            ...(cambioFuente && { estadoActualizacion: null, errorActualizacion: null, ultimaEjecucionId: null }),
             formulaCalculo: d.formulaCalculo ?? null,
             fuenteDatos: d.fuenteDatos ?? null,
             ...(d.estado !== undefined && { estado: d.estado }),
@@ -101,6 +139,7 @@ export function entradaDeKpi(k: Record<string, any>) {
         campoValor: k.campoValor,
         funcionAgregacion: k.funcionAgregacion ? String(k.funcionAgregacion).toUpperCase() : null,
         permiteCargaManual: k.permiteCargaManual,
+        periodoCalculo: k.periodoCalculo === 'en_curso' ? 'en_curso' : 'anterior',
         formulaCalculo: k.formulaCalculo,
         fuenteDatos: k.fuenteDatos,
         estado: k.estado === 'Inactivo' ? 'Inactivo' : 'Activo',

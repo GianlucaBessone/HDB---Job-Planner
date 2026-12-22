@@ -1,7 +1,8 @@
+import { Prisma } from '@prisma/client';
 import { prisma } from './prisma';
 import { analizarSQL, aplicarLimite } from './datos/analizarSQL';
 import { compilarVisual } from './datos/compilador';
-import { resolverVariables, valoresDeVariables, type VariableDefinicion } from './datos/variables';
+import { resolverVariables, valoresDeVariables, variablesDeFecha, type VariableDefinicion } from './datos/variables';
 import { CODIGOS_PROPIOS, interpretarErrorSQL, type ErrorEjecucion } from './datos/erroresSQL';
 import { limiteRecordatorio, tipoAvisoFalla, type EventoAlerta } from './datos/alertas';
 import { enviarAvisosDatasets } from './datos/avisosDataset';
@@ -62,9 +63,9 @@ export function validarSQL(
 /** Resuelve variables, analiza y limita. Lanza ErrorConsultaDataset si no se puede ejecutar. */
 function prepararConsulta(
     sql: string,
-    opciones: { variables?: VariableDefinicion[] | null; zonaHoraria?: string | null; limite: number }
+    opciones: { variables?: VariableDefinicion[] | null; zonaHoraria?: string | null; periodo?: { inicio: string; fin: string } | null; limite: number }
 ): string {
-    const resuelta = resolverVariables(sql, opciones.variables, { zonaHoraria: opciones.zonaHoraria });
+    const resuelta = resolverVariables(sql, opciones.variables, { zonaHoraria: opciones.zonaHoraria, periodo: opciones.periodo });
     const analisis = analizarSQL(resuelta);
     if (!analisis.valido) throw new ErrorConsultaDataset(analisis.errores);
     const limite = Math.min(Math.max(1, Math.floor(opciones.limite) || LIMITE_PRUEBA), LIMITE_MAXIMO);
@@ -92,6 +93,7 @@ async function ejecutarSoloLectura(sql: string, timeoutMs: number): Promise<Reco
 }
 
 function armarResultado(datos: Record<string, any>[], duracionMs: number, sql: string): ResultadoDataset {
+    // Las columnas numeric (AVG, SUM de decimales…) llegan como Decimal de Prisma: se guardan y se tipan como número.
     const schema = datos.length > 0
         ? Object.keys(datos[0]).map(key => {
             const fila = datos.find(r => r[key] !== null && r[key] !== undefined);
@@ -101,9 +103,7 @@ function armarResultado(datos: Record<string, any>[], duracionMs: number, sql: s
 
     const datosSerializados = datos.map(row => {
         const nueva: Record<string, any> = {};
-        for (const [key, val] of Object.entries(row)) {
-            nueva[key] = typeof val === 'bigint' ? Number(val) : val;
-        }
+        for (const [key, val] of Object.entries(row)) nueva[key] = valorSerializable(val);
         return nueva;
     });
 
@@ -278,6 +278,8 @@ export interface OpcionesEjecucion {
     origen?: OrigenEjecucion;
     /** KPI que pidió la ejecución (origen kpi). */
     kpiId?: string | null;
+    /** Período que calcula el KPI: valores de {{INICIO_PERIODO}} y {{FIN_PERIODO}} (AAAA-MM-DD). */
+    periodo?: { inicio: string; fin: string } | null;
     /** @deprecated usar `origen`. */
     tipo?: 'Manual' | 'Programada';
     /**
@@ -331,7 +333,7 @@ export async function ejecutarDataset(datasetId: string, opciones: OpcionesEjecu
 
     // Vista previa: no deja rastro en el historial ni toca el estado del dataset.
     if (opciones.preview) {
-        const sql = prepararConsulta(consultaBase(dataset), { variables, zonaHoraria: dataset.zonaHoraria, limite: LIMITE_PRUEBA });
+        const sql = prepararConsulta(consultaBase(dataset), { variables, zonaHoraria: dataset.zonaHoraria, periodo: opciones.periodo, limite: LIMITE_PRUEBA });
         const inicio = Date.now();
         try {
             return armarResultado(await ejecutarSoloLectura(sql, timeoutS * 1000), Date.now() - inicio, sql);
@@ -396,16 +398,17 @@ export async function ejecutarDataset(datasetId: string, opciones: OpcionesEjecu
             : `La consulta visual no se pudo armar: ${err?.message ?? err}`;
         return fallar({ codigo, mensaje, tecnico: String(err?.message ?? err), esTimeout: false }, {});
     }
-    const valores = valoresDeVariables(base, variables, { zonaHoraria: dataset.zonaHoraria });
+    const opcionesVariables = { zonaHoraria: dataset.zonaHoraria, periodo: opciones.periodo };
+    const valores = valoresDeVariables(base, variables, opcionesVariables);
 
     let sql: string;
     try {
-        sql = prepararConsulta(base, { variables, zonaHoraria: dataset.zonaHoraria, limite: dataset.limiteRegistros || 10_000 });
+        sql = prepararConsulta(base, { variables, ...opcionesVariables, limite: dataset.limiteRegistros || 10_000 });
     } catch (err: any) {
         const errores: string[] = err instanceof ErrorConsultaDataset ? err.errores : [String(err?.message ?? err)];
         return fallar(
             { codigo: CODIGOS_PROPIOS.SQL_INVALIDO, mensaje: errores.join(' '), tecnico: errores.join('\n'), esTimeout: false },
-            { consultaEjecutada: resolverVariables(base, variables, { zonaHoraria: dataset.zonaHoraria }), variables: valores, errores }
+            { consultaEjecutada: resolverVariables(base, variables, opcionesVariables), variables: valores, errores }
         );
     }
 
@@ -431,8 +434,17 @@ export async function ejecutarDataset(datasetId: string, opciones: OpcionesEjecu
             variables: Object.keys(valores).length > 0 ? valores : undefined,
         },
     });
-    await registrarExito(dataset, ejecucion.id, resultado, fin, opciones);
+    // Un período que no es el de hoy (recalcular un mes pasado) queda en el historial, pero no reemplaza el último
+    // resultado del dataset, que sigue siendo el de su consulta con las fechas de hoy.
+    const otroPeriodo = !!opciones.periodo && esOtroPeriodo(opciones.periodo, dataset.zonaHoraria, inicio);
+    await registrarExito(dataset, ejecucion.id, resultado, fin, opciones, { guardarResultado: !otroPeriodo });
     return { ...resultado, ejecucionId: ejecucion.id };
+}
+
+/** El período no es el predeterminado de {{INICIO_PERIODO}} / {{FIN_PERIODO}} (el mes en curso en la zona del dataset). */
+function esOtroPeriodo(periodo: { inicio: string; fin: string }, zonaHoraria: string | null | undefined, ahora: Date): boolean {
+    const hoy = variablesDeFecha({ zonaHoraria, ahora });
+    return periodo.inicio !== hoy.INICIO_MES || periodo.fin !== hoy.FIN_MES;
 }
 
 function consultaBase(dataset: { modoConsulta: string; consultaSQL: string | null; definicionVisual: unknown; zonaHoraria?: string | null }): string {
@@ -491,7 +503,7 @@ async function registrarFalla(dataset: DatasetAviso, ejecucionId: string, mensaj
 }
 
 /** Éxito: guarda el resultado, pone en cero las fallas y, si se había avisado la falla, avisa que se recuperó. */
-async function registrarExito(dataset: DatasetAviso, ejecucionId: string, resultado: ResultadoDataset, ahora: Date, opciones: OpcionesEjecucion) {
+async function registrarExito(dataset: DatasetAviso, ejecucionId: string, resultado: ResultadoDataset, ahora: Date, opciones: OpcionesEjecucion, extra: { guardarResultado: boolean } = { guardarResultado: true }) {
     const recuperado = await prisma.dataset.updateMany({
         where: { id: dataset.id, alertaEnviadaEn: { not: null } },
         data: { alertaEnviadaEn: null },
@@ -499,8 +511,7 @@ async function registrarExito(dataset: DatasetAviso, ejecucionId: string, result
     await prisma.dataset.update({
         where: { id: dataset.id },
         data: {
-            ultimoResultado: resultado.datos as any,
-            ultimoSchema: resultado.schema as any,
+            ...(extra.guardarResultado && { ultimoResultado: resultado.datos as any, ultimoSchema: resultado.schema as any }),
             ultimaEjecucion: ahora,
             estado: dataset.estado === 'Error' ? 'Activo' : dataset.estado,
             fallasConsecutivas: 0,
@@ -521,52 +532,28 @@ async function registrarExito(dataset: DatasetAviso, ejecucionId: string, result
     }
 }
 
-// ── Extraer valor para KPI ────────────────────────────────────────────────
+// ── Helpers ───────────────────────────────────────────────────────────────
 
-export function extraerValorParaKpi(
-    datos: Record<string, any>[],
-    campoValor: string,
-    funcionAgregacion?: string | null
-): number | null {
-    if (!datos || datos.length === 0) return null;
-
-    const func = funcionAgregacion?.toUpperCase() || '';
-
-    // Handle COUNT
-    if (func === 'COUNT') {
-        if (!campoValor || campoValor === '*') {
-            return datos.length;
-        }
-        return datos.filter(row => row[campoValor] !== null && row[campoValor] !== undefined).length;
-    }
-
-    // For other functions, extract numeric values
-    const valores = datos
-        .map(row => {
-            const val = row[campoValor];
-            if (val === null || val === undefined) return NaN;
-            return typeof val === 'number' ? val : parseFloat(val);
-        })
-        .filter(v => !isNaN(v));
-
-    if (valores.length === 0) return null;
-
-    switch (func) {
-        case 'SUM': return valores.reduce((a, b) => a + b, 0);
-        case 'AVG': return valores.reduce((a, b) => a + b, 0) / valores.length;
-        case 'MIN': return Math.min(...valores);
-        case 'MAX': return Math.max(...valores);
-        case 'LAST': return valores[0]; // Already sorted desc in most queries
-        default: return valores[0]; // Sin agregación: primer valor
-    }
+/** Decimal de Prisma (columnas numeric): `Prisma.Decimal` o un objeto con su forma (otra copia de decimal.js). */
+function esDecimal(valor: any): boolean {
+    return valor instanceof Prisma.Decimal || (!!valor && typeof valor === 'object' && typeof valor.toNumber === 'function' && 'd' in valor && 'e' in valor && 's' in valor);
 }
 
-// ── Helpers ───────────────────────────────────────────────────────────────
+/** bigint y Decimal como número (un Decimal que no entra en un número queda como texto). */
+function valorSerializable(valor: any): any {
+    if (typeof valor === 'bigint') return Number(valor);
+    if (esDecimal(valor)) {
+        const n = Number(valor.toString());
+        return Number.isFinite(n) ? n : valor.toString();
+    }
+    return valor;
+}
 
 function detectarTipo(valor: any): string {
     if (valor === null || valor === undefined) return 'null';
     if (typeof valor === 'number') return 'number';
     if (typeof valor === 'bigint') return 'number';
+    if (esDecimal(valor)) return 'number';
     if (typeof valor === 'boolean') return 'boolean';
     if (valor instanceof Date) return 'date';
     if (typeof valor === 'string') {

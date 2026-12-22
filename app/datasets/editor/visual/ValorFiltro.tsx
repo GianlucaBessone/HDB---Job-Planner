@@ -14,7 +14,7 @@ import { esFecha, type TipoCampo } from '@/lib/datos/compilador';
 import { normalizarTexto } from '@/lib/tablas/filtrar';
 import { VARIABLES_SISTEMA } from '../PanelDatos';
 
-const VARIABLES_FECHA = new Set(['FECHA_ACTUAL', 'AYER', 'INICIO_MES', 'FIN_MES', 'HACE_7_DIAS', 'HACE_30_DIAS', 'INICIO_ANIO', 'FIN_ANIO']);
+const VARIABLES_FECHA = new Set(['FECHA_ACTUAL', 'AYER', 'INICIO_MES', 'FIN_MES', 'HACE_7_DIAS', 'HACE_30_DIAS', 'INICIO_ANIO', 'FIN_ANIO', 'INICIO_PERIODO', 'FIN_PERIODO']);
 const VARIABLES_NUMERO = new Set(['MES_ACTUAL', 'ANIO_ACTUAL', 'DIA_ACTUAL']);
 const ES_VARIABLE = /^\{\{\s*([A-Za-zÑñ_][A-Za-zÑñ0-9_]*)\s*\}\}$/;
 

@@ -4,7 +4,8 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Database, PencilLine, Settings2 } from 'lucide-react';
 import { Button, Dialog, Input, PersonaSelect, Select, Switch, Textarea, type PersonaOpcion } from '@/components/ui';
 import { cn } from '@/lib/cn';
-import { ETIQUETA_AGREGACION, FUNCIONES_AGREGACION, kpiEsquema } from '@/lib/okr/esquemas';
+import { kpiEsquema } from '@/lib/okr/esquemas';
+import { agregacionAGuardar, agregacionDe, periodoCalculoValido, type Agregacion, type PeriodoCalculo } from '@/lib/okr/automaticos';
 import {
     AYUDA_SENTIDO,
     ETIQUETA_SENTIDO,
@@ -18,16 +19,7 @@ import {
 } from '@/lib/okr/indicadores';
 import { FRECUENCIAS, type Frecuencia } from '@/lib/okr/periodos';
 import type { AreaFila, CategoriaFila, KpiFila, OkrFila } from '@/lib/okr/tipos';
-
-export interface FuenteDataset {
-    id: string;
-    codigoDataset: string;
-    nombre: string;
-    estado: string;
-    habilitado: boolean;
-    ultimaEjecucion: string | null;
-    columnas: { nombre: string; tipo: string }[];
-}
+import SelectorFuenteDatos, { type ValorFuente } from './SelectorFuenteDatos';
 
 interface Datos {
     nombre: string;
@@ -48,7 +40,8 @@ interface Datos {
     tipoRegistro: 'Manual' | 'Dataset';
     datasetId: string;
     campoValor: string;
-    funcionAgregacion: string;
+    agregacion: Agregacion;
+    periodoCalculo: PeriodoCalculo;
     permiteCargaManual: boolean;
     formulaCalculo: string;
     fuenteDatos: string;
@@ -58,7 +51,7 @@ interface Datos {
 const vacio = (esSgi: boolean, okrId = ''): Datos => ({
     nombre: '', descripcion: '', okrId, areaId: '', sectorId: '', categoriaId: '', responsableCargaId: '', esSgi,
     sentido: 'mayor', tipoValor: 'numero', unidadMedida: '', valorObjetivo: '', valorMinimoAceptable: '', valorMaximoEsperado: '',
-    frecuenciaMedicion: 'Mensual', tipoRegistro: 'Manual', datasetId: '', campoValor: '', funcionAgregacion: '', permiteCargaManual: false,
+    frecuenciaMedicion: 'Mensual', tipoRegistro: 'Manual', datasetId: '', campoValor: '', agregacion: 'PRIMERO', periodoCalculo: 'anterior', permiteCargaManual: false,
     formulaCalculo: '', fuenteDatos: '', estado: 'Activo',
 });
 
@@ -102,7 +95,6 @@ export default function KpiFormulario({
     const [errorGeneral, setErrorGeneral] = useState<string | null>(null);
     const [guardando, setGuardando] = useState(false);
     const [okrs, setOkrs] = useState<Pick<OkrFila, 'id' | 'codigoOkr' | 'nombre' | 'estado' | 'area' | 'sector'>[]>([]);
-    const [fuentes, setFuentes] = useState<FuenteDataset[] | null>(null);
 
     useEffect(() => {
         if (!abierto) return;
@@ -127,15 +119,15 @@ export default function KpiFormulario({
             tipoRegistro: kpi.automatico ? 'Dataset' : 'Manual',
             datasetId: kpi.dataset?.id ?? '',
             campoValor: kpi.campoValor ?? '',
-            funcionAgregacion: kpi.funcionAgregacion?.toUpperCase() ?? '',
+            agregacion: agregacionDe(kpi.funcionAgregacion) ?? 'PRIMERO',
+            periodoCalculo: periodoCalculoValido(kpi.periodoCalculo),
             permiteCargaManual: kpi.permiteCargaManual,
             formulaCalculo: kpi.formulaCalculo ?? '',
             fuenteDatos: kpi.fuenteDatos ?? '',
             estado: kpi.estado === 'Inactivo' ? 'Inactivo' : 'Activo',
         } : vacio(!!esSgiPorDefecto, okrInicial ?? ''));
-        // Objetivos y datasets para elegir (se piden al abrir: no hacen falta para la tabla).
+        // Objetivos para elegir (se piden al abrir: no hacen falta para la tabla). Los datasets los pide el selector de origen.
         fetch('/api/okr-kpi/okr').then(r => (r.ok ? r.json() : [])).then(lista => Array.isArray(lista) && setOkrs(lista)).catch(() => undefined);
-        fetch('/api/okr-kpi/fuentes').then(r => (r.ok ? r.json() : [])).then(lista => setFuentes(Array.isArray(lista) ? lista : [])).catch(() => setFuentes([]));
     }, [abierto, kpi, okrInicial, esSgiPorDefecto]);
 
     // Un indicador nuevo con objetivo toma su área si todavía no tiene una.
@@ -150,7 +142,6 @@ export default function KpiFormulario({
             ...prev,
             [campo]: valor,
             ...(campo === 'areaId' && valor !== prev.areaId ? { sectorId: '' } : {}),
-            ...(campo === 'datasetId' && valor !== prev.datasetId ? { campoValor: '' } : {}),
         }));
         setErrores(prev => ({ ...prev, [campo]: '' }));
     };
@@ -160,8 +151,10 @@ export default function KpiFormulario({
     const sectoresElegibles = (area?.sectores ?? []).filter(s => s.activa || s.id === kpi?.sector?.id);
     const categoriasElegibles = categorias.filter(c => c.activa || c.id === kpi?.categoria?.id);
     const okrsElegibles = okrs.filter(o => o.estado === 'Activo' || o.id === kpi?.okr?.id);
-    const fuente = fuentes?.find(f => f.id === d.datasetId) ?? null;
-    const columna = fuente?.columnas.find(c => c.nombre === d.campoValor) ?? null;
+    const cambiarFuente = (cambio: Partial<ValorFuente>) => {
+        setD(prev => ({ ...prev, ...cambio }));
+        setErrores(prev => ({ ...prev, ...Object.fromEntries(Object.keys(cambio).map(c => [c === 'agregacion' ? 'funcionAgregacion' : c, ''])) }));
+    };
 
     const cuerpo = () => ({
         nombre: d.nombre,
@@ -182,7 +175,8 @@ export default function KpiFormulario({
         tipoRegistro: d.tipoRegistro,
         datasetId: d.tipoRegistro === 'Dataset' ? d.datasetId || null : null,
         campoValor: d.tipoRegistro === 'Dataset' ? d.campoValor || null : null,
-        funcionAgregacion: d.tipoRegistro === 'Dataset' && d.funcionAgregacion ? (d.funcionAgregacion as (typeof FUNCIONES_AGREGACION)[number]) : null,
+        funcionAgregacion: d.tipoRegistro === 'Dataset' ? agregacionAGuardar(d.agregacion) : null,
+        ...(d.tipoRegistro === 'Dataset' ? { periodoCalculo: d.periodoCalculo } : {}),
         permiteCargaManual: d.tipoRegistro === 'Dataset' ? d.permiteCargaManual : false,
         formulaCalculo: d.formulaCalculo,
         fuenteDatos: d.fuenteDatos,
@@ -385,31 +379,20 @@ export default function KpiFormulario({
                     </div>
                     {d.tipoRegistro === 'Dataset' && (
                         <>
-                            <Select label="Dataset" required value={d.datasetId} onChange={e => poner('datasetId', e.target.value)} error={errores.datasetId}
-                                hint={fuentes === null ? 'Cargando datasets…' : fuentes.length === 0 ? 'No hay datasets disponibles.' : undefined}>
-                                <option value="">Elegí un dataset</option>
-                                {(fuentes ?? []).map(f => <option key={f.id} value={f.id}>{f.codigoDataset} · {f.nombre}{!f.habilitado ? ' (deshabilitado)' : ''}</option>)}
-                            </Select>
-                            <Select label="Función" value={d.funcionAgregacion} onChange={e => poner('funcionAgregacion', e.target.value)} error={errores.funcionAgregacion}
-                                hint="Cómo se llevan las filas del resultado a un valor.">
-                                <option value="">Primer valor</option>
-                                {FUNCIONES_AGREGACION.filter(f => f !== 'LAST').map(f => <option key={f} value={f}>{ETIQUETA_AGREGACION[f]}</option>)}
-                            </Select>
-                            {fuente && fuente.columnas.length > 0 ? (
-                                <Select label="Campo" required={d.funcionAgregacion !== 'COUNT'} value={d.campoValor} onChange={e => poner('campoValor', e.target.value)} error={errores.campoValor}
-                                    hint={columna && columna.tipo !== 'number' && d.funcionAgregacion !== 'COUNT' ? 'El campo no es numérico: solo sirve con «Cantidad de filas».' : 'Columnas de la última ejecución del dataset.'}>
-                                    <option value="">{d.funcionAgregacion === 'COUNT' ? 'Todas las filas' : 'Elegí un campo'}</option>
-                                    {fuente.columnas.map(c => <option key={c.nombre} value={c.nombre}>{c.nombre} ({c.tipo === 'number' ? 'número' : c.tipo === 'date' ? 'fecha' : c.tipo === 'boolean' ? 'sí/no' : 'texto'})</option>)}
-                                    {d.campoValor && !fuente.columnas.some(c => c.nombre === d.campoValor) && <option value={d.campoValor}>{d.campoValor} (no está en la última ejecución)</option>}
-                                </Select>
-                            ) : (
-                                <Input label="Campo" required={d.funcionAgregacion !== 'COUNT'} value={d.campoValor} onChange={e => poner('campoValor', e.target.value)} error={errores.campoValor} maxLength={120}
-                                    hint={d.datasetId ? 'El dataset todavía no se ejecutó: escribí el nombre de la columna.' : 'Elegí primero el dataset.'} disabled={!d.datasetId} />
-                            )}
-                            <div className="self-end pb-1.5">
-                                <Switch checked={d.permiteCargaManual} onChange={v => poner('permiteCargaManual', v)} label="Permitir carga manual"
-                                    hint="Para cargar un valor a mano cuando el dataset no está disponible (pide una observación)." />
-                            </div>
+                            <SelectorFuenteDatos
+                                valor={{ datasetId: d.datasetId, campoValor: d.campoValor, agregacion: d.agregacion, periodoCalculo: d.periodoCalculo }}
+                                onChange={cambiarFuente}
+                                errores={errores}
+                                frecuencia={d.frecuenciaMedicion}
+                                tipoValor={d.tipoValor}
+                                unidadMedida={d.tipoValor === 'porcentaje' ? '%' : d.unidadMedida}
+                                junto={
+                                    <div className="self-start pt-6">
+                                        <Switch checked={d.permiteCargaManual} onChange={v => poner('permiteCargaManual', v)} label="Permitir carga manual"
+                                            hint="Para cargar un valor a mano cuando el dataset no está disponible (pide una observación). Sin esto, no acepta valores a mano." />
+                                    </div>
+                                }
+                            />
                         </>
                     )}
                 </Seccion>
