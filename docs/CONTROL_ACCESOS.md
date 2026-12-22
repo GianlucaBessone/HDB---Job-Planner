@@ -302,6 +302,8 @@ que alcanza con una de las dos.
 | Las mismas, `kpi/[id]/medicion` (registrar o corregir un valor), `kpi/[id]/sincronizar` (actualizar un automático o recalcular un período) | POST, PUT | `okr.gestionar` |
 | `/api/okr-kpi/fuentes` (datasets, sus columnas y su programación, para el formulario del indicador), `fuentes/vista-previa` (valor con el último resultado) | GET | `okr.gestionar` |
 | `/api/okr-kpi/registros/planilla` (planilla de carga del mes), `registros/lote` (guardar la planilla) | GET, POST | `okr.gestionar` |
+| `/api/okr-kpi/planes-accion/[id]/avance`, `…/cerrar` | POST | `okr.ver` ∨ `okr.gestionar`, y además ser el responsable del plan o tener `okr.gestionar` |
+| `/api/okr-kpi/planes-accion` (alta), `[id]` (editar o reabrir), `[id]/eficacia` | POST, PUT | `okr.gestionar` |
 | `/api/okr-kpi/areas`, `areas/[id]`, `categorias`, `categorias/[id]` | POST, PUT, DELETE | `okr.gestionar` (un área o categoría en uso no se borra: se desactiva) |
 | `/api/okr-kpi/okr/[id]`, `kpi/[id]` (baja lógica), `…/impacto`, `…/restaurar`, `kpi/eliminados`, `okr?eliminados=1` | DELETE, GET, POST | `okr.eliminar` |
 | `/api/datasets`, `[id]`, `[id]/historial`, `[id]/preview`, `[id]/ejecutar`, `test` | GET; POST de preview, ejecutar y test | `datasets.usar` ∨ `datasets.gestionar` |

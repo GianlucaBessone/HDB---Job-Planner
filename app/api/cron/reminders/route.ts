@@ -6,6 +6,7 @@ import { toZonedTime } from 'date-fns-tz';
 import { getSessionFromRequest } from '@/lib/auth';
 import { getAccesoDeUsuario } from '@/lib/permisosServer';
 import { avisarVacacionesProximas } from '@/lib/vacaciones';
+import { avisarPlanesVencidos } from '@/lib/okr/planesServidor';
 
 export const dynamic = 'force-dynamic';
 
@@ -35,10 +36,16 @@ export async function GET(req: Request) {
         // Aviso de vacaciones a los supervisores: independiente del recordatorio de horas. Sale desde las 08:00
         // (Argentina) o en la ejecución manual; cada período se avisa una sola vez (VacacionPeriodo.avisadoAt).
         let vacaciones: Awaited<ReturnType<typeof avisarVacacionesProximas>> | null = null;
+        let planesVencidos: Awaited<ReturnType<typeof avisarPlanesVencidos>> | null = null;
         const horaArgentina = format(toZonedTime(new Date(), 'America/Argentina/Buenos_Aires'), 'HH:mm');
         if (isManual || horaArgentina >= '08:00') {
             vacaciones = await avisarVacacionesProximas().catch((e) => {
                 console.error('[VACACIONES] aviso', e);
+                return null;
+            });
+            // Planes de acción de indicadores vencidos: un aviso por plan al responsable (Activity PLAN_ACCION_VENCIDO).
+            planesVencidos = await avisarPlanesVencidos().catch((e) => {
+                console.error('[PLANES] aviso de vencidos', e);
                 return null;
             });
         }
@@ -46,7 +53,7 @@ export async function GET(req: Request) {
         const setting = await prisma.systemSetting.findUnique({ where: { id: 'default' } });
         
         if (!setting || !setting.dailyReminderEnabled) {
-            return NextResponse.json({ message: 'Recordatorios diarios desactivados', vacaciones });
+            return NextResponse.json({ message: 'Recordatorios diarios desactivados', vacaciones, planesVencidos });
         }
 
         const timeZone = 'America/Argentina/Buenos_Aires';

@@ -5,6 +5,7 @@ import { SENTIDOS, TIPOS_VALOR, errorDeValor } from './indicadores';
 import { FRECUENCIAS } from './periodos';
 import { MAXIMO_LOTE } from './planilla';
 import { ETIQUETA_AGREGACION, FUNCIONES_GUARDADAS, PERIODOS_CALCULO } from './automaticos';
+import { PRIORIDADES_PLAN } from './planes';
 
 const textoOpcional = (max: number, mensaje: string) =>
     z.string().max(max, mensaje).nullable().optional().transform(v => (v === undefined ? undefined : v?.trim() ? v.trim() : null));
@@ -179,6 +180,54 @@ export function validarKpiCombinado(guardado: Record<string, unknown>, cambios: 
     return (tocaSgi ? kpiEsquema : kpiBaseEsquema).safeParse({ ...guardado, ...cambios });
 }
 
+// ── Planes de acción (fase 10) ─────────────────────────────────────────
+
+const accionPlan = z.string({ error: 'Describí la acción' }).trim().min(5, 'Describí la acción (al menos 5 caracteres)').max(2000, 'La acción admite hasta 2.000 caracteres');
+const responsablePlan = z.string({ error: 'Elegí el responsable' }).trim().min(1, 'Elegí el responsable').max(64);
+const compromisoPlan = z
+    .string({ error: 'Indicá la fecha de compromiso' })
+    .regex(/^\d{4}-\d{2}-\d{2}$/, 'Indicá la fecha de compromiso')
+    .refine(v => !Number.isNaN(new Date(`${v}T00:00:00Z`).getTime()), 'La fecha no es válida');
+const prioridadPlan = z.enum(PRIORIDADES_PLAN, { error: 'Prioridad no válida' }).optional();
+
+/** Alta de un plan (`POST /api/okr-kpi/planes-accion`): nace de un indicador y, si se eligió, del registro que no cumplió. */
+export const planEsquema = z.object({
+    kpiId: z.string({ error: 'Elegí el indicador' }).trim().min(1, 'Elegí el indicador').max(64),
+    kpiRegistroId: idOpcional,
+    descripcion: accionPlan,
+    causa: textoOpcional(2000, 'La causa admite hasta 2.000 caracteres'),
+    responsableId: responsablePlan,
+    fechaCompromiso: compromisoPlan,
+    prioridad: prioridadPlan,
+});
+
+/** Edición: los mismos campos (salvo el indicador), todos opcionales. */
+export const planEdicionEsquema = z.object({
+    descripcion: accionPlan.optional(),
+    causa: textoOpcional(2000, 'La causa admite hasta 2.000 caracteres'),
+    responsableId: responsablePlan.optional(),
+    fechaCompromiso: compromisoPlan.optional(),
+    prioridad: prioridadPlan,
+    /** Reabrir un plan cerrado (vuelve a en curso y se descarta su verificación pendiente). */
+    reabrir: z.literal(true).optional(),
+});
+
+export const avanceEsquema = z.object({
+    porcentaje: z.number({ error: 'Indicá el avance' }).int('El avance es un número entero').min(0, 'El avance va de 0 a 100').max(100, 'El avance va de 0 a 100'),
+    comentario: z.string({ error: 'Contá qué se hizo' }).trim().min(3, 'Contá qué se hizo (al menos 3 caracteres)').max(2000, 'El comentario admite hasta 2.000 caracteres'),
+});
+
+export const cierreEsquema = z.object({
+    resultado: z.string({ error: 'Contá el resultado' }).trim().min(5, 'Contá el resultado (al menos 5 caracteres)').max(4000, 'El resultado admite hasta 4.000 caracteres'),
+    fechaCierre: compromisoPlan.optional(),
+});
+
+export const eficaciaEsquema = z.object({
+    eficaz: z.boolean({ error: 'Indicá si fue eficaz' }),
+    resultado: z.string({ error: 'Contá en qué te basás' }).trim().min(5, 'Contá en qué te basás (al menos 5 caracteres)').max(4000, 'El resultado admite hasta 4.000 caracteres'),
+    observaciones: textoOpcional(2000, 'Las observaciones admiten hasta 2.000 caracteres'),
+});
+
 export const clavePeriodo = z.string({ error: 'Elegí el período' }).trim().regex(/^\d{4}(-(\d{2}(-\d{2})?|W\d{2}|T[1-4]|S[12]))?$/, 'El período no es válido');
 
 export const registroEsquema = z.object({
@@ -187,11 +236,13 @@ export const registroEsquema = z.object({
     observaciones: textoOpcional(2000, 'Las observaciones admiten hasta 2.000 caracteres'),
     /** El registro vigente que se reemplaza (el que vio quien carga). */
     reemplazaId: idOpcional,
+    /** Un valor que no cumple puede abrir su plan de acción en el mismo paso (con responsable y compromiso). */
     plan: z
         .object({
-            descripcion: z.string().trim().min(5, 'Describí la acción del plan (al menos 5 caracteres)').max(2000, 'La acción admite hasta 2.000 caracteres'),
-            responsableId: idOpcional,
-            fechaCompromiso: fecha,
+            descripcion: accionPlan,
+            responsableId: responsablePlan,
+            fechaCompromiso: compromisoPlan,
+            prioridad: prioridadPlan,
         })
         .nullable()
         .optional(),

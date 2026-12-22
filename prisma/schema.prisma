@@ -1765,6 +1765,9 @@ model Tarea {
   oportunidad   Oportunidad?   @relation("TareaOportunidad", fields: [oportunidadId], references: [id])
   kpiId         String?
   kpi           Kpi?           @relation("TareaKpi", fields: [kpiId], references: [id], onDelete: Restrict)
+  // Plan de KPI (fase 10): el registro que no cumplió y originó el plan.
+  kpiRegistroId String?
+  kpiRegistro   KpiHistorico?  @relation("TareaKpiRegistro", fields: [kpiRegistroId], references: [id], onDelete: SetNull)
 
   verificaciones VerificacionEficacia[]
 
@@ -1779,6 +1782,7 @@ model Tarea {
   @@index([ncId])
   @@index([sugerenciaId])
   @@index([kpiId])
+  @@index([kpiRegistroId])
 }
 
 model TareaInvolucrado {
@@ -2119,6 +2123,7 @@ model KpiHistorico {
   reemplaza        KpiHistorico[] @relation("KpiHistoricoReemplazo")
   ejecucionId      String?
   ejecucion        DatasetEjecucion? @relation(fields: [ejecucionId], references: [id], onDelete: SetNull)
+  planesAccion     Tarea[]           @relation("TareaKpiRegistro")
 
   createdAt DateTime @default(now())
 

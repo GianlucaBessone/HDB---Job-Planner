@@ -5,7 +5,11 @@
  */
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
-import { INCLUIR_RESPONSABLE, asignarResponsable, comoPlanKpi } from '@/lib/acciones';
+import { INCLUIR_RESPONSABLE, comoPlanKpi } from '@/lib/acciones';
+import { crearTareaDePlan } from './planTarea';
+import { registrosVigentes, type RegistroVigente } from './registrosVigentes';
+import { listarPlanes } from './planesServidor';
+import { desvioDe, desvioTratado, type RegistroEvaluado } from './planes';
 import { instanteLocal, ZONA_HORARIA_PREDETERMINADA } from '@/lib/datos/zonaHoraria';
 import { recalcularKpi } from '@/lib/okrKpiEngine';
 import { ESTADOS_PLAN_CERRADO } from './objetivos';
@@ -32,7 +36,6 @@ type Db = Prisma.TransactionClient | typeof prisma;
 
 const persona = { select: { id: true, nombreCompleto: true } } as const;
 const referencia = { select: { id: true, nombre: true } } as const;
-const planAbierto = { estado: { notIn: ESTADOS_PLAN_CERRADO } } satisfies Prisma.TareaWhereInput;
 
 /** Indicadores que se listan: no dados de baja, sin objetivo o con su objetivo sin dar de baja. */
 export const WHERE_KPI_VISIBLE = { eliminadoEn: null, OR: [{ okrId: null }, { okr: { eliminadoEn: null } }] } satisfies Prisma.KpiWhereInput;
@@ -78,7 +81,8 @@ export const SELECCION_KPI = {
     responsableCarga: persona,
     responsable: persona,
     dataset: { select: { id: true, codigoDataset: true, nombre: true } },
-    planesAccion: { where: planAbierto, select: { fechaVencimiento: true } },
+    // Los planes recientes: los abiertos y los cerrados (para saber si el último desvío ya se trató).
+    planesAccion: { select: { estado: true, fechaVencimiento: true, kpiRegistroId: true, createdAt: true, eficacia: true }, orderBy: { createdAt: 'desc' }, take: 50 },
     _count: { select: { historico: true } },
 } satisfies Prisma.KpiSelect;
 
@@ -94,39 +98,7 @@ export const CAMPOS_AUDITORIA_KPI = {
     responsableId: true, vigenciaDesde: true, vigenciaHasta: true, accionesPrevistas: true, recursos: true,
 } satisfies Prisma.KpiSelect;
 
-interface RegistroVigente {
-    id: string;
-    kpiId: string;
-    periodo: string | null;
-    fechaMedicion: Date;
-    valorObtenido: number;
-    createdAt: Date;
-    usuarioRegistroNombre: string | null;
-    origen: string;
-}
-
-/** Los registros vigentes más recientes de cada indicador (por período), en una sola consulta. */
-async function registrosVigentes(kpiIds: string[], porKpi = 14, db: Db = prisma): Promise<Map<string, RegistroVigente[]>> {
-    const mapa = new Map<string, RegistroVigente[]>();
-    if (kpiIds.length === 0) return mapa;
-    const filas = await db.$queryRaw<RegistroVigente[]>`
-        SELECT "id", "kpiId", "periodo", "fechaMedicion", "valorObtenido", "createdAt", "usuarioRegistroNombre", "origen"
-        FROM (
-            SELECT h.*, row_number() OVER (
-                PARTITION BY h."kpiId"
-                ORDER BY coalesce(h."periodoInicio", h."fechaMedicion"::date) DESC, h."fechaMedicion" DESC, h."createdAt" DESC
-            ) AS n
-            FROM "KpiHistorico" h
-            WHERE h."estado" = 'vigente' AND h."kpiId" IN (${Prisma.join(kpiIds)})
-        ) x
-        WHERE n <= ${porKpi}`;
-    for (const f of filas) {
-        const lista = mapa.get(f.kpiId) ?? [];
-        lista.push(f);
-        mapa.set(f.kpiId, lista);
-    }
-    return mapa;
-}
+export { registrosVigentes, type RegistroVigente } from './registrosVigentes';
 
 const iso = (d: Date | null) => (d ? d.toISOString() : null);
 const dia = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : null);
@@ -176,8 +148,9 @@ export async function filasDeKpis(kpis: KpiSeleccionado[], opciones: { hoy?: Dat
         // inicio de la vigencia de su objetivo.
         const desdeKpi = masViejo && masViejo.fechaMedicion < k.fechaCreacion ? masViejo.fechaMedicion : k.fechaCreacion;
         const desde = k.okr?.fechaInicio && k.okr.fechaInicio > desdeKpi ? k.okr.fechaInicio : desdeKpi;
+        const activo = k.estado === 'Activo' && (!k.okr || k.okr.estado === 'Activo');
         const carga = estadoCarga({
-            activo: k.estado === 'Activo' && (!k.okr || k.okr.estado === 'Activo'),
+            activo,
             tipoRegistro: k.tipoRegistro,
             frecuencia: f,
             registrados: registros.map(r => r.clave),
@@ -188,6 +161,18 @@ export async function filasDeKpis(kpis: KpiSeleccionado[], opciones: { hoy?: Dat
         });
         const meta = k;
         const cumplimiento = ultimo ? calcularCumplimiento(ultimo.valorObtenido, meta) : null;
+        // Desvío: el último registro no cumple o los dos últimos están en riesgo (P31, fase 10).
+        const evaluados: RegistroEvaluado[] = registros.slice(0, 2).map(r => {
+            const p = periodoDeClave(f, r.clave);
+            return { id: r.id, clave: r.clave, etiqueta: p ? etiquetaCorta(f, p) : r.clave, valor: r.valorObtenido, estado: calcularCumplimiento(r.valorObtenido, meta).estado };
+        });
+        const desvio = desvioDe(evaluados);
+        const abiertos = k.planesAccion.filter(p => !ESTADOS_PLAN_CERRADO.includes(p.estado));
+        const tratado = desvioTratado(
+            desvio,
+            k.planesAccion.map(p => ({ abierto: !ESTADOS_PLAN_CERRADO.includes(p.estado), kpiRegistroId: p.kpiRegistroId, creado: p.createdAt.toISOString(), ineficaz: p.eficacia === 'Ineficaz' })),
+            ultimo ? ultimo.createdAt.toISOString() : null
+        );
         return {
             id: k.id,
             codigoKpi: k.codigoKpi,
@@ -249,8 +234,11 @@ export async function filasDeKpis(kpis: KpiSeleccionado[], opciones: { hoy?: Dat
             faltantes: carga.faltantes,
             desactualizado: carga.desactualizado,
             registros: k._count.historico,
-            planesAbiertos: k.planesAccion.length,
-            planesVencidos: k.planesAccion.filter(p => p.fechaVencimiento && p.fechaVencimiento < hoy).length,
+            planesAbiertos: abiertos.length,
+            // Vencido: el compromiso ya pasó en la zona de la organización (el mismo día todavía está a tiempo).
+            planesVencidos: abiertos.filter(p => p.fechaVencimiento && dia(p.fechaVencimiento)! < hoyLocal).length,
+            desvio,
+            desvioSinTratar: !tratado && activo,
             fechaCreacion: k.fechaCreacion.toISOString(),
             eliminadoEn: iso(k.eliminadoEn),
         };
@@ -325,9 +313,9 @@ export async function detalleKpi(id: string) {
             orderBy: [{ periodoInicio: { sort: 'desc', nulls: 'last' } }, { fechaMedicion: 'desc' }, { createdAt: 'desc' }],
             take: 500,
         }),
-        prisma.tarea.findMany({ where: { kpiId: id }, include: INCLUIR_RESPONSABLE, orderBy: { createdAt: 'desc' } }),
+        listarPlanes({ kpiId: id }),
     ]);
-    return { kpi: fila, registros: registros.map(r => filaRegistro(r, kpi)), planes: planes.map(comoPlanKpi) };
+    return { kpi: fila, registros: registros.map(r => filaRegistro(r, kpi)), planes };
 }
 
 /** Registros de todos los indicadores visibles (o de uno), los más recientes primero. */
@@ -366,7 +354,7 @@ export interface DatosRegistro {
     /** El registro vigente que se quiere reemplazar (el que vio quien carga). */
     reemplazaId?: string | null;
     /** Crear un plan de acción con el registro (cuando no cumple). */
-    plan?: { descripcion: string; responsableId?: string | null; fechaCompromiso?: string | null } | null;
+    plan?: { descripcion: string; responsableId: string; fechaCompromiso: string; prioridad?: string } | null;
 }
 
 export interface UsuarioRegistro {
@@ -481,22 +469,14 @@ export async function registrarValor(kpiId: string, datos: DatosRegistro, usuari
             if (anterior) await tx.kpiHistorico.update({ where: { id: anterior.id }, data: { reemplazadoPorId: registro.id } });
 
             let plan: ReturnType<typeof comoPlanKpi> | null = null;
-            if (datos.plan?.descripcion?.trim()) {
-                const descripcion = datos.plan.descripcion.trim();
-                const t = await tx.tarea.create({
-                    data: {
-                        titulo: descripcion.split('\n')[0].slice(0, 140),
-                        descripcion,
-                        origenTipo: 'kpi',
-                        kpiId,
-                        causa: observaciones,
-                        fechaVencimiento: datos.plan.fechaCompromiso ? new Date(datos.plan.fechaCompromiso) : null,
-                        estado: 'pendiente',
-                        creadorId: usuario.userId,
-                        creadorNombre: usuario.nombre,
-                    },
-                });
-                await asignarResponsable(tx, t.id, datos.plan.responsableId || null);
+            if (datos.plan && usuario.userId) {
+                // El plan nace de este registro: causa = las observaciones de la carga.
+                const t = await crearTareaDePlan(
+                    tx,
+                    { ...datos.plan, kpiId, kpiRegistroId: registro.id, causa: observaciones },
+                    { userId: usuario.userId, nombre: usuario.nombre ?? 'Sistema' },
+                    hoyEn(ZONA_KPI, ahora)
+                );
                 plan = comoPlanKpi(await tx.tarea.findUniqueOrThrow({ where: { id: t.id }, include: INCLUIR_RESPONSABLE }));
             }
 
