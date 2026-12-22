@@ -172,3 +172,69 @@ export interface DetalleKpi {
 export interface RegistroConKpi extends RegistroFila {
     kpi: { id: string; codigoKpi: string; nombre: string; tipoValor: string; unidadMedida: string | null; okr: string | null; area: string | null };
 }
+
+// ── Carga masiva (fase 7) ───────────────────────────────────────────────
+
+/** Un indicador en la planilla de carga. */
+export interface KpiPlanilla {
+    id: string;
+    codigoKpi: string;
+    nombre: string;
+    okr: { id: string; codigoOkr: string; nombre: string } | null;
+    area: Referencia | null;
+    sector: Referencia | null;
+    categoria: Referencia | null;
+    responsableCarga: { id: string; nombreCompleto: string } | null;
+    sentido: Sentido;
+    tipoValor: TipoValor;
+    unidadMedida: string | null;
+    valorObjetivo: number;
+    valorMinimoAceptable: number | null;
+    valorMaximoEsperado: number | null;
+    frecuencia: Frecuencia;
+    automatico: boolean;
+    dataset: { codigoDataset: string; nombre: string } | null;
+}
+
+/** Una fila de la planilla: un indicador en un período. */
+export interface FilaPlanilla {
+    /** `${kpiId}:${periodo}` */
+    clave: string;
+    kpi: KpiPlanilla;
+    periodo: Periodo;
+    /** Un período anterior al del mes, todavía sin registrar. */
+    atrasado: boolean;
+    /** El registro vigente del período (editarlo es reemplazarlo). */
+    actual: { id: string; valor: number; usuario: string | null; fecha: string; origen: string; comentario: string | null } | null;
+    /** El valor del período anterior. */
+    anterior: { etiqueta: string; valor: number } | null;
+}
+
+/** `GET /api/okr-kpi/registros/planilla?mes=AAAA-MM`. */
+export interface Planilla {
+    mes: string;
+    meses: { clave: string; etiqueta: string; enCurso: boolean }[];
+    filas: FilaPlanilla[];
+    /** Indicadores activos diarios o semanales: no entran en la carga mensual. */
+    fueraDePlanilla: { id: string; codigoKpi: string; nombre: string; frecuencia: Frecuencia }[];
+}
+
+/** El resultado de cada fila de `POST /api/okr-kpi/registros/lote`. */
+export interface ResultadoFilaLote {
+    clave: string;
+    resultado: 'guardado' | 'conflicto' | 'error';
+    mensaje?: string;
+    /** El registro nuevo (guardado). */
+    registro?: { id: string; valor: number; usuario: string | null; fecha: string; origen: string };
+    /** Reemplazó un valor. */
+    reemplazo?: boolean;
+    /** El valor que otra persona registró mientras tanto (conflicto). */
+    conflicto?: { id: string; valor: number; usuario: string | null; fecha: string };
+}
+
+export interface ResultadoLote {
+    guardados: number;
+    conflictos: number;
+    errores: number;
+    filas: ResultadoFilaLote[];
+}

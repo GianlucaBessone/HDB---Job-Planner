@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { ESTADOS_OKR, FRECUENCIAS_REVISION, TIPOS_OKR } from './objetivos';
 import { SENTIDOS, TIPOS_VALOR, errorDeValor } from './indicadores';
 import { FRECUENCIAS } from './periodos';
+import { MAXIMO_LOTE } from './planilla';
 
 const textoOpcional = (max: number, mensaje: string) =>
     z.string().max(max, mensaje).nullable().optional().transform(v => (v === undefined ? undefined : v?.trim() ? v.trim() : null));
@@ -174,6 +175,22 @@ export const registroEsquema = z.object({
         .nullable()
         .optional(),
 });
+
+/** Carga masiva (`POST /api/okr-kpi/registros/lote`): las filas modificadas de la planilla. */
+export const loteEsquema = z.object({
+    filas: z
+        .array(
+            z.object({
+                kpiId: z.string().min(1, 'Falta el indicador'),
+                periodo: clavePeriodo,
+                valor: z.number({ error: 'Escribí el valor' }),
+                observaciones: textoOpcional(2000, 'Las observaciones admiten hasta 2.000 caracteres'),
+                reemplazaId: idOpcional,
+            })
+        )
+        .min(1, 'No hay valores para guardar')
+        .max(MAXIMO_LOTE, `Se pueden guardar hasta ${MAXIMO_LOTE} valores por vez`),
+}, { error: 'No hay valores para guardar' });
 
 export const categoriaEsquema = z.object({
     nombre: z.string({ error: 'El nombre es obligatorio' }).trim().min(2, 'El nombre tiene que tener al menos 2 caracteres').max(60, 'El nombre admite hasta 60 caracteres'),

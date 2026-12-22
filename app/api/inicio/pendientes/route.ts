@@ -3,6 +3,7 @@ import { prisma } from '@/lib/prisma';
 import { getAcceso } from '@/lib/permisosServer';
 import { hoyISO } from '@/lib/viajes';
 import { pendientesDeAprobar } from '@/lib/solicitudes';
+import { pendientesDeCarga } from '@/lib/okr/planillaServidor';
 import type { BloqueAgenda, MiDiaRespuesta, PendienteInicio } from '@/lib/inicio';
 
 export const dynamic = 'force-dynamic';
@@ -103,9 +104,11 @@ export async function GET(req: Request) {
     // Mi legajo: documentos propios (apto médico, licencia, ART…) vencidos o que vencen en 30 días
     const inicioDeHoy = new Date(`${hoy}T00:00:00.000-03:00`);
     const en30Dias = new Date(inicioDeHoy.getTime() + 30 * 86_400_000);
-    const [docsVencidos, docsPorVencer] = await Promise.all([
+    const [docsVencidos, docsPorVencer, indicadores] = await Promise.all([
         seguro(prisma.documentoPersonal.count({ where: { operatorId: userId, fechaVencimiento: { lt: inicioDeHoy } } }), 0),
         seguro(prisma.documentoPersonal.count({ where: { operatorId: userId, fechaVencimiento: { gte: inicioDeHoy, lte: en30Dias } } }), 0),
+        // Indicadores a cargo de la persona sin valor en el último mes cerrado (solo si puede registrarlos).
+        acceso.puede('okr.gestionar') ? seguro(pendientesDeCarga(userId, ahora), null) : Promise.resolve(null),
     ]);
 
     const pendientes: PendienteInicio[] = [];
@@ -122,6 +125,16 @@ export async function GET(req: Request) {
     agregar({ id: 'epp_solicitudes', titulo: 'Solicitudes de EPP', detalle: 'Pedidos del personal sin resolver', cantidad: solicitudesEpp, href: '/rrhh/personal/epp?tab=solicitudes', tono: 'info' });
     agregar({ id: 'mis_documentos_vencidos', titulo: 'Tus documentos vencidos', detalle: 'Apto médico, licencia, ART o habilitaciones de tu legajo: renovalos y avisá a RRHH', cantidad: docsVencidos, href: '/personas/yo?tab=legajo', tono: 'danger' });
     agregar({ id: 'mis_documentos_por_vencer', titulo: 'Tus documentos por vencer', detalle: 'Vencen en los próximos 30 días', cantidad: docsPorVencer, href: '/personas/yo?tab=legajo', tono: 'warning' });
+    if (indicadores) {
+        agregar({
+            id: 'indicadores',
+            titulo: 'Indicadores para registrar',
+            detalle: `Valores de ${indicadores.etiqueta} (o anteriores) de indicadores a tu cargo`,
+            cantidad: indicadores.cantidad,
+            href: `/okr-kpi/registrar?mes=${indicadores.mes}&mios=1`,
+            tono: 'warning',
+        });
+    }
     agregar({ id: 'avisos', titulo: 'Avisos sin leer', detalle: 'Novedades y pedidos en la campana', cantidad: avisosSinLeer, href: '/notifications', tono: 'brand' });
 
     const respuesta: MiDiaRespuesta = {

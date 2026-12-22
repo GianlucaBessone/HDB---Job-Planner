@@ -32,3 +32,25 @@ export async function logAudit(params: {
         console.error('[AuditLog] Failed to write log:', e);
     }
 }
+
+/** Varias entradas de auditoría en una sola consulta (cargas en lote). No falla la operación si no se puede. */
+export async function logAuditLote(entradas: Parameters<typeof logAudit>[0][]) {
+    if (entradas.length === 0) return;
+    try {
+        await prisma.auditLog.createMany({
+            data: entradas.map(p => ({
+                userId: p.userId,
+                userName: p.userName,
+                userEmail: p.userEmail,
+                action: p.action,
+                entity: p.entity,
+                entityId: p.entityId,
+                oldValue: p.oldValue ? p.oldValue : undefined,
+                newValue: p.newValue ? p.newValue : undefined,
+                metadata: p.metadata ? p.metadata : undefined,
+            })),
+        });
+    } catch (e) {
+        console.error('[AuditLog] Failed to write batch:', e);
+    }
+}

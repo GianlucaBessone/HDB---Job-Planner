@@ -21,6 +21,7 @@ import {
 } from './indicadores';
 import { claveDeRegistro, esPeriodoFuturo, frecuenciaEfectiva, periodoActual, periodoDeClave, etiquetaCorta, type Frecuencia, type Periodo } from './periodos';
 import { ErrorBaja } from './errores';
+import { MINIMO_OBSERVACION } from './planilla';
 import type { KpiFila, RegistroFila } from './tipos';
 
 export const ZONA_KPI = ZONA_HORARIA_PREDETERMINADA;
@@ -319,6 +320,68 @@ function fechaDelPeriodo(f: Frecuencia, p: Periodo, ahora: Date): Date {
     return instanteLocal({ anio, mes, dia }, '12:00', ZONA_KPI);
 }
 
+/** Lo que se lee del indicador para validar y guardar un registro. */
+export const SELECCION_REGISTRO = {
+    id: true, codigoKpi: true, nombre: true, estado: true, tipoRegistro: true, permiteCargaManual: true, tipoValor: true,
+    unidadMedida: true, frecuenciaMedicion: true, okrId: true, dataset: { select: { codigoDataset: true } },
+    sentido: true, valorObjetivo: true, valorMinimoAceptable: true, valorMaximoEsperado: true,
+} satisfies Prisma.KpiSelect;
+
+export type KpiParaRegistrar = Prisma.KpiGetPayload<{ select: typeof SELECCION_REGISTRO }>;
+
+/**
+ * Las reglas de un registro (las mismas para uno solo y para la carga en lote): indicador activo, carga manual
+ * permitida, período válido y no futuro, valor válido para su tipo y observación si no cumple. Lanza `ErrorBaja`.
+ */
+export function validarRegistro(kpi: KpiParaRegistrar, datos: Pick<DatosRegistro, 'periodo' | 'valor' | 'observaciones'>, origen: 'manual' | 'automatico', ahora: Date) {
+    if (kpi.estado !== 'Activo') throw new ErrorBaja(`${kpi.codigoKpi} está inactivo: activalo para registrar valores.`, 409);
+    const observaciones = (datos.observaciones ?? '').trim() || null;
+    if (origen === 'manual' && esAutomatico(kpi)) {
+        if (!kpi.permiteCargaManual) {
+            throw new ErrorBaja(
+                `${kpi.codigoKpi} se actualiza desde ${kpi.dataset ? `el dataset ${kpi.dataset.codigoDataset}` : 'un dataset'}. Para cargarlo a mano, activá «Permitir carga manual» en el indicador.`,
+                409
+            );
+        }
+        if (!observaciones || observaciones.length < MINIMO_OBSERVACION) throw new ErrorBaja('Un indicador automático cargado a mano necesita una observación (por qué).', 400, { campo: 'observaciones' });
+    }
+    const frecuencia = frecuenciaEfectiva(kpi.frecuenciaMedicion);
+    const periodo = periodoDeClave(frecuencia, datos.periodo);
+    if (!periodo) throw new ErrorBaja('El período no es válido para la frecuencia del indicador.', 400, { campo: 'periodo' });
+    if (esPeriodoFuturo(frecuencia, periodo, ahora, ZONA_KPI)) throw new ErrorBaja(`${periodo.etiqueta} todavía no empezó.`, 400, { campo: 'periodo' });
+    const errorValor = errorDeValor(datos.valor, kpi.tipoValor);
+    if (errorValor) throw new ErrorBaja(errorValor, 400, { campo: 'valor' });
+    const valor = redondearValor(datos.valor);
+    const cumplimiento = calcularCumplimiento(valor, kpi);
+    if (origen === 'manual' && cumplimiento.estado === 'No Cumple' && (!observaciones || observaciones.length < MINIMO_OBSERVACION)) {
+        throw new ErrorBaja('El valor no cumple el objetivo: contá brevemente por qué en Observaciones.', 400, { campo: 'observaciones' });
+    }
+    return { frecuencia, periodo, valor, observaciones, cumplimiento };
+}
+
+/** Los datos del registro nuevo (`fechaMedicion` según el período). */
+export function datosDeRegistroNuevo(
+    kpiId: string,
+    v: ReturnType<typeof validarRegistro>,
+    usuario: UsuarioRegistro,
+    opciones: { origen: 'manual' | 'automatico'; ejecucionId?: string | null; ahora: Date }
+) {
+    return {
+        kpiId,
+        periodo: v.periodo.clave,
+        periodoInicio: new Date(`${v.periodo.inicio}T00:00:00Z`),
+        periodoFin: new Date(`${v.periodo.fin}T00:00:00Z`),
+        fechaMedicion: fechaDelPeriodo(v.frecuencia, v.periodo, opciones.ahora),
+        valorObtenido: v.valor,
+        comentario: v.observaciones,
+        origen: opciones.origen,
+        estado: 'vigente',
+        ejecucionId: opciones.ejecucionId ?? null,
+        usuarioRegistroId: usuario.userId,
+        usuarioRegistroNombre: usuario.nombre,
+    } satisfies Prisma.KpiHistoricoUncheckedCreateInput;
+}
+
 /**
  * Guarda el valor de un período como registro vigente. Si el período ya tenía uno, se reemplaza solo si quien
  * carga lo vio (`reemplazaId`): el anterior queda "reemplazado" por el nuevo. El índice único parcial frena dos
@@ -329,37 +392,10 @@ export async function registrarValor(kpiId: string, datos: DatosRegistro, usuari
     const origen = opciones.origen ?? 'manual';
     try {
         return await prisma.$transaction(async tx => {
-            const kpi = await tx.kpi.findFirst({
-                where: { id: kpiId, ...WHERE_KPI_VISIBLE },
-                select: {
-                    id: true, codigoKpi: true, nombre: true, estado: true, tipoRegistro: true, permiteCargaManual: true, tipoValor: true,
-                    unidadMedida: true, frecuenciaMedicion: true, okrId: true, dataset: { select: { codigoDataset: true } },
-                    sentido: true, valorObjetivo: true, valorMinimoAceptable: true, valorMaximoEsperado: true,
-                },
-            });
+            const kpi = await tx.kpi.findFirst({ where: { id: kpiId, ...WHERE_KPI_VISIBLE }, select: SELECCION_REGISTRO });
             if (!kpi) throw new ErrorBaja('Indicador no encontrado', 404);
-            if (kpi.estado !== 'Activo') throw new ErrorBaja(`${kpi.codigoKpi} está inactivo: activalo para registrar valores.`, 409);
-            const observaciones = (datos.observaciones ?? '').trim() || null;
-            if (origen === 'manual' && esAutomatico(kpi)) {
-                if (!kpi.permiteCargaManual) {
-                    throw new ErrorBaja(
-                        `${kpi.codigoKpi} se actualiza desde ${kpi.dataset ? `el dataset ${kpi.dataset.codigoDataset}` : 'un dataset'}. Para cargarlo a mano, activá «Permitir carga manual» en el indicador.`,
-                        409
-                    );
-                }
-                if (!observaciones || observaciones.length < 5) throw new ErrorBaja('Un indicador automático cargado a mano necesita una observación (por qué).', 400, { campo: 'observaciones' });
-            }
-
-            const f = frecuenciaEfectiva(kpi.frecuenciaMedicion);
-            const periodo = periodoDeClave(f, datos.periodo);
-            if (!periodo) throw new ErrorBaja('El período no es válido para la frecuencia del indicador.', 400, { campo: 'periodo' });
-            if (esPeriodoFuturo(f, periodo, ahora, ZONA_KPI)) throw new ErrorBaja(`${periodo.etiqueta} todavía no empezó.`, 400, { campo: 'periodo' });
-            const errorValor = errorDeValor(datos.valor, kpi.tipoValor);
-            if (errorValor) throw new ErrorBaja(errorValor, 400, { campo: 'valor' });
-            const cumplimiento = calcularCumplimiento(redondearValor(datos.valor), kpi);
-            if (origen === 'manual' && cumplimiento.estado === 'No Cumple' && (!observaciones || observaciones.length < 5)) {
-                throw new ErrorBaja('El valor no cumple el objetivo: contá brevemente por qué en Observaciones.', 400, { campo: 'observaciones' });
-            }
+            const v = validarRegistro(kpi, datos, origen, ahora);
+            const { periodo, observaciones, cumplimiento } = v;
 
             const anterior = await tx.kpiHistorico.findFirst({
                 where: { kpiId, periodo: periodo.clave, estado: 'vigente' },
@@ -378,20 +414,7 @@ export async function registrarValor(kpiId: string, datos: DatosRegistro, usuari
                 if (r.count !== 1) throw new ErrorBaja(`Otra persona registró ${periodo.etiqueta} recién. Volvé a abrir el indicador para ver el valor.`, 409);
             }
             const registro = await tx.kpiHistorico.create({
-                data: {
-                    kpiId,
-                    periodo: periodo.clave,
-                    periodoInicio: new Date(`${periodo.inicio}T00:00:00Z`),
-                    periodoFin: new Date(`${periodo.fin}T00:00:00Z`),
-                    fechaMedicion: fechaDelPeriodo(f, periodo, ahora),
-                    valorObtenido: redondearValor(datos.valor),
-                    comentario: observaciones,
-                    origen,
-                    estado: 'vigente',
-                    ejecucionId: opciones.ejecucionId ?? null,
-                    usuarioRegistroId: usuario.userId,
-                    usuarioRegistroNombre: usuario.nombre,
-                },
+                data: datosDeRegistroNuevo(kpiId, v, usuario, { origen, ejecucionId: opciones.ejecucionId, ahora }),
             });
             if (anterior) await tx.kpiHistorico.update({ where: { id: anterior.id }, data: { reemplazadoPorId: registro.id } });
 

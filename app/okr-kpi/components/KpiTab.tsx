@@ -1,8 +1,10 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { BarChart3, Database, Eye, FolderTree, Pencil, PencilLine, PenLine, Plus, Power, RefreshCw, Trash2 } from 'lucide-react';
+import { useRouter } from 'next/navigation';
+import { BarChart3, ClipboardList, Database, Eye, FolderTree, Pencil, PencilLine, PenLine, Plus, Power, RefreshCw, Trash2 } from 'lucide-react';
 import { showToast } from '@/components/Toast';
+import { useCommandStore } from '@/lib/store/useCommandStore';
 import {
     BarraAvance, Button, DataTable, EmptyState, EstadoCumplimiento, FilterBar, MenuAcciones, Sparkline, Tooltip, useFiltros,
     type AccionMenu, type ColumnaTabla, type DefinicionFiltro, type PersonaOpcion, type TonoEstado,
@@ -53,6 +55,23 @@ export default function KpiTab({
     const { puede } = useAcceso();
     const puedeGestionar = puede('okr.gestionar');
     const puedeEliminar = puede('okr.eliminar');
+    const router = useRouter();
+
+    // La carga masiva, también desde el buscador (Ctrl+K) mientras se ve la pestaña.
+    const registerCommand = useCommandStore(s => s.registerCommand);
+    const unregisterCommand = useCommandStore(s => s.unregisterCommand);
+    useEffect(() => {
+        if (!puedeGestionar || !isActive || soloSgi) return;
+        registerCommand({
+            id: 'kpi-registrar-valores',
+            label: 'Registrar valores de indicadores',
+            description: 'Planilla del mes para cargar todos los valores juntos',
+            category: 'Contextual',
+            keywords: ['carga masiva', 'planilla', 'medir', 'kpi'],
+            action: () => router.push('/okr-kpi/registrar'),
+        });
+        return () => unregisterCommand('kpi-registrar-valores');
+    }, [puedeGestionar, isActive, soloSgi, registerCommand, unregisterCommand, router]);
 
     const [kpis, setKpis] = useState<KpiFila[]>([]);
     const [areas, setAreas] = useState<AreaFila[]>([]);
@@ -400,6 +419,9 @@ export default function KpiTab({
                 {puedeGestionar && (
                     <>
                         <Button variant="secondary" size="sm" icon={<FolderTree />} onClick={() => setVerCategorias(true)}>Categorías</Button>
+                        <Button variant="secondary" size="sm" icon={<ClipboardList />} onClick={() => router.push('/okr-kpi/registrar')} title="Planilla del mes para cargar todos los valores juntos">
+                            Registrar valores
+                        </Button>
                         <Button size="sm" icon={<Plus />} onClick={() => setFormulario({ kpi: null })}>{nombreNuevo}</Button>
                     </>
                 )}
