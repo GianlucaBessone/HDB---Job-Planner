@@ -226,6 +226,7 @@ model Operator {
   registrosDesempeno RegistroDesempeno[]
   // Llegadas tarde marcadas al revisar el control horario (prisma/sql/20261214_llegada_tarde)
   llegadasTarde      LlegadaTarde[]
+  controlNovedades   ControlHorarioNovedad[]
 
   // Solicitudes y aprobaciones
   solicitudesHechas    Solicitud[] @relation("SolicitudSolicitante")
@@ -663,12 +664,33 @@ model ControlHorarioAjuste {
   horas             Float
   // Jornada cortada: [{ ingreso, egreso }] por bloque trabajado. null: un solo tramo de horaIngreso a horaEgreso
   tramos            Json?
+  // Horas extra controladas (parte de `horas`). null: ajustes viejos, se toman las extra del registro
+  horasExtra        Float?
   observacion       String?  @db.Text
   ajustadoPorId     String?
   ajustadoPorNombre String?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+
+  @@unique([operatorId, fecha])
+  @@index([fecha])
+}
+
+// Novedad de una jornada controlada: falta, permiso, carpeta médica, vacaciones o licencia paga.
+// Una por operador y día. horasPagables: 0 en falta y permiso; las horas a pagar en el resto.
+model ControlHorarioNovedad {
+  id               String   @id @default(cuid())
+  operatorId       String
+  operator         Operator @relation(fields: [operatorId], references: [id], onDelete: Cascade)
+  fecha            String // YYYY-MM-DD
+  tipo             String // falta | permiso | carpeta_medica | vacaciones | licencia_paga
+  horasPagables    Float    @default(0)
+  observacion      String?  @db.Text
+  marcadoPorId     String?
+  marcadoPorNombre String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
 
   @@unique([operatorId, fecha])
   @@index([fecha])

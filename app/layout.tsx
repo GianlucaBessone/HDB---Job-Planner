@@ -155,12 +155,13 @@ export default function RootLayout({
         pathname.startsWith('/portal-clientes')
     ) : false;
 
-    // Pantallas de mostrador: ocupan todo el alto y no llevan barra lateral fija
+    // Pantallas de mostrador y control horario: ocupan todo el alto y no llevan barra lateral fija
     const isPdvPage = pathname ? (
         pathname === '/ventas/pdv' ||
         pathname.startsWith('/ventas/pdv/') ||
         pathname === '/ventas/cotizaciones' ||
-        pathname.startsWith('/ventas/cotizaciones/')
+        pathname.startsWith('/ventas/cotizaciones/') ||
+        pathname === '/timesheets/control-horario'
     ) : false;
 
     // El resto del módulo Ventas comparte con el PDV el margen ajustado, así las pestañas no saltan
