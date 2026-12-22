@@ -32,6 +32,8 @@ function OkrKpiPage() {
     const { activeTab } = filters;
     const setActiveTab = (val: TabId) => setFilters({ activeTab: val });
     const [visitedTabs, setVisitedTabs] = useState<Record<TabId, boolean>>({ dashboard: true } as Record<TabId, boolean>);
+    // "Ir a Indicadores" de un objetivo: la pestaña se abre filtrada por él.
+    const [kpiDeOkr, setKpiDeOkr] = useState<{ id: string; n: number } | null>(null);
 
     // ?tab=planes (desde "Mis tareas" de Inicio) abre esa pestaña
     const searchParams = useSearchParams();
@@ -65,12 +67,12 @@ function OkrKpiPage() {
     const { puede } = useAcceso();
     const tabs: { id: TabId; label: string; funcion: FuncionId }[] = [
         { id: 'dashboard', label: 'Tablero Estratégico', funcion: 'okr.ver' },
-        { id: 'okr', label: 'OKRs', funcion: 'okr.ver' },
-        { id: 'kpi', label: 'KPIs', funcion: 'okr.ver' },
+        { id: 'okr', label: 'Objetivos', funcion: 'okr.ver' },
+        { id: 'kpi', label: 'Indicadores', funcion: 'okr.ver' },
         { id: 'objetivos', label: 'Objetivos de calidad', funcion: 'okr.ver' },
         { id: 'graficos', label: 'Gráficos', funcion: 'okr.ver' },
         { id: 'planes', label: 'Planes de Acción', funcion: 'okr.ver' },
-        { id: 'historico', label: 'Historial', funcion: 'okr.ver' },
+        { id: 'historico', label: 'Registros', funcion: 'okr.ver' },
     ];
 
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -107,12 +109,19 @@ function OkrKpiPage() {
                 )}
                 {visitedTabs['okr'] && (
                     <div className={activeTab === 'okr' ? '' : 'hidden'}>
-                        <OkrTab user={currentUser} isActive={activeTab === 'okr'} onNavigateToKpi={() => setActiveTab('kpi')} />
+                        <OkrTab
+                            user={currentUser}
+                            isActive={activeTab === 'okr'}
+                            onNavigateToKpi={okrId => {
+                                if (okrId) setKpiDeOkr(prev => ({ id: okrId, n: (prev?.n ?? 0) + 1 }));
+                                setActiveTab('kpi');
+                            }}
+                        />
                     </div>
                 )}
                 {visitedTabs['kpi'] && (
                     <div className={activeTab === 'kpi' ? '' : 'hidden'}>
-                        <KpiTab user={currentUser} isActive={activeTab === 'kpi'} />
+                        <KpiTab user={currentUser} isActive={activeTab === 'kpi'} okrFiltro={kpiDeOkr} onIrAPlanes={() => setActiveTab('planes')} />
                     </div>
                 )}
                 {visitedTabs['graficos'] && (
@@ -123,7 +132,7 @@ function OkrKpiPage() {
                 {visitedTabs['objetivos'] && (
                     <div className={activeTab === 'objetivos' ? '' : 'hidden'}>
                         {/* Objetivos de calidad = KPI marcados como SGI (P30) */}
-                        <KpiTab user={currentUser} isActive={activeTab === 'objetivos'} soloSgi />
+                        <KpiTab user={currentUser} isActive={activeTab === 'objetivos'} soloSgi onIrAPlanes={() => setActiveTab('planes')} />
                     </div>
                 )}
                 {visitedTabs['planes'] && (

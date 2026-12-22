@@ -1,81 +1,50 @@
+import type { Prisma } from '@prisma/client';
 import { prisma } from './prisma';
 import { calcularAvanceOkr, calcularCumplimientoKpi } from './okr/objetivos';
 
-// El cálculo puro (cumplimiento de un KPI y avance de un OKR) está en lib/okr/objetivos.ts.
+// El cálculo puro (cumplimiento de un KPI según su sentido y avance de un OKR) está en lib/okr/indicadores.ts y
+// lib/okr/objetivos.ts.
 export { calcularAvanceOkr, calcularCumplimientoKpi } from './okr/objetivos';
 export type { EstadoCumplimientoKpi, EstadoCumplimientoOkr } from './okr/objetivos';
 
-// ── Recalcular tras nueva medición ────────────────────────────────────
+type Db = Prisma.TransactionClient | typeof prisma;
 
 /**
- * Recalcula el estado de cumplimiento de un KPI y actualiza el avance del OKR padre.
- * Se invoca después de registrar una nueva medición.
+ * Recalcula el último valor y el cumplimiento de un KPI (el registro vigente del período más reciente) y el avance
+ * de su objetivo. Se llama después de registrar, corregir o cambiar la meta.
  */
-export async function recalcularTrasNuevaMedicion(kpiId: string): Promise<void> {
-    // 1. Obtener KPI con su último valor y objetivo
-    const kpi = await prisma.kpi.findUnique({
+export async function recalcularKpi(kpiId: string, db: Db = prisma): Promise<void> {
+    const kpi = await db.kpi.findUnique({
         where: { id: kpiId },
-        select: {
-            id: true,
-            valorObjetivo: true,
-            valorMaximoEsperado: true,
-            ultimoValor: true,
-            okrId: true,
-        },
+        select: { okrId: true, valorObjetivo: true, valorMinimoAceptable: true, valorMaximoEsperado: true, sentido: true },
     });
-
     if (!kpi) return;
 
-    // 2. Obtener la medición más reciente
-    const ultimaMedicion = await prisma.kpiHistorico.findFirst({
-        where: { kpiId },
-        orderBy: { fechaMedicion: 'desc' },
+    const ultimo = await db.kpiHistorico.findFirst({
+        where: { kpiId, estado: 'vigente' },
+        orderBy: [{ periodoInicio: { sort: 'desc', nulls: 'last' } }, { fechaMedicion: 'desc' }, { createdAt: 'desc' }],
         select: { valorObtenido: true },
     });
+    const ultimoValor = ultimo?.valorObtenido ?? null;
+    const estadoCumplimiento = ultimoValor !== null ? calcularCumplimientoKpi(ultimoValor, kpi).estado : null;
 
-    const ultimoValor = ultimaMedicion?.valorObtenido ?? null;
-
-    // 3. Calcular cumplimiento KPI
-    let estadoCumplimiento: string | null = null;
-    if (ultimoValor !== null) {
-        const resultado = calcularCumplimientoKpi(ultimoValor, kpi.valorObjetivo, kpi.valorMaximoEsperado);
-        estadoCumplimiento = resultado.estado;
-    }
-
-    // 4. Actualizar KPI
-    await prisma.kpi.update({
-        where: { id: kpiId },
-        data: {
-            ultimoValor,
-            estadoCumplimiento,
-        },
-    });
-
-    // 5. Recalcular OKR padre
-    await recalcularAvanceOkr(kpi.okrId);
+    await db.kpi.update({ where: { id: kpiId }, data: { ultimoValor, estadoCumplimiento } });
+    if (kpi.okrId) await recalcularAvanceOkr(kpi.okrId, db);
 }
 
-/**
- * Recalcula el avance global de un OKR basado en todos sus KPIs.
- */
-export async function recalcularAvanceOkr(okrId: string): Promise<void> {
-    const kpis = await prisma.kpi.findMany({
+/** @deprecated Usar `recalcularKpi`. */
+export const recalcularTrasNuevaMedicion = (kpiId: string) => recalcularKpi(kpiId);
+
+/** Recalcula el avance global de un OKR con sus KPI activos con datos. Sin objetivo, no hace nada. */
+export async function recalcularAvanceOkr(okrId: string | null | undefined, db: Db = prisma): Promise<void> {
+    if (!okrId) return;
+    const kpis = await db.kpi.findMany({
         where: { okrId, eliminadoEn: null },
-        select: {
-            valorObjetivo: true,
-            valorMaximoEsperado: true,
-            ultimoValor: true,
-            estado: true,
-        },
+        select: { valorObjetivo: true, valorMinimoAceptable: true, valorMaximoEsperado: true, sentido: true, ultimoValor: true, estado: true },
     });
-
     const resultado = calcularAvanceOkr(kpis);
-
-    await prisma.okr.update({
+    await db.okr.update({
         where: { id: okrId },
-        data: {
-            porcentajeAvance: resultado.porcentajeAvance,
-            estadoCumplimiento: resultado.estadoCumplimiento,
-        },
+        data: { porcentajeAvance: resultado.porcentajeAvance, estadoCumplimiento: resultado.estadoCumplimiento },
     });
 }

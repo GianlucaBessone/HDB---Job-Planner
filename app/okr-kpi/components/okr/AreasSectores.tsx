@@ -5,6 +5,7 @@ import { Check, CornerDownRight, Pencil, Plus, Trash2, X } from 'lucide-react';
 import { showToast } from '@/components/Toast';
 import { Button, Drawer, EmptyState, ErrorState, LoadingState, Switch, useConfirmar } from '@/components/ui';
 import { cn } from '@/lib/cn';
+import { textoUsos } from '@/lib/okr/objetivos';
 import type { AreaFila } from '@/lib/okr/tipos';
 
 /**
@@ -166,8 +167,9 @@ function FilaArea({
         if (await onEnviar(`/api/okr-kpi/areas/${area.id}`, 'PUT', { nombre }, 'Nombre guardado')) setEditando(false);
     };
 
-    const enUso = area.usos > 0 || area.sectores.length > 0;
-    const motivoNoBorrar = area.sectores.length > 0 ? 'Tiene sectores' : area.usos > 0 ? `La ${area.usos === 1 ? 'usa un objetivo' : `usan ${area.usos} objetivos`}: desactivala` : undefined;
+    const usos = area.usos + (area.usosKpi ?? 0);
+    const enUso = usos > 0 || area.sectores.length > 0;
+    const motivoNoBorrar = area.sectores.length > 0 ? 'Tiene sectores' : usos > 0 ? `La ${usos === 1 ? 'usa' : 'usan'} ${textoUsos(area.usos, area.usosKpi ?? 0)}: desactivala` : undefined;
 
     return (
         <div className={cn('flex items-center gap-2 min-h-8', !area.activa && 'text-muted-foreground')}>
@@ -181,7 +183,7 @@ function FilaArea({
             ) : (
                 <>
                     <span className={cn('flex-1 min-w-0 truncate', esSector ? 'text-sm' : 'text-sm font-medium text-foreground', !area.activa && 'line-through decoration-1')}>{area.nombre}</span>
-                    <span className="text-xs text-muted-foreground tabular-nums whitespace-nowrap">{area.usos === 0 ? 'sin uso' : `${area.usos} ${area.usos === 1 ? 'objetivo' : 'objetivos'}`}</span>
+                    <span className="text-xs text-muted-foreground tabular-nums whitespace-nowrap">{usos === 0 ? 'sin uso' : textoUsos(area.usos, area.usosKpi ?? 0)}</span>
                     <Button size="icon-sm" variant="ghost" aria-label={`Cambiar el nombre de ${area.nombre}`} title="Cambiar el nombre" onClick={() => setEditando(true)} disabled={ocupado}><Pencil /></Button>
                     <Switch
                         checked={area.activa}

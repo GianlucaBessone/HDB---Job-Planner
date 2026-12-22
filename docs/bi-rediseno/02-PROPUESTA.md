@@ -2,7 +2,7 @@
 
 Base: el diagnóstico de [01-AUDITORIA.md](01-AUDITORIA.md). Los códigos entre corchetes (S1, D3, F8…) remiten a sus
 hallazgos. Lo ya implementado se indica al final de cada sección ("Implementado (fase N)"), con lo que cambió
-respecto del boceto. Hechas: fases 0, 1, 2 y 3.
+respecto del boceto. Hechas: fases 0 a 6.
 
 ---
 
@@ -658,6 +658,34 @@ El botón "Medir" pasa a **"Registrar"**.
 - Un KPI automático no muestra "Registrar". Si tiene `permiteCargaManual`, el menú ofrece "Cargar valor manual", con
   observación obligatoria y origen `manual` visible en el historial.
 
+**Implementado (fase 6).** Migración `prisma/sql/20261223_bi_kpi_v2` (aditiva; `relleno.sql` se corre después del
+merge para los registros cargados con el código anterior). Diferencias con el boceto:
+
+- El cumplimiento vive en `lib/okr/indicadores.ts` (`calcularCumplimiento`, el mismo en API, pantalla y vista
+  previa del formulario); `lib/okrKpiEngine.ts` solo lo guarda. Sin umbral, el riesgo llega hasta el objetivo ∓ 10 %.
+  En rango, "en riesgo" es fuera del rango por hasta el 10 % de su ancho, y un rango sin valor ideal usa el centro.
+- Claves de período: `2026-11`, `2026-W47` (semana ISO), `2026-T4`, `2026-S2` (semestre), `2026`, `2026-11-18`.
+- Los campos de estado de los automáticos (`periodoCalculo`, `ultimaActualizacion`, `estadoActualizacion`,
+  `errorActualizacion`) quedan para la fase 8. Hoy "Actualizar" ejecuta el dataset y registra el valor del período
+  en curso con `origen = automatico` y la ejecución (`ejecucionId`); un fallo queda en el historial del dataset.
+- `GET /api/okr-kpi/kpi` devuelve filas con los últimos 12 registros vigentes (una consulta con `row_number`), el
+  período pendiente, cuántos faltan y la tendencia; los filtros se aplican en el cliente.
+- "Pendiente" (manuales) = el último período cerrado sin registro vigente, desde el alta del indicador o el inicio
+  del objetivo. En los automáticos se muestra "Sin actualizar" en vez de "Falta".
+- "Mis indicadores" es un filtro que se recuerda por usuario, no un valor por defecto: así nadie pierde de vista el
+  resto sin saberlo. El resumen sobre la tabla ("N sin cargar en su último período", "N no cumplen") lleva al filtro.
+- Registrar: el período se elige entre los últimos 12 (con su estado); un valor "No cumple" exige observaciones y
+  ofrece abrir un plan de acción en el mismo paso. Corregir un período pide confirmar el valor vigente que se vio
+  (`reemplazaId`): si otra persona lo cambió mientras tanto, el servidor responde 409 con el valor nuevo y el
+  formulario lo muestra antes de reemplazar. Un registro de un período cerrado queda fechado al final del período.
+- El formulario toma el campo del dataset de las columnas de su última ejecución (`/api/okr-kpi/fuentes`), con su
+  tipo, y advierte si no es numérico (salvo "Cantidad de filas"). Si el dataset nunca se ejecutó, se escribe.
+- Categorías: catálogo propio del módulo (botón "Categorías"), como las áreas. Una en uso no se borra: se desactiva.
+- Pestañas: "OKRs" → "Objetivos", "KPIs" → "Indicadores", "Historial" → "Registros" (todos los registros, con
+  "Ver correcciones" para los reemplazados). "Ver sus indicadores" en un objetivo abre Indicadores filtrado.
+  "Objetivos de calidad" es la misma grilla con los indicadores marcados como SGI.
+- El tablero estratégico todavía cuenta solo los indicadores con objetivo; se rehace en la fase 11.
+
 ### 8.5 Eliminación de OKR y KPI
 
 - Función nueva **`okr.eliminar`** ("Eliminar objetivos e indicadores"), por defecto solo `admin`; se otorga por rol
@@ -870,7 +898,8 @@ local, aplicados por una persona.
 | `bi_proteccion_diccionario` (fase 0) | Datos | `UPDATE "DiccionarioCampo" SET "ejemploValor" = NULL` en columnas protegidas |
 | `bi_datasets_v2` (fases 3–4) | Aditiva | Tabla `DatasetCategoria`; `Dataset`: `categoriaId`, `programacion` (jsonb), `programacionActiva`, `ejecucionTomadaEn`, `fallasConsecutivas`, `alertaEnviadaEn`, `eliminadoEn`, `eliminadoPorId`; `DatasetEjecucion`: `fechaFin`, `origen`, `usuarioNombre`, `kpiId`, `variables` (jsonb), `errorCodigo`, `errorDetalle` (jsonb), estado `en_curso`/`interrumpida`; tabla `DatasetSuscripcion` (datasetId o categoriaId, operatorId, canales, avisarRecuperacion, creadoPorId, activa). Relleno: `programacion` desde `frecuencia` + `horaEjecucion` |
 | `bi_okr_v2` (fase 5, aplicada) | Aditiva | Tabla `AreaOrganizacional` (nombre, padreId, activa, orden) con relleno desde los `Okr.areaResponsable` existentes; `Okr`: `tipo`, `areaId`, `sectorId`, baja lógica; `Kpi`: baja lógica |
-| `bi_kpi_v2` (fase 6) | Aditiva | Tabla `KpiCategoria`; `Kpi`: `okrId` opcional, `areaId`, `sectorId`, `categoriaId`, `sentido`, `tipoValor`, `permiteCargaManual`, `periodoCalculo`, `ultimaActualizacion`, `estadoActualizacion`, `errorActualizacion`, `recursos`; `KpiHistorico`: `periodo`, `periodoInicio`, `periodoFin`, `origen`, `estado`, `reemplazadoPorId`, `ejecucionId`, índice único parcial `(kpiId, periodo) WHERE estado = 'vigente'`; `Tarea.kpiRegistroId`. Relleno de `periodo` y `tipoValor` |
+| `bi_kpi_v2` (fase 6, aplicada) | Aditiva | Tabla `KpiCategoria`; `Kpi`: `okrId` opcional, `areaId`, `sectorId`, `categoriaId`, `sentido`, `tipoValor`, `permiteCargaManual`; `KpiHistorico`: `periodo`, `periodoInicio`, `periodoFin`, `origen`, `estado`, `reemplazadoPorId`, `ejecucionId`, índice único parcial `(kpiId, periodo) WHERE estado = 'vigente'`. Relleno de área y sector (los del objetivo), `tipoValor`, `periodo` y vigencia; recalcula el cumplimiento (D1) y el avance (D2). `relleno.sql` después del merge |
+| `bi_kpi_auto` (fase 8) | Aditiva | `Kpi`: `periodoCalculo`, `ultimaActualizacion`, `estadoActualizacion`, `errorActualizacion`, `recursos`; `Tarea.kpiRegistroId` |
 | `bi_numeradores` | Datos | Series `OKR`, `KPI`, `DS` en `Numerador` para usar `siguienteNumero` [R5] |
 | `bi_quitar_graficos` (fase 12) | Destructiva | `DROP TABLE "GraficoConfig"` después del código; `down.sql` la recrea vacía |
 | `bi_quitar_programacion_vieja` (fase 12) | Destructiva | `frecuencia`, `horaEjecucion`, `cronExpresion` de `Dataset` |

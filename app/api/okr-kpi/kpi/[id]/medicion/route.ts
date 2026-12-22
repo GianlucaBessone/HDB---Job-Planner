@@ -1,102 +1,62 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { prisma } from '@/lib/prisma';
 import { exigirAcceso } from '@/lib/permisosServer';
 import { logAudit } from '@/lib/audit';
-import { recalcularTrasNuevaMedicion } from '@/lib/okrKpiEngine';
+import { mensajeZod, registroEsquema } from '@/lib/okr/esquemas';
+import { filaKpi, listarRegistros, registrarValor } from '@/lib/okr/kpiServidor';
+import { respuestaDeError } from '@/lib/okr/servidor';
 
 export const dynamic = 'force-dynamic';
 
-export async function GET(req: NextRequest, { params: paramsPromise }: { params: Promise<{ id: string }> }) {
-  const params = await paramsPromise;
+type Params = { params: Promise<{ id: string }> };
+
+/** Registros del indicador (`?reemplazados=1` incluye los valores corregidos). */
+export async function GET(req: NextRequest, { params: paramsPromise }: Params) {
+    const params = await paramsPromise;
     const auth = await exigirAcceso(req, ['okr.ver', 'okr.gestionar']);
     if (auth instanceof NextResponse) return auth;
 
     try {
-        const { searchParams } = new URL(req.url);
-        const limit = parseInt(searchParams.get('limit') || '100', 10);
-
-        const mediciones = await prisma.kpiHistorico.findMany({
-            where: { kpiId: params.id },
-            orderBy: { fechaMedicion: 'desc' },
-            take: limit,
-        });
-
-        return NextResponse.json(mediciones);
+        const sp = new URL(req.url).searchParams;
+        return NextResponse.json(await listarRegistros({ kpiId: params.id, incluirReemplazados: sp.get('reemplazados') === '1', limite: Number(sp.get('limit')) || 500 }));
     } catch (error) {
-        console.error('Error fetching mediciones:', error);
-        return NextResponse.json({ error: 'Error del servidor' }, { status: 500 });
+        console.error('Error fetching KPI records:', error);
+        return NextResponse.json({ error: 'No se pudieron leer los registros' }, { status: 500 });
     }
 }
 
-export async function POST(req: NextRequest, { params: paramsPromise }: { params: Promise<{ id: string }> }) {
-  const params = await paramsPromise;
+/**
+ * Registra el valor de un período. Si el período ya tiene uno, hay que mandar `reemplazaId` (el registro que se vio):
+ * el anterior queda como reemplazado. 409 si otra persona lo cargó antes o si el indicador es automático.
+ */
+export async function POST(req: NextRequest, { params: paramsPromise }: Params) {
+    const params = await paramsPromise;
     const auth = await exigirAcceso(req, ['okr.gestionar']);
     if (auth instanceof NextResponse) return auth;
 
     try {
-        const body = await req.json();
+        const parsed = registroEsquema.safeParse(await req.json().catch(() => null));
+        if (!parsed.success) return NextResponse.json(mensajeZod(parsed.error), { status: 400 });
 
-        if (body.valorObtenido === undefined || body.valorObtenido === null) {
-            return NextResponse.json({ error: 'valorObtenido es obligatorio' }, { status: 400 });
-        }
-
-        // Verify KPI exists
-        const kpi = await prisma.kpi.findFirst({ where: { id: params.id, eliminadoEn: null } });
-        if (!kpi) {
-            return NextResponse.json({ error: 'KPI no encontrado' }, { status: 404 });
-        }
-
-        // Get the user name for snapshot
-        let usuarioNombre: string | null = null;
-        if (auth.userId) {
-            const op = await prisma.operator.findUnique({
-                where: { id: auth.userId },
-                select: { nombreCompleto: true },
-            });
-            usuarioNombre = op?.nombreCompleto || null;
-        }
-
-        // Create measurement (never overwrite existing)
-        const medicion = await prisma.kpiHistorico.create({
-            data: {
-                kpiId: params.id,
-                fechaMedicion: body.fechaMedicion ? new Date(body.fechaMedicion) : new Date(),
-                valorObtenido: parseFloat(body.valorObtenido),
-                comentario: body.comentario || null,
-                usuarioRegistroId: auth.userId,
-                usuarioRegistroNombre: usuarioNombre,
-            },
-        });
-
-        // Recalculate KPI status and OKR progress
-        await recalcularTrasNuevaMedicion(params.id);
-
+        const r = await registrarValor(params.id, parsed.data, { userId: auth.userId, nombre: auth.nombre ?? null });
         await logAudit({
             userId: auth.userId,
-            action: 'CREATE',
+            userName: auth.nombre,
+            action: r.anterior ? 'UPDATE' : 'CREATE',
             entity: 'KPI_MEDICION',
-            entityId: medicion.id,
-            newValue: medicion,
-            metadata: { kpiId: params.id, kpiCodigo: kpi.codigoKpi },
+            entityId: r.registro.id,
+            oldValue: r.anterior ?? undefined,
+            newValue: r.registro,
+            metadata: { kpiId: params.id, kpiCodigo: r.kpi.codigoKpi, periodo: r.periodo.clave, reemplaza: r.anterior?.id ?? null, plan: r.plan?.id ?? null },
         });
+        if (r.plan) {
+            await logAudit({ userId: auth.userId, userName: auth.nombre, action: 'CREATE', entity: 'PLAN_ACCION_KPI', entityId: r.plan.id, newValue: r.plan, metadata: { kpiId: params.id, registroId: r.registro.id } });
+        }
 
-        // Return the updated KPI with the new measurement
-        const updatedKpi = await prisma.kpi.findUnique({
-            where: { id: params.id },
-            include: {
-                historico: {
-                    orderBy: { fechaMedicion: 'desc' },
-                    take: 10,
-                },
-            },
-        });
-
-        return NextResponse.json({
-            medicion,
-            kpiActualizado: updatedKpi,
-        }, { status: 201 });
+        return NextResponse.json({ registro: r.registro, reemplazado: r.anterior?.id ?? null, plan: r.plan, kpi: await filaKpi(params.id) }, { status: 201 });
     } catch (error) {
-        console.error('Error creating medicion:', error);
-        return NextResponse.json({ error: 'Error del servidor al registrar medición' }, { status: 500 });
+        const e = respuestaDeError(error);
+        if (e) return NextResponse.json(e.cuerpo, { status: e.estado });
+        console.error('Error creating KPI record:', error);
+        return NextResponse.json({ error: 'No se pudo registrar el valor' }, { status: 500 });
     }
 }

@@ -8,7 +8,7 @@ import type { AreaFila } from '@/lib/okr/tipos';
 
 export const dynamic = 'force-dynamic';
 
-/** Áreas con sus sectores y cuántos objetivos usa cada uno. Las desactivadas también vienen (`activa`). */
+/** Áreas con sus sectores y cuántos objetivos e indicadores usan cada uno. Las desactivadas también vienen (`activa`). */
 export async function GET(req: NextRequest) {
     const auth = await exigirAcceso(req, ['okr.ver', 'okr.gestionar']);
     if (auth instanceof NextResponse) return auth;
@@ -16,13 +16,20 @@ export async function GET(req: NextRequest) {
         const filas = await prisma.areaOrganizacional.findMany({
             select: {
                 id: true, nombre: true, padreId: true, orden: true, activa: true,
-                _count: { select: { okrsArea: { where: { eliminadoEn: null } }, okrsSector: { where: { eliminadoEn: null } } } },
+                _count: {
+                    select: {
+                        okrsArea: { where: { eliminadoEn: null } },
+                        okrsSector: { where: { eliminadoEn: null } },
+                        kpisArea: { where: { eliminadoEn: null } },
+                        kpisSector: { where: { eliminadoEn: null } },
+                    },
+                },
             },
             orderBy: [{ orden: 'asc' }, { nombre: 'asc' }],
         });
         const comoFila = (f: (typeof filas)[number]): AreaFila => ({
             id: f.id, nombre: f.nombre, padreId: f.padreId, orden: f.orden, activa: f.activa,
-            usos: f._count.okrsArea + f._count.okrsSector, sectores: [],
+            usos: f._count.okrsArea + f._count.okrsSector, usosKpi: f._count.kpisArea + f._count.kpisSector, sectores: [],
         });
         const areas = filas.filter(f => !f.padreId).map(comoFila);
         for (const s of filas.filter(f => f.padreId)) areas.find(a => a.id === s.padreId)?.sectores.push(comoFila(s));

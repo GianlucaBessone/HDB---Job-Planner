@@ -1,419 +1,529 @@
 'use client';
 
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { BarChart3, Database, Eye, FolderTree, Pencil, PencilLine, PenLine, Plus, Power, RefreshCw, Trash2 } from 'lucide-react';
 import { showToast } from '@/components/Toast';
-import React, { useEffect, useState, useCallback } from 'react';
-import { Plus, Activity, Edit2, X, TrendingUp, AlertTriangle, CheckCircle2, XCircle, Send } from 'lucide-react';
-import ReactECharts from 'echarts-for-react';
-import SemaforoIcon from './SemaforoIcon';
+import {
+    BarraAvance, Button, DataTable, EmptyState, EstadoCumplimiento, FilterBar, MenuAcciones, Sparkline, Tooltip, useFiltros,
+    type AccionMenu, type ColumnaTabla, type DefinicionFiltro, type PersonaOpcion, type TonoEstado,
+} from '@/components/ui';
+import { useViewState } from '@/lib/hooks/useViewState';
+import { CUMPLIMIENTO, normalizarCumplimiento } from '@/lib/indicadores/estados';
+import { useAcceso } from '@/lib/store/useAccessStore';
+import { coincideBusqueda, coincideFiltro, opcionesDesde } from '@/lib/tablas/filtrar';
+import { formatearValor, textoObjetivo } from '@/lib/okr/indicadores';
+import type { AreaFila, CategoriaFila, KpiFila } from '@/lib/okr/tipos';
+import KpiFormulario from './kpi/KpiFormulario';
+import RegistrarValor from './kpi/RegistrarValor';
+import DetalleIndicador from './kpi/DetalleIndicador';
+import CategoriasKpi from './kpi/CategoriasKpi';
+import { BajaElemento, type ElementoBaja } from './okr/BajaElemento';
+import { fechaCorta } from './okr/formato';
 
-import PersonaSelect from '@/components/ui/PersonaSelect';
+type Agrupar = 'ninguno' | 'area' | 'categoria' | 'okr';
+
+const PENDIENTES = 'carga';
+const MIOS = 'mios';
+
+const ETIQUETA_CUMPLIMIENTO: Record<string, string> = { Cumple: 'Cumple', 'En Riesgo': 'En riesgo', 'No Cumple': 'No cumple', '': 'Sin datos' };
+
+const tonoDe = (k: KpiFila): TonoEstado => (k.estadoCumplimiento ? CUMPLIMIENTO[normalizarCumplimiento(k.estadoCumplimiento)].tono : 'neutral');
+
+/** Lo que falta cargar: el período manual sin registrar o el automático sin actualizar. */
+const faltaCargar = (k: KpiFila) => k.estado === 'Activo' && (!!k.pendiente || !!k.desactualizado);
+
 /**
- * KPI asociados a OKR. Con `soloSgi` muestra los objetivos de calidad del SGI (KPI marcados `esSgi`, P30) y los
- * KPI nuevos quedan marcados.
+ * Indicadores (KPI): grilla compacta con filtros, agrupación, tendencia y estado de carga, para encontrar y
+ * registrar sin abrir cada uno. Con `soloSgi`, los objetivos de calidad (KPI marcados `esSgi`).
  */
-export default function KpiTab({ user, isActive = true, soloSgi = false }: { user: any; isActive?: boolean; soloSgi?: boolean }) {
-    const [kpis, setKpis] = useState<any[]>([]);
-    const [okrs, setOkrs] = useState<any[]>([]);
-    const [operators, setOperators] = useState<any[]>([]);
-    const [datasets, setDatasets] = useState<any[]>([]);
-    const [loading, setLoading] = useState(true);
-    const [syncingId, setSyncingId] = useState<string | null>(null);
-    const [showKpiModal, setShowKpiModal] = useState(false);
-    const [editingKpi, setEditingKpi] = useState<any>(null);
-    const [showMedicionModal, setShowMedicionModal] = useState<any>(null); // kpi object or null
-    const [filterOkrId, setFilterOkrId] = useState('');
+export default function KpiTab({
+    user,
+    isActive = true,
+    soloSgi = false,
+    okrFiltro,
+    onIrAPlanes,
+}: {
+    user?: { id?: string; nombreCompleto?: string } | null;
+    isActive?: boolean;
+    soloSgi?: boolean;
+    /** Abre la pestaña filtrada por un objetivo (desde Objetivos). `n` cambia en cada pedido. */
+    okrFiltro?: { id: string; n: number } | null;
+    onIrAPlanes?: () => void;
+}) {
+    const { puede } = useAcceso();
+    const puedeGestionar = puede('okr.gestionar');
+    const puedeEliminar = puede('okr.eliminar');
 
-    const fetchData = useCallback(async () => {
+    const [kpis, setKpis] = useState<KpiFila[]>([]);
+    const [areas, setAreas] = useState<AreaFila[]>([]);
+    const [categorias, setCategorias] = useState<CategoriaFila[]>([]);
+    const [personas, setPersonas] = useState<PersonaOpcion[]>([]);
+    const [cargando, setCargando] = useState(true);
+    const [error, setError] = useState<string | null>(null);
+    const [cargado, setCargado] = useState(false);
+
+    const clave = soloSgi ? 'kpi-sgi' : 'kpi';
+    const [vista, setVista] = useViewState<{ agrupar: Agrupar }>(`${clave}-vista`, { agrupar: 'area' });
+    const filtros = useFiltros(`${clave}-lista`);
+
+    const [formulario, setFormulario] = useState<{ kpi: KpiFila | null } | null>(null);
+    const [registrar, setRegistrar] = useState<KpiFila | null>(null);
+    const [detalle, setDetalle] = useState<string | null>(null);
+    const [version, setVersion] = useState(0);
+    const [verCategorias, setVerCategorias] = useState(false);
+    const [baja, setBaja] = useState<ElementoBaja | null>(null);
+    const [actualizando, setActualizando] = useState<string | null>(null);
+
+    const cargar = useCallback(async () => {
+        setCargando(true);
+        setError(null);
         try {
-            const [kpiRes, okrRes, opRes, dsRes] = await Promise.all([
+            const [rKpi, rAreas, rCat, rPersonas] = await Promise.all([
                 fetch('/api/okr-kpi/kpi'),
-                fetch('/api/okr-kpi/okr'),
+                fetch('/api/okr-kpi/areas'),
+                fetch('/api/okr-kpi/categorias'),
                 fetch('/api/operators'),
-                fetch('/api/datasets?estado=Activo'),
             ]);
-            if (kpiRes.ok) setKpis(await kpiRes.json());
-            if (okrRes.ok) setOkrs(await okrRes.json());
-            if (opRes.ok) { const data = await opRes.json(); setOperators(data.filter((o: any) => o.activo)); }
-            if (dsRes.ok) setDatasets(await dsRes.json());
-        } catch (err) { console.error(err); }
-        finally { setLoading(false); }
+            if (!rKpi.ok) throw new Error((await rKpi.json().catch(() => null))?.error || 'No se pudieron leer los indicadores');
+            setKpis(await rKpi.json());
+            if (rAreas.ok) setAreas(await rAreas.json());
+            if (rCat.ok) setCategorias(await rCat.json());
+            if (rPersonas.ok) {
+                const lista = await rPersonas.json();
+                if (Array.isArray(lista)) setPersonas(lista.filter((p: { activo?: boolean }) => p.activo !== false));
+            }
+            setCargado(true);
+        } catch (e) {
+            setError(e instanceof Error ? e.message : 'No se pudieron leer los indicadores');
+        } finally {
+            setCargando(false);
+        }
     }, []);
 
-    useEffect(() => { 
-        if (isActive) fetchData(); 
-    }, [fetchData, isActive]);
+    useEffect(() => {
+        if (isActive && !cargado) cargar();
+    }, [isActive, cargado, cargar]);
 
-    const handleSaveKpi = async (data: any) => {
-        const url = editingKpi ? `/api/okr-kpi/kpi/${editingKpi.id}` : '/api/okr-kpi/kpi';
-        const method = editingKpi ? 'PUT' : 'POST';
-        try {
-            const res = await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
-            if (res.ok) { setShowKpiModal(false); setEditingKpi(null); fetchData(); }
-        } catch (err) { console.error(err); }
+    // Desde Objetivos: "Ir a Indicadores" de un objetivo.
+    useEffect(() => {
+        if (!okrFiltro) return;
+        filtros.limpiar();
+        filtros.setValor('okr', [okrFiltro.id]);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [okrFiltro?.n]);
+
+    const propios = useMemo(() => (soloSgi ? kpis.filter(k => k.esSgi) : kpis), [kpis, soloSgi]);
+
+    /** Reemplaza una fila (después de registrar o editar) sin volver a pedir la lista. */
+    const ponerFila = (fila: KpiFila) => {
+        setKpis(lista => (lista.some(k => k.id === fila.id) ? lista.map(k => (k.id === fila.id ? fila : k)) : [...lista, fila]));
+        setVersion(v => v + 1);
     };
 
-    const handleSaveMedicion = async (kpiId: string, data: any) => {
+    const actualizar = async (k: KpiFila) => {
+        setActualizando(k.id);
         try {
-            const res = await fetch(`/api/okr-kpi/kpi/${kpiId}/medicion`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
-            if (res.ok) { setShowMedicionModal(null); fetchData(); }
-        } catch (err) { console.error(err); }
-    };
-
-    const handleSyncKpi = async (kpiId: string) => {
-        setSyncingId(kpiId);
-        try {
-            const res = await fetch(`/api/okr-kpi/kpi/${kpiId}/sincronizar`, { method: 'POST' });
-            if (res.ok) { fetchData(); } else { 
-                const err = await res.json();
-                showToast(`Error al sincronizar el indicador con el Dataset: ${err.error || 'Desconocido'}`, 'error'); 
+            const r = await fetch(`/api/okr-kpi/kpi/${k.id}/sincronizar`, { method: 'POST' });
+            const json = await r.json().catch(() => null);
+            if (!r.ok) {
+                showToast(json?.error || 'No se pudo actualizar el indicador', 'error');
+                return;
             }
-        } catch (err) { console.error(err); } finally { setSyncingId(null); }
+            ponerFila(json.kpi);
+            showToast(`${k.codigoKpi}: ${formatearValor(json.valor, k)} en ${json.periodo?.etiqueta ?? 'el período en curso'}`);
+        } catch {
+            showToast('No se pudo conectar con el servidor', 'error');
+        } finally {
+            setActualizando(null);
+        }
     };
 
-    const filteredKpis = kpis.filter(k => (!soloSgi || k.esSgi) && (!filterOkrId || k.okrId === filterOkrId));
+    const cambiarEstado = async (k: KpiFila) => {
+        const estado = k.estado === 'Activo' ? 'Inactivo' : 'Activo';
+        try {
+            const r = await fetch(`/api/okr-kpi/kpi/${k.id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ estado }) });
+            const json = await r.json().catch(() => null);
+            if (!r.ok) {
+                showToast(json?.error || 'No se pudo cambiar el estado', 'error');
+                return;
+            }
+            ponerFila(json);
+            showToast(`${k.codigoKpi} ${estado === 'Activo' ? 'activado' : 'desactivado'}`);
+        } catch {
+            showToast('No se pudo conectar con el servidor', 'error');
+        }
+    };
 
-    if (loading) return <div className="flex items-center justify-center py-20"><div className="w-10 h-10 border-4 border-blue-200 border-t-blue-600 rounded-full animate-spin" /></div>;
+    // ── Filtros ────────────────────────────────────────────────────────────
+    const definiciones: DefinicionFiltro[] = useMemo(() => {
+        const areasElegidas = filtros.valores.area ?? [];
+        const paraSector = areasElegidas.length > 0 ? propios.filter(k => areasElegidas.includes(k.area?.id ?? '')) : propios;
+        const nombre = (lista: KpiFila[], get: (k: KpiFila) => { id: string; nombre: string } | null) => new Map(lista.map(get).filter(Boolean).map(x => [x!.id, x!.nombre]));
+        const areasN = nombre(propios, k => k.area);
+        const sectoresN = nombre(propios, k => k.sector);
+        const categoriasN = nombre(propios, k => k.categoria);
+        const okrN = new Map(propios.filter(k => k.okr).map(k => [k.okr!.id, `${k.okr!.codigoOkr} ${k.okr!.nombre}`]));
+        const personasN = new Map(propios.filter(k => k.responsableCarga).map(k => [k.responsableCarga!.id, k.responsableCarga!.nombreCompleto]));
+        const mios = user?.id ? propios.filter(k => k.responsableCarga?.id === user.id).length : 0;
+        return [
+            { id: 'area', etiqueta: 'Área', opciones: opcionesDesde(propios, k => k.area?.id ?? '', id => (id ? areasN.get(id) ?? 'Área' : 'Sin área')) },
+            { id: 'sector', etiqueta: 'Sector', opciones: opcionesDesde(paraSector, k => k.sector?.id ?? '', id => (id ? sectoresN.get(id) ?? 'Sector' : 'Sin sector')) },
+            { id: 'categoria', etiqueta: 'Categoría', opciones: opcionesDesde(propios, k => k.categoria?.id ?? '', id => (id ? categoriasN.get(id) ?? 'Categoría' : 'Sin categoría')) },
+            { id: 'okr', etiqueta: 'Objetivo', opciones: opcionesDesde(propios, k => k.okr?.id ?? '', id => (id ? okrN.get(id) ?? 'Objetivo' : 'Sin objetivo')) },
+            { id: 'responsable', etiqueta: 'Responsable', opciones: opcionesDesde(propios, k => k.responsableCarga?.id ?? '', id => (id ? personasN.get(id) ?? id : 'Sin asignar')) },
+            { id: 'tipo', etiqueta: 'Tipo', opciones: opcionesDesde(propios, k => (k.automatico ? 'auto' : 'manual'), t => (t === 'auto' ? 'Automático' : 'Manual')) },
+            { id: 'cumplimiento', etiqueta: 'Cumplimiento', opciones: opcionesDesde(propios, k => k.estadoCumplimiento ?? '', c => ETIQUETA_CUMPLIMIENTO[c] ?? c) },
+            { id: 'estado', etiqueta: 'Estado', opciones: opcionesDesde(propios, k => k.estado) },
+            { id: PENDIENTES, etiqueta: 'Carga', multiple: false, opciones: [{ valor: 'si', etiqueta: 'Falta cargar', cantidad: propios.filter(faltaCargar).length }] },
+            ...(user?.id ? [{ id: MIOS, etiqueta: 'Míos', multiple: false, opciones: [{ valor: 'si', etiqueta: 'Mis indicadores', cantidad: mios }] }] : []),
+        ];
+    }, [propios, filtros.valores.area, user?.id]);
+
+    const filtrados = useMemo(() => {
+        const v = filtros.valores;
+        return propios.filter(k =>
+            coincideBusqueda(filtros.busqueda, [k.codigoKpi, k.nombre, k.area?.nombre, k.sector?.nombre, k.categoria?.nombre, k.okr?.codigoOkr, k.okr?.nombre, k.responsableCarga?.nombreCompleto, k.dataset?.codigoDataset]) &&
+            coincideFiltro(v.area, k.area?.id ?? '') &&
+            coincideFiltro(v.sector, k.sector?.id ?? '') &&
+            coincideFiltro(v.categoria, k.categoria?.id ?? '') &&
+            coincideFiltro(v.okr, k.okr?.id ?? '') &&
+            coincideFiltro(v.responsable, k.responsableCarga?.id ?? '') &&
+            coincideFiltro(v.tipo, k.automatico ? 'auto' : 'manual') &&
+            coincideFiltro(v.cumplimiento, k.estadoCumplimiento ?? '') &&
+            coincideFiltro(v.estado, k.estado) &&
+            (!(v[PENDIENTES]?.length) || faltaCargar(k)) &&
+            (!(v[MIOS]?.length) || (!!user?.id && k.responsableCarga?.id === user.id))
+        );
+    }, [propios, filtros.busqueda, filtros.valores, user?.id]);
+
+    const resumen = useMemo(() => {
+        const activos = propios.filter(k => k.estado === 'Activo');
+        return {
+            activos: activos.length,
+            pendientes: activos.filter(k => k.pendiente).length,
+            desactualizados: activos.filter(k => k.desactualizado).length,
+            noCumplen: activos.filter(k => k.estadoCumplimiento === 'No Cumple').length,
+        };
+    }, [propios]);
+
+    // ── Acciones ───────────────────────────────────────────────────────────
+    const accionesFila = useCallback((k: KpiFila): AccionMenu[] => [
+        { id: 'ver', etiqueta: 'Ver detalle', icono: <Eye />, onClick: () => setDetalle(k.id) },
+        ...(puedeGestionar && k.automatico && k.permiteCargaManual
+            ? [{ id: 'manual', etiqueta: 'Cargar a mano', icono: <PencilLine />, onClick: () => setRegistrar(k), deshabilitada: k.estado !== 'Activo' }]
+            : []),
+        ...(puedeGestionar ? [
+            { id: 'editar', etiqueta: 'Editar', icono: <Pencil />, onClick: () => setFormulario({ kpi: k }) },
+            { id: 'estado', etiqueta: k.estado === 'Activo' ? 'Desactivar' : 'Activar', icono: <Power />, onClick: () => cambiarEstado(k) },
+        ] : []),
+        ...(puedeEliminar ? [{ id: 'eliminar', etiqueta: 'Eliminar indicador', icono: <Trash2 />, peligro: true, onClick: () => setBaja({ tipo: 'kpi', id: k.id, codigo: k.codigoKpi, nombre: k.nombre }) }] : []),
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    ], [puedeGestionar, puedeEliminar]);
+
+    const columnas: ColumnaTabla<KpiFila>[] = useMemo(() => [
+        {
+            id: 'codigo', encabezado: 'Código', ancho: 84, ocultable: false,
+            valor: k => k.codigoKpi,
+            celda: k => <span className="font-mono text-xs text-muted-foreground">{k.codigoKpi}</span>,
+        },
+        {
+            id: 'indicador', encabezado: 'Indicador', ocultable: false,
+            valor: k => k.nombre,
+            celda: k => (
+                <div className="min-w-[11rem] max-w-[20rem]">
+                    <div className="font-medium text-foreground truncate" title={k.nombre}>{k.nombre}</div>
+                    <div className="flex items-center gap-1 text-xs text-muted-foreground truncate">
+                        {k.automatico && (
+                            <span className="inline-flex shrink-0 items-center gap-0.5 text-info-700 dark:text-info-300" title={k.dataset ? `Automático: ${k.dataset.codigoDataset} · ${k.dataset.nombre}` : 'Automático'}>
+                                <Database className="h-3 w-3" aria-hidden="true" /> Auto ·
+                            </span>
+                        )}
+                        <span className="truncate">
+                            {[k.categoria?.nombre, k.okr?.codigoOkr, k.frecuencia, k.esSgi && !soloSgi ? 'SGI' : null].filter(Boolean).join(' · ')}
+                            {k.estado !== 'Activo' && <> · <span className="font-medium">Inactivo</span></>}
+                        </span>
+                    </div>
+                </div>
+            ),
+        },
+        {
+            id: 'valor', encabezado: 'Último valor', alinear: 'fin',
+            valor: k => k.ultimoValor,
+            celda: k => <span className="font-medium tabular-nums whitespace-nowrap text-foreground">{formatearValor(k.ultimoValor, k)}</span>,
+        },
+        {
+            id: 'objetivo', encabezado: 'Objetivo', alinear: 'fin',
+            valor: k => k.valorObjetivo,
+            celda: k => <span className="tabular-nums whitespace-nowrap text-muted-foreground">{textoObjetivo(k, k)}</span>,
+        },
+        {
+            id: 'cumplimiento', encabezado: 'Cumplimiento', ancho: 136,
+            ayuda: 'Valor del último período contra el objetivo. Verde: cumple; amarillo: dentro del margen de riesgo; rojo: no cumple.',
+            valor: k => k.porcentaje,
+            celda: k => k.porcentaje !== null ? (
+                <div>
+                    <BarraAvance porcentaje={Math.min(k.porcentaje, 100)} estado={k.estadoCumplimiento} etiqueta={`Cumplimiento de ${k.codigoKpi}`} />
+                    <EstadoCumplimiento estado={k.estadoCumplimiento} variante="punto" className="mt-0.5 text-xs" />
+                </div>
+            ) : <span className="text-xs text-muted-foreground">Sin datos</span>,
+        },
+        {
+            id: 'tendencia', encabezado: 'Tendencia', ordenable: false, exportable: false, ancho: 92,
+            ayuda: 'Últimos 12 períodos registrados; la línea punteada es el objetivo.',
+            celda: k => k.tendencia.length > 1 ? (
+                <Tooltip content={k.tendencia.map(t => `${t.etiqueta}: ${formatearValor(t.valor, k)}`).join(' · ')}>
+                    <span tabIndex={0} className="inline-flex">
+                        <Sparkline
+                            valores={k.tendencia.map(t => t.valor)}
+                            objetivo={k.sentido === 'rango' ? null : k.valorObjetivo}
+                            tono={tonoDe(k)}
+                            ancho={72}
+                            etiqueta={`Tendencia de ${k.codigoKpi}: ${k.tendencia.map(t => `${t.etiqueta} ${formatearValor(t.valor, k)}`).join(', ')}`}
+                        />
+                    </span>
+                </Tooltip>
+            ) : null,
+        },
+        {
+            id: 'periodo', encabezado: 'Período',
+            ayuda: 'Último período registrado. Debajo, lo que falta: el período cerrado sin registrar (manual) o sin actualizar (automático).',
+            valor: k => k.ultimoPeriodo?.inicio ?? null,
+            celda: k => {
+                const estado = k.estado !== 'Activo' ? null
+                    : k.pendiente ? <span className="font-medium text-info-700 dark:text-info-300">Falta {k.pendiente.etiqueta}{k.faltantes > 1 ? ` (+${k.faltantes - 1})` : ''}</span>
+                    : k.desactualizado ? <span className="font-medium text-warning-700 dark:text-warning-300">Sin actualizar {k.desactualizado.etiqueta}</span>
+                    : null;
+                return (
+                    <div className="whitespace-nowrap">
+                        <div className={k.ultimoPeriodo ? undefined : 'text-xs text-muted-foreground'}>{k.ultimoPeriodo?.etiqueta ?? 'Sin registros'}</div>
+                        <div className="text-xs text-muted-foreground tabular-nums">
+                            {estado ?? (k.ultimoRegistro ? `${k.ultimoRegistro.origen === 'automatico' ? 'actualizado' : 'cargado'} ${fechaCorta(k.ultimoRegistro.fecha)}` : null)}
+                        </div>
+                    </div>
+                );
+            },
+        },
+        {
+            id: 'area', encabezado: 'Área / sector',
+            valor: k => [k.area?.nombre, k.sector?.nombre].filter(Boolean).join(' / ') || null,
+            celda: k => k.area ? (
+                <div className="max-w-[10rem]">
+                    <div className="truncate" title={k.area.nombre}>{k.area.nombre}</div>
+                    {k.sector && <div className="text-xs text-muted-foreground truncate">{k.sector.nombre}</div>}
+                </div>
+            ) : null,
+        },
+        {
+            id: 'responsable', encabezado: 'Responsable',
+            valor: k => k.responsableCarga?.nombreCompleto ?? null,
+            celda: k => k.responsableCarga ? <span className="block max-w-[9rem] truncate" title={k.responsableCarga.nombreCompleto}>{k.responsableCarga.nombreCompleto}</span> : null,
+        },
+        {
+            id: 'tipo', encabezado: 'Tipo', oculta: true,
+            valor: k => (k.automatico ? `Automático${k.dataset ? ` (${k.dataset.codigoDataset})` : ''}` : 'Manual'),
+        },
+        {
+            id: 'carga', encabezado: 'Carga', oculta: true,
+            valor: k => (k.estado !== 'Activo' ? 'Inactivo' : k.pendiente ? `Falta ${k.pendiente.etiqueta}` : k.desactualizado ? `Sin actualizar ${k.desactualizado.etiqueta}` : 'Al día'),
+        },
+        {
+            id: 'acciones', encabezado: 'Acciones', ocultable: false, ordenable: false, exportable: false, alinear: 'fin', ancho: 140, fija: 'fin',
+            celda: k => {
+                const activo = k.estado === 'Activo';
+                return (
+                    <div className="flex items-center justify-end gap-1">
+                        {puedeGestionar && activo && (k.automatico ? (
+                            <Button size="sm" variant="ghost" icon={<RefreshCw />} isLoading={actualizando === k.id} disabled={!!actualizando} onClick={() => actualizar(k)}
+                                aria-label={`Actualizar ${k.codigoKpi} desde el dataset`}>
+                                Actualizar
+                            </Button>
+                        ) : (
+                            <Button size="sm" variant={k.pendiente ? 'tonal' : 'ghost'} icon={<PenLine />} onClick={() => setRegistrar(k)} aria-label={`Registrar ${k.codigoKpi}`}>
+                                Registrar
+                            </Button>
+                        ))}
+                        <MenuAcciones etiqueta={`Acciones de ${k.codigoKpi}`} acciones={accionesFila(k)} />
+                    </div>
+                );
+            },
+        },
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    ], [accionesFila, puedeGestionar, actualizando, soloSgi]);
+
+    const agrupacion = useMemo(() => {
+        if (vista.agrupar === 'ninguno') return null;
+        const ordenAreas = areas.map(a => a.nombre);
+        const ordenCategorias = categorias.map(c => c.nombre);
+        const resumenGrupo = (filas: KpiFila[]) => {
+            const faltan = filas.filter(faltaCargar).length;
+            const no = filas.filter(f => f.estado === 'Activo' && f.estadoCumplimiento === 'No Cumple').length;
+            if (!faltan && !no) return null;
+            return (
+                <span className="flex gap-3">
+                    {no > 0 && <span className="text-danger-700 dark:text-danger-400">{no} no cumple{no === 1 ? '' : 'n'}</span>}
+                    {faltan > 0 && <span className="text-info-700 dark:text-info-300">{faltan} falta{faltan === 1 ? '' : 'n'} cargar</span>}
+                </span>
+            );
+        };
+        if (vista.agrupar === 'area') return { clave: (k: KpiFila) => k.area?.nombre ?? null, orden: ordenAreas, sinGrupo: 'Sin área', resumen: resumenGrupo };
+        if (vista.agrupar === 'categoria') return { clave: (k: KpiFila) => k.categoria?.nombre ?? null, orden: ordenCategorias, sinGrupo: 'Sin categoría', resumen: resumenGrupo };
+        return { clave: (k: KpiFila) => (k.okr ? `${k.okr.codigoOkr} · ${k.okr.nombre}` : null), sinGrupo: 'Sin objetivo', resumen: resumenGrupo };
+    }, [vista.agrupar, areas, categorias]);
+
+    const sinIndicadores = cargado && propios.length === 0;
+    const nombreNuevo = soloSgi ? 'Nuevo objetivo de calidad' : 'Nuevo indicador';
+    const mostrarFaltan = () => {
+        filtros.setValor(PENDIENTES, ['si']);
+        filtros.setValor('estado', []);
+    };
 
     return (
-        <div className="space-y-6">
-            <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-3">
-                <div>
-                    <h2 className="text-xl font-bold text-slate-800 dark:text-slate-100">{soloSgi ? 'Objetivos de calidad' : 'Indicadores (KPI)'}</h2>
-                    <p className="text-sm text-slate-400">{soloSgi ? 'KPI marcados como objetivo de calidad del SGI (ISO 9001), con meta, mediciones y planes de acción' : 'Gestión de KPIs asociados a OKRs'}</p>
-                </div>
-                <div className="flex items-center gap-2">
-                    <select value={filterOkrId} onChange={e => setFilterOkrId(e.target.value)} className="h-9 px-3 border border-slate-200 dark:border-slate-600 rounded-lg text-sm bg-card text-slate-700 dark:text-slate-200">
-                        <option value="">Todos los OKRs</option>
-                        {okrs.map((o: any) => <option key={o.id} value={o.id}>{o.codigoOkr} — {o.nombre}</option>)}
-                    </select>
-                    <button onClick={() => { setEditingKpi(null); setShowKpiModal(true); }} className="flex items-center gap-2 h-9 px-4 bg-primary text-white rounded-lg font-bold text-sm hover:bg-primary-hover shrink-0">
-                        <Plus className="w-4 h-4" /> {soloSgi ? 'Nuevo objetivo de calidad' : 'Nuevo KPI'}
-                    </button>
-                </div>
+        <div className="space-y-3">
+            <div className="flex flex-wrap items-center gap-2 min-h-8">
+                <p className="text-sm text-muted-foreground mr-auto">
+                    {cargado && propios.length > 0 && (
+                        <>
+                            {resumen.activos} {soloSgi ? (resumen.activos === 1 ? 'objetivo de calidad activo' : 'objetivos de calidad activos') : resumen.activos === 1 ? 'indicador activo' : 'indicadores activos'}
+                            {resumen.pendientes + resumen.desactualizados > 0 && (
+                                <> · <button type="button" className="btn-icon-inline text-info-700 dark:text-info-300 hover:underline" onClick={mostrarFaltan}>
+                                    {resumen.pendientes + resumen.desactualizados} sin cargar en su último período
+                                </button></>
+                            )}
+                            {resumen.noCumplen > 0 && (
+                                <> · <button type="button" className="btn-icon-inline text-danger-700 dark:text-danger-400 hover:underline" onClick={() => filtros.setValor('cumplimiento', ['No Cumple'])}>
+                                    {resumen.noCumplen} no {resumen.noCumplen === 1 ? 'cumple' : 'cumplen'}
+                                </button></>
+                            )}
+                        </>
+                    )}
+                </p>
+                {puedeGestionar && (
+                    <>
+                        <Button variant="secondary" size="sm" icon={<FolderTree />} onClick={() => setVerCategorias(true)}>Categorías</Button>
+                        <Button size="sm" icon={<Plus />} onClick={() => setFormulario({ kpi: null })}>{nombreNuevo}</Button>
+                    </>
+                )}
             </div>
 
-            {filteredKpis.length === 0 ? (
-                <div className="bg-card text-card-foreground border border-dashed border-slate-300 dark:border-slate-700 rounded-2xl p-12 text-center">
-                    <Activity className="w-12 h-12 mx-auto mb-4 text-slate-300 dark:text-slate-600" />
-                    <h3 className="text-lg font-bold text-slate-600 dark:text-slate-300 mb-1">{soloSgi ? 'Sin objetivos de calidad' : 'Sin KPIs'}</h3>
-                    <p className="text-sm text-slate-400">{soloSgi ? 'Creá uno o marcá un KPI existente como "Objetivo de calidad (SGI)"' : 'Creá un KPI asociado a un OKR'}</p>
-                </div>
-            ) : (
-                <div className="space-y-3">
-                    {filteredKpis.map((kpi: any) => (
-                        <div key={kpi.id} className="bg-card text-card-foreground border border-slate-200 dark:border-slate-700 rounded-xl shadow-sm hover:shadow-md transition-all group">
-                            <div className="flex flex-col md:flex-row items-start md:items-center gap-3 p-4">
-                                <div className="shrink-0">
-                                    <StatusIcon estado={kpi.estadoCumplimiento} />
-                                </div>
-                                <div className="flex-1 min-w-0">
-                                    <div className="flex items-center gap-2 flex-wrap">
-                                        <span className="text-[11px] font-semibold text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-900/30 px-1.5 py-0.5 rounded uppercase tracking-wider">{kpi.codigoKpi}</span>
-                                        <span className="text-[11px] font-bold text-slate-400 bg-slate-100 dark:bg-slate-700 px-1.5 py-0.5 rounded">{kpi.okr?.codigoOkr}</span>
-                                        {kpi.estadoCumplimiento && (
-                                            <span className={`text-[11px] font-bold px-1.5 py-0.5 rounded uppercase ${
-                                                kpi.estadoCumplimiento === 'Cumple' ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400' :
-                                                kpi.estadoCumplimiento === 'En Riesgo' ? 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400' :
-                                                'bg-rose-100 text-rose-700 dark:bg-rose-900/30 dark:text-rose-400'
-                                            }`}>{kpi.estadoCumplimiento}</span>
-                                        )}
-                                    </div>
-                                    <p className="text-sm font-bold text-slate-800 dark:text-slate-100 mt-1 truncate">{kpi.nombre}</p>
-                                    {kpi.responsableCarga && <p className="text-xs text-slate-400 mt-0.5">{kpi.responsableCarga.nombreCompleto}</p>}
-                                </div>
-                                <div className="flex items-center gap-4 shrink-0">
-                                    <div className="text-center">
-                                        <p className="text-xs text-slate-400 font-medium">Último</p>
-                                        <p className="text-lg font-bold text-slate-800 dark:text-slate-100">{kpi.ultimoValor ?? '—'}</p>
-                                    </div>
-                                    <div className="text-center">
-                                        <p className="text-xs text-slate-400 font-medium">Objetivo</p>
-                                        <p className="text-lg font-bold text-emerald-600 dark:text-emerald-400">{kpi.valorObjetivo}</p>
-                                        {kpi.ultimoValor !== null && kpi.valorObjetivo > 0 && (
-                                            <p className="text-[11px] text-slate-500 font-medium">
-                                                Avance: {Math.min(Math.round((kpi.ultimoValor / (kpi.valorMaximoEsperado || kpi.valorObjetivo)) * 100), 200)}%
-                                            </p>
-                                        )}
-                                    </div>
-                                    {kpi.unidadMedida && <span className="text-xs text-slate-400 font-medium">{kpi.unidadMedida}</span>}
-                                </div>
-                                <div className="hidden lg:block w-36 shrink-0">
-                                    {kpi.historico && kpi.historico.length > 0 ? (
-                                        <MiniChart historico={kpi.historico} objetivo={kpi.valorObjetivo} />
-                                    ) : (
-                                        <div className="text-xs text-slate-300 italic text-center">Sin datos</div>
-                                    )}
-                                </div>
-                                <div className="flex items-center gap-1 shrink-0">
-                                    {kpi.tipoRegistro === 'Dataset' ? (
-                                        <button onClick={() => handleSyncKpi(kpi.id)} disabled={syncingId === kpi.id} className="flex items-center gap-1 h-8 px-3 bg-indigo-50 dark:bg-indigo-900/20 text-indigo-600 dark:text-indigo-400 rounded-lg text-xs font-bold hover:bg-indigo-100 dark:hover:bg-indigo-900/40 transition-all border border-indigo-100 dark:border-indigo-800 disabled:opacity-50">
-                                            <Activity className={`w-3 h-3 ${syncingId === kpi.id ? 'animate-spin' : ''}`} /> {syncingId === kpi.id ? '...' : 'Sincronizar'}
-                                        </button>
-                                    ) : (
-                                        <button onClick={() => setShowMedicionModal(kpi)} className="flex items-center gap-1 h-8 px-3 bg-indigo-50 dark:bg-indigo-900/20 text-indigo-600 dark:text-indigo-400 rounded-lg text-xs font-bold hover:bg-indigo-100 dark:hover:bg-indigo-900/40 transition-all border border-indigo-100 dark:border-indigo-800">
-                                            <Send className="w-3 h-3" /> Medir
-                                        </button>
-                                    )}
-                                    <button onClick={() => { setEditingKpi(kpi); setShowKpiModal(true); }} className="p-2 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg opacity-0 group-hover:opacity-100 transition-opacity">
-                                        <Edit2 className="w-3.5 h-3.5 text-slate-400" />
-                                    </button>
-                                </div>
-                            </div>
-                        </div>
-                    ))}
-                </div>
+            {!sinIndicadores && (
+                <FilterBar
+                    busqueda={filtros.busqueda}
+                    onBusqueda={filtros.setBusqueda}
+                    placeholder="Buscar por código, nombre, área, categoría, objetivo o responsable…"
+                    filtros={definiciones}
+                    valores={filtros.valores}
+                    onCambio={(id, valores) => {
+                        filtros.setValor(id, valores);
+                        if (id === 'area') filtros.setValor('sector', []);
+                    }}
+                    onLimpiar={filtros.limpiar}
+                    extra={
+                        <label className="flex items-center gap-1.5 text-sm text-muted-foreground">
+                            Agrupar
+                            <select
+                                className="input h-8 min-h-0 w-auto py-0 pr-8 text-sm"
+                                value={vista.agrupar}
+                                onChange={e => setVista({ agrupar: e.target.value as Agrupar })}
+                                aria-label="Agrupar indicadores"
+                            >
+                                <option value="area">por área</option>
+                                <option value="categoria">por categoría</option>
+                                <option value="okr">por objetivo</option>
+                                <option value="ninguno">sin agrupar</option>
+                            </select>
+                        </label>
+                    }
+                />
             )}
 
-            {showKpiModal && <KpiFormModal kpi={editingKpi} sgiPorDefecto={soloSgi} okrs={okrs} operators={operators} datasets={datasets} onClose={() => { setShowKpiModal(false); setEditingKpi(null); }} onSave={handleSaveKpi} />}
-            {showMedicionModal && <MedicionModal kpi={showMedicionModal} onClose={() => setShowMedicionModal(null)} onSave={(data: any) => handleSaveMedicion(showMedicionModal.id, data)} />}
-        </div>
-    );
-}
+            <DataTable
+                etiqueta={soloSgi ? 'Objetivos de calidad' : 'Indicadores'}
+                datos={filtrados}
+                columnas={columnas}
+                idFila={k => k.id}
+                nombreFila={k => `${k.codigoKpi} ${k.nombre}`}
+                unidad={soloSgi ? ['objetivo de calidad', 'objetivos de calidad'] : ['indicador', 'indicadores']}
+                claveVista={clave}
+                ordenInicial={{ id: 'codigo' }}
+                agrupar={agrupacion}
+                onFila={k => setDetalle(k.id)}
+                filaActiva={detalle}
+                claseFila={k => (k.estado !== 'Activo' ? 'opacity-70' : undefined)}
+                exportar={soloSgi ? 'objetivos-de-calidad' : 'indicadores'}
+                cargando={cargando}
+                error={error}
+                onReintentar={cargar}
+                vacio={sinIndicadores ? (
+                    <EmptyState
+                        icon={<BarChart3 className="w-6 h-6" />}
+                        title={soloSgi ? 'Todavía no hay objetivos de calidad' : 'Todavía no hay indicadores'}
+                        description={soloSgi ? 'Un objetivo de calidad es un indicador marcado como del SGI (ISO 9001, 6.2).' : 'Un indicador mide algo contra una meta, período a período: a mano o desde un dataset.'}
+                        action={puedeGestionar ? <Button icon={<Plus />} onClick={() => setFormulario({ kpi: null })}>{nombreNuevo}</Button> : undefined}
+                    />
+                ) : (
+                    <EmptyState title="Ningún indicador coincide con los filtros" action={<Button variant="secondary" onClick={filtros.limpiar}>Limpiar filtros</Button>} />
+                )}
+            />
 
-function StatusIcon({ estado }: { estado: string | null }) {
-    switch (estado) {
-        case 'Cumple': return <CheckCircle2 className="w-6 h-6 text-emerald-500" />;
-        case 'En Riesgo': return <AlertTriangle className="w-6 h-6 text-amber-500" />;
-        case 'No Cumple': return <XCircle className="w-6 h-6 text-rose-500" />;
-        default: return <Activity className="w-6 h-6 text-slate-300" />;
-    }
-}
+            <KpiFormulario
+                abierto={!!formulario}
+                kpi={formulario?.kpi ?? null}
+                okrInicial={formulario?.kpi ? null : filtros.valores.okr?.length === 1 ? filtros.valores.okr[0] || null : null}
+                esSgiPorDefecto={soloSgi}
+                areas={areas}
+                categorias={categorias}
+                personas={personas}
+                onCerrar={() => setFormulario(null)}
+                onGuardado={k => {
+                    setFormulario(null);
+                    showToast(formulario?.kpi ? `Indicador ${k.codigoKpi} guardado` : `Indicador ${k.codigoKpi} creado`);
+                    ponerFila(k);
+                }}
+                onGestionarCategorias={() => setVerCategorias(true)}
+            />
 
-function MiniChart({ historico, objetivo }: { historico: any[]; objetivo: number }) {
-    const sorted = [...historico].sort((a, b) => new Date(a.fechaMedicion).getTime() - new Date(b.fechaMedicion).getTime());
-    const option = {
-        grid: { top: 4, right: 4, bottom: 4, left: 4 },
-        xAxis: { type: 'category' as const, show: false, data: sorted.map((_, i) => i) },
-        yAxis: { type: 'value' as const, show: false },
-        series: [
-            { type: 'line', data: sorted.map(h => h.valorObtenido), smooth: true, symbol: 'none', lineStyle: { width: 2, color: '#2f74da' }, areaStyle: { color: { type: 'linear' as const, x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: 'rgba(99,102,241,0.2)' }, { offset: 1, color: 'rgba(99,102,241,0.01)' }] } } },
-            { type: 'line', data: sorted.map(() => objetivo), symbol: 'none', lineStyle: { width: 1, type: 'dashed' as const, color: '#10b981' } },
-        ],
-        tooltip: { show: false },
-    };
-    return <ReactECharts option={option} style={{ height: 40 }} opts={{ renderer: 'svg' }} />;
-}
+            <RegistrarValor
+                kpi={registrar}
+                usuario={user?.nombreCompleto ?? null}
+                personas={personas}
+                onCerrar={() => setRegistrar(null)}
+                onRegistrado={(fila, mensaje) => {
+                    setRegistrar(null);
+                    ponerFila(fila);
+                    showToast(mensaje);
+                }}
+            />
 
-function KpiFormModal({ kpi, sgiPorDefecto = false, okrs, operators, datasets, onClose, onSave }: any) {
-    const [form, setForm] = useState({
-        okrId: kpi?.okrId || '',
-        nombre: kpi?.nombre || '',
-        descripcion: kpi?.descripcion || '',
-        formulaCalculo: kpi?.formulaCalculo || '',
-        unidadMedida: kpi?.unidadMedida || '',
-        valorObjetivo: kpi?.valorObjetivo ?? '',
-        valorMinimoAceptable: kpi?.valorMinimoAceptable ?? '',
-        valorMaximoEsperado: kpi?.valorMaximoEsperado ?? '',
-        frecuenciaMedicion: kpi?.frecuenciaMedicion || '',
-        responsableCargaId: kpi?.responsableCargaId || '',
-        fuenteDatos: kpi?.fuenteDatos || '',
-        estado: kpi?.estado || 'Activo',
-        esSgi: kpi ? !!kpi.esSgi : sgiPorDefecto,
-        tipoRegistro: kpi?.tipoRegistro || 'Manual',
-        datasetId: kpi?.datasetId || '',
-        campoValor: kpi?.campoValor || '',
-        funcionAgregacion: kpi?.funcionAgregacion || '',
-    });
-    const [saving, setSaving] = useState(false);
+            <DetalleIndicador
+                kpiId={detalle}
+                version={version}
+                puedeGestionar={puedeGestionar}
+                onCerrar={() => setDetalle(null)}
+                onRegistrar={k => setRegistrar(k)}
+                onActualizar={actualizar}
+                onEditar={k => setFormulario({ kpi: k })}
+                onIrAPlanes={onIrAPlanes ? () => { setDetalle(null); onIrAPlanes(); } : undefined}
+            />
 
-    const handleSubmit = async (e: React.FormEvent) => {
-        e.preventDefault();
-        setSaving(true);
-        await onSave({ ...form, responsableCargaId: form.responsableCargaId || null, datasetId: form.datasetId || null });
-        setSaving(false);
-    };
+            <CategoriasKpi
+                abierto={verCategorias}
+                onCerrar={() => setVerCategorias(false)}
+                onCambio={lista => {
+                    setCategorias(lista);
+                    cargar();
+                }}
+            />
 
-    return (
-        <div className="fixed inset-0 bg-slate-950/50 z-[200] flex items-start justify-center pt-[5vh] overflow-y-auto">
-            <div className="bg-card text-card-foreground rounded-2xl shadow-2xl w-full max-w-2xl mx-4 border border-slate-200 dark:border-slate-700 animate-in fade-in zoom-in-95 duration-200 mb-8">
-                <div className="flex items-center justify-between p-5 border-b border-slate-200 dark:border-slate-700">
-                    <h2 className="text-lg font-bold text-slate-800 dark:text-slate-100">{kpi ? 'Editar KPI' : 'Nuevo KPI'}</h2>
-                    <button onClick={onClose} className="p-2 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-xl"><X className="w-5 h-5 text-slate-400" /></button>
-                </div>
-                <form onSubmit={handleSubmit} className="p-5 space-y-4">
-                    {!kpi && (
-                        <div>
-                            <label className="block mb-1 text-[13px] font-medium text-slate-700 dark:text-slate-200">OKR Asociado *</label>
-                            <select value={form.okrId} onChange={e => setForm(p => ({ ...p, okrId: e.target.value }))} required className="w-full h-10 px-3 border border-slate-200 dark:border-slate-600 rounded-lg text-sm bg-card text-slate-800 dark:text-slate-100 outline-none">
-                                <option value="">Seleccionar OKR...</option>
-                                {okrs.map((o: any) => <option key={o.id} value={o.id}>{o.codigoOkr} — {o.nombre}</option>)}
-                            </select>
-                        </div>
-                    )}
-                    <div>
-                        <label className="block mb-1 text-[13px] font-medium text-slate-700 dark:text-slate-200">Nombre *</label>
-                        <input value={form.nombre} onChange={e => setForm(p => ({ ...p, nombre: e.target.value }))} required className="w-full h-10 px-3 border border-slate-200 dark:border-slate-600 rounded-lg text-sm bg-card text-slate-800 dark:text-slate-100 outline-none" placeholder="Ej: Índice de satisfacción del cliente" />
-                    </div>
-                    <div className="grid grid-cols-3 gap-4">
-                        <div>
-                            <label className="block mb-1 text-[13px] font-medium text-slate-700 dark:text-slate-200">Valor Objetivo *</label>
-                            <input type="number" step="any" value={form.valorObjetivo} onChange={e => setForm(p => ({ ...p, valorObjetivo: e.target.value }))} required className="w-full h-10 px-3 border border-slate-200 dark:border-slate-600 rounded-lg text-sm bg-card text-slate-800 dark:text-slate-100 outline-none" />
-                        </div>
-                        <div>
-                            <label className="block mb-1 text-[13px] font-medium text-slate-700 dark:text-slate-200">Mín. Aceptable</label>
-                            <input type="number" step="any" value={form.valorMinimoAceptable} onChange={e => setForm(p => ({ ...p, valorMinimoAceptable: e.target.value }))} className="w-full h-10 px-3 border border-slate-200 dark:border-slate-600 rounded-lg text-sm bg-card text-slate-800 dark:text-slate-100 outline-none" />
-                        </div>
-                        <div>
-                            <label className="block mb-1 text-[13px] font-medium text-slate-700 dark:text-slate-200">Máx. Esperado</label>
-                            <input type="number" step="any" value={form.valorMaximoEsperado} onChange={e => setForm(p => ({ ...p, valorMaximoEsperado: e.target.value }))} className="w-full h-10 px-3 border border-slate-200 dark:border-slate-600 rounded-lg text-sm bg-card text-slate-800 dark:text-slate-100 outline-none" />
-                        </div>
-                    </div>
-                    <div className="grid grid-cols-2 gap-4">
-                        <div>
-                            <label className="block mb-1 text-[13px] font-medium text-slate-700 dark:text-slate-200">Unidad de Medida</label>
-                            <input value={form.unidadMedida} onChange={e => setForm(p => ({ ...p, unidadMedida: e.target.value }))} className="w-full h-10 px-3 border border-slate-200 dark:border-slate-600 rounded-lg text-sm bg-card text-slate-800 dark:text-slate-100 outline-none" placeholder="Ej: %, puntos, horas" />
-                        </div>
-                        <div>
-                            <label className="block mb-1 text-[13px] font-medium text-slate-700 dark:text-slate-200">Frecuencia Medición</label>
-                            <select value={form.frecuenciaMedicion} onChange={e => setForm(p => ({ ...p, frecuenciaMedicion: e.target.value }))} className="w-full h-10 px-3 border border-slate-200 dark:border-slate-600 rounded-lg text-sm bg-card text-slate-800 dark:text-slate-100 outline-none">
-                                <option value="">Seleccionar...</option>
-                                <option value="Diario">Diario</option>
-                                <option value="Semanal">Semanal</option>
-                                <option value="Mensual">Mensual</option>
-                                <option value="Trimestral">Trimestral</option>
-                                <option value="Semestral">Semestral</option>
-                                <option value="Anual">Anual</option>
-                            </select>
-                        </div>
-                    </div>
-                    <div className="grid grid-cols-2 gap-4">
-                        <div>
-                            <label className="block mb-1 text-[13px] font-medium text-slate-700 dark:text-slate-200">Responsable Carga</label>
-                            <PersonaSelect aria-label="Responsable de carga" personas={operators} value={form.responsableCargaId} onChange={id => setForm(p => ({ ...p, responsableCargaId: id }))} placeholder="Seleccionar..." />
-                        </div>
-                        <div>
-                            <label className="block mb-1 text-[13px] font-medium text-slate-700 dark:text-slate-200">Fuente de Datos</label>
-                            <input value={form.fuenteDatos} onChange={e => setForm(p => ({ ...p, fuenteDatos: e.target.value }))} className="w-full h-10 px-3 border border-slate-200 dark:border-slate-600 rounded-lg text-sm bg-card text-slate-800 dark:text-slate-100 outline-none" placeholder="Ej: Sistema ERP, encuestas" />
-                        </div>
-                    </div>
-                    <label className="flex items-start gap-3 cursor-pointer">
-                        <input type="checkbox" className="mt-1 w-4 h-4" checked={form.esSgi} onChange={e => setForm(p => ({ ...p, esSgi: e.target.checked }))} />
-                        <span>
-                            <span className="block text-[13px] font-medium text-slate-700 dark:text-slate-200">Objetivo de calidad (SGI)</span>
-                            <span className="block text-xs text-slate-500 dark:text-slate-400">Aparece en "Objetivos de calidad" (ISO 9001).</span>
-                        </span>
-                    </label>
-                    <div>
-                        <label className="block mb-1 text-[13px] font-medium text-slate-700 dark:text-slate-200">Fórmula de Cálculo</label>
-                        <input value={form.formulaCalculo} onChange={e => setForm(p => ({ ...p, formulaCalculo: e.target.value }))} className="w-full h-10 px-3 border border-slate-200 dark:border-slate-600 rounded-lg text-sm bg-card text-slate-800 dark:text-slate-100 outline-none" placeholder="Ej: (Clientes satisfechos / Total encuestas) x 100" />
-                    </div>
-                    <div className="grid grid-cols-2 gap-4">
-                        <div>
-                            <label className="block mb-1 text-[13px] font-medium text-slate-700 dark:text-slate-200">Tipo de Registro</label>
-                            <select value={form.tipoRegistro} onChange={e => setForm(p => ({ ...p, tipoRegistro: e.target.value, datasetId: e.target.value === 'Manual' ? '' : p.datasetId }))} className="w-full h-10 px-3 border border-slate-200 dark:border-slate-600 rounded-lg text-sm bg-card text-slate-800 dark:text-slate-100 outline-none">
-                                <option value="Manual">Manual</option>
-                                <option value="Dataset">Dataset (Automático)</option>
-                            </select>
-                        </div>
-                    </div>
-                    {form.tipoRegistro === 'Dataset' && (
-                        <div className="bg-muted/50 text-muted-foreground p-4 rounded-xl space-y-4 border border-slate-200 dark:border-slate-700">
-                            <div>
-                                <label className="block mb-1 text-[13px] font-medium text-slate-700 dark:text-slate-200">Dataset Origen *</label>
-                                <select value={form.datasetId} onChange={e => setForm(p => ({ ...p, datasetId: e.target.value }))} required className="w-full h-10 px-3 border border-slate-200 dark:border-slate-600 rounded-lg text-sm bg-card text-slate-800 dark:text-slate-100 outline-none">
-                                    <option value="">Seleccionar Dataset...</option>
-                                    {datasets.map((d: any) => <option key={d.id} value={d.id}>{d.codigoDataset} — {d.nombre}</option>)}
-                                </select>
-                            </div>
-                            <div className="grid grid-cols-2 gap-4">
-                                <div>
-                                    <label className="block mb-1 text-[13px] font-medium text-slate-700 dark:text-slate-200">Campo Valor *</label>
-                                    <input value={form.campoValor} onChange={e => setForm(p => ({ ...p, campoValor: e.target.value }))} required className="w-full h-10 px-3 border border-slate-200 dark:border-slate-600 rounded-lg text-sm bg-card text-slate-800 dark:text-slate-100 outline-none" placeholder="Ej: cantidad_ventas" />
-                                </div>
-                                <div>
-                                    <label className="block mb-1 text-[13px] font-medium text-slate-700 dark:text-slate-200">Agregación (Opcional)</label>
-                                    <select value={form.funcionAgregacion} onChange={e => setForm(p => ({ ...p, funcionAgregacion: e.target.value }))} className="w-full h-10 px-3 border border-slate-200 dark:border-slate-600 rounded-lg text-sm bg-card text-slate-800 dark:text-slate-100 outline-none">
-                                        <option value="">Ninguna (Primer valor)</option>
-                                        <option value="SUM">Suma (SUM)</option>
-                                        <option value="AVG">Promedio (AVG)</option>
-                                        <option value="COUNT">Conteo (COUNT)</option>
-                                        <option value="MIN">Mínimo (MIN)</option>
-                                        <option value="MAX">Máximo (MAX)</option>
-                                    </select>
-                                </div>
-                            </div>
-                        </div>
-                    )}
-                    <div className="flex justify-end gap-3 pt-2">
-                        <button type="button" onClick={onClose} className="h-10 px-5 border border-slate-200 dark:border-slate-600 rounded-lg text-sm font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700">Cancelar</button>
-                        <button type="submit" disabled={saving || !form.nombre || !form.valorObjetivo || (!kpi && !form.okrId) || (form.tipoRegistro === 'Dataset' && (!form.datasetId || !form.campoValor))} className="h-10 px-6 bg-primary text-white rounded-lg text-sm font-bold hover:bg-primary-hover disabled:opacity-50">
-                            {saving ? 'Guardando...' : kpi ? 'Actualizar' : 'Crear KPI'}
-                        </button>
-                    </div>
-                </form>
-            </div>
-        </div>
-    );
-}
-
-function MedicionModal({ kpi, onClose, onSave }: { kpi: any; onClose: () => void; onSave: (data: any) => void }) {
-    const [valor, setValor] = useState('');
-    const [comentario, setComentario] = useState('');
-    const [fecha, setFecha] = useState(new Date().toISOString().split('T')[0]);
-    const [saving, setSaving] = useState(false);
-
-    // Preview calculation
-    const valorNum = parseFloat(valor);
-    let previewEstado = '';
-    if (!isNaN(valorNum) && kpi.valorObjetivo) {
-        if (valorNum >= kpi.valorObjetivo) previewEstado = 'Cumple';
-        else if (valorNum >= kpi.valorObjetivo * 0.9) previewEstado = 'En Riesgo';
-        else previewEstado = 'No Cumple';
-    }
-
-    const handleSubmit = async (e: React.FormEvent) => {
-        e.preventDefault();
-        setSaving(true);
-        await onSave({ valorObtenido: valor, comentario, fechaMedicion: fecha });
-        setSaving(false);
-    };
-
-    return (
-        <div className="fixed inset-0 bg-slate-950/50 z-[200] flex items-center justify-center">
-            <div className="bg-card text-card-foreground rounded-2xl shadow-2xl w-full max-w-md mx-4 border border-slate-200 dark:border-slate-700 animate-in fade-in zoom-in-95 duration-200">
-                <div className="flex items-center justify-between p-5 border-b border-slate-200 dark:border-slate-700">
-                    <div>
-                        <h2 className="text-lg font-bold text-slate-800 dark:text-slate-100">Registrar Medición</h2>
-                        <p className="text-xs text-slate-400 mt-0.5">{kpi.codigoKpi} — {kpi.nombre}</p>
-                    </div>
-                    <button onClick={onClose} className="p-2 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-xl"><X className="w-5 h-5 text-slate-400" /></button>
-                </div>
-                <form onSubmit={handleSubmit} className="p-5 space-y-4">
-                    <div className="bg-background text-foreground rounded-xl p-3 flex items-center justify-between text-sm">
-                        <span className="text-slate-500 font-medium">Objetivo:</span>
-                        <span className="font-bold text-emerald-600 dark:text-emerald-400">{kpi.valorObjetivo} {kpi.unidadMedida || ''}</span>
-                    </div>
-                    <div>
-                        <label className="block mb-1 text-[13px] font-medium text-slate-700 dark:text-slate-200">Fecha Medición</label>
-                        <input type="date" value={fecha} onChange={e => setFecha(e.target.value)} className="w-full h-10 px-3 border border-slate-200 dark:border-slate-600 rounded-lg text-sm bg-card text-slate-800 dark:text-slate-100 outline-none" />
-                    </div>
-                    <div>
-                        <label className="block mb-1 text-[13px] font-medium text-slate-700 dark:text-slate-200">Valor Obtenido *</label>
-                        <input type="number" step="any" value={valor} onChange={e => setValor(e.target.value)} required className="w-full h-12 px-3 border border-slate-200 dark:border-slate-600 rounded-lg text-lg font-bold bg-card text-slate-800 dark:text-slate-100 outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500" placeholder="0" autoFocus />
-                    </div>
-                    {previewEstado && (
-                        <div className={`rounded-xl p-3 flex items-center justify-center gap-2 text-sm font-bold ${
-                            previewEstado === 'Cumple' ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400' :
-                            previewEstado === 'En Riesgo' ? 'bg-amber-50 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400' :
-                            'bg-rose-50 text-rose-700 dark:bg-rose-900/30 dark:text-rose-400'
-                        }`}>
-                            <SemaforoIcon estado={previewEstado} size="sm" />
-                            {previewEstado}
-                            <span className="font-normal ml-1">({Math.round((valorNum / kpi.valorObjetivo) * 100)}%)</span>
-                        </div>
-                    )}
-                    <div>
-                        <label className="block mb-1 text-[13px] font-medium text-slate-700 dark:text-slate-200">Comentario</label>
-                        <textarea value={comentario} onChange={e => setComentario(e.target.value)} rows={2} className="w-full px-3 py-2 border border-slate-200 dark:border-slate-600 rounded-lg text-sm bg-card text-slate-800 dark:text-slate-100 outline-none resize-none" />
-                    </div>
-                    <div className="flex justify-end gap-3 pt-2">
-                        <button type="button" onClick={onClose} className="h-10 px-5 border border-slate-200 dark:border-slate-600 rounded-lg text-sm font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700">Cancelar</button>
-                        <button type="submit" disabled={saving || !valor} className="h-10 px-6 bg-indigo-600 text-white rounded-lg text-sm font-bold hover:bg-indigo-700 disabled:opacity-50">
-                            {saving ? 'Registrando...' : 'Registrar Medición'}
-                        </button>
-                    </div>
-                </form>
-            </div>
+            <BajaElemento
+                elemento={baja}
+                onCancelar={() => setBaja(null)}
+                onHecho={mensaje => {
+                    setBaja(null);
+                    setDetalle(null);
+                    showToast(mensaje);
+                    cargar();
+                }}
+            />
         </div>
     );
 }

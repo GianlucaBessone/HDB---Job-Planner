@@ -85,14 +85,14 @@ export default function OkrEliminados({ version, onRestaurado }: { version: numb
     const columnasKpi: ColumnaTabla<KpiEliminado>[] = [
         { id: 'codigo', encabezado: 'Código', ancho: 96, valor: k => k.codigoKpi, celda: k => <span className="font-mono text-xs text-muted-foreground">{k.codigoKpi}</span> },
         { id: 'indicador', encabezado: 'Indicador', valor: k => k.nombre, celda: k => <span className="font-medium">{k.nombre}</span> },
-        { id: 'okr', encabezado: 'Objetivo', valor: k => `${k.okr.codigoOkr} ${k.okr.nombre}` },
+        { id: 'okr', encabezado: 'Objetivo', valor: k => (k.okr ? `${k.okr.codigoOkr} ${k.okr.nombre}` : 'Sin objetivo') },
         { id: 'registros', encabezado: 'Registros', alinear: 'fin', valor: k => k.registros },
         ...baja<KpiEliminado>(),
         {
             id: 'acciones', encabezado: 'Acciones', ordenable: false, exportable: false, ocultable: false, alinear: 'fin', fija: 'fin',
             celda: k => (
                 <Button size="sm" variant="secondary" icon={<ArchiveRestore />} isLoading={restaurando === k.id}
-                    onClick={() => restaurar('kpi', k.id, k.codigoKpi, `Vuelve al objetivo ${k.okr.codigoOkr} con sus ${k.registros} ${k.registros === 1 ? 'registro' : 'registros'}.`)}>
+                    onClick={() => restaurar('kpi', k.id, k.codigoKpi, `Vuelve${k.okr ? ` al objetivo ${k.okr.codigoOkr}` : ' a Indicadores'} ${k.registros === 0 ? '' : k.registros === 1 ? ' con su registro' : ` con sus ${k.registros} registros`}.`)}>
                     Restaurar
                 </Button>
             ),

@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { exigirAcceso } from '@/lib/permisosServer';
 import { logAudit } from '@/lib/audit';
+import { textoUsos } from '@/lib/okr/objetivos';
 import { areaEdicionEsquema, mensajeZod } from '@/lib/okr/esquemas';
 
 export const dynamic = 'force-dynamic';
@@ -56,12 +57,14 @@ export async function DELETE(req: NextRequest, { params: paramsPromise }: Params
     try {
         const area = await prisma.areaOrganizacional.findUnique({
             where: { id: params.id },
-            include: { _count: { select: { okrsArea: true, okrsSector: true, sectores: true } } },
+            include: { _count: { select: { okrsArea: true, okrsSector: true, kpisArea: true, kpisSector: true, sectores: true } } },
         });
         if (!area) return NextResponse.json({ error: 'Área no encontrada' }, { status: 404 });
+        // Cuenta también los dados de baja: borrarla les quitaría el área.
         const usos = area._count.okrsArea + area._count.okrsSector;
+        const usosKpi = area._count.kpisArea + area._count.kpisSector;
         if (area._count.sectores > 0) return NextResponse.json({ error: 'Tiene sectores: borralos o desactivá el área' }, { status: 409 });
-        if (usos > 0) return NextResponse.json({ error: `La usan ${usos === 1 ? 'un objetivo' : `${usos} objetivos`}: desactivala en vez de borrarla` }, { status: 409 });
+        if (usos + usosKpi > 0) return NextResponse.json({ error: `La ${usos + usosKpi === 1 ? 'usa' : 'usan'} ${textoUsos(usos, usosKpi)}: desactivala en vez de borrarla` }, { status: 409 });
 
         const { _count, ...datos } = area;
         await prisma.areaOrganizacional.delete({ where: { id: params.id } });

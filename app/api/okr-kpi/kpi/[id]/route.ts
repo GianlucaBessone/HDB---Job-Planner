@@ -1,106 +1,65 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { INCLUIR_RESPONSABLE, comoPlanKpi } from '@/lib/acciones';
 import { exigirAcceso } from '@/lib/permisosServer';
-import { CAMPOS_DATASET_VINCULADO } from '@/lib/datos/datasetCampos';
 import { logAudit } from '@/lib/audit';
-import { recalcularAvanceOkr } from '@/lib/okrKpiEngine';
-import { bajaEsquema, mensajeZod } from '@/lib/okr/esquemas';
+import { recalcularAvanceOkr, recalcularKpi } from '@/lib/okrKpiEngine';
+import { bajaEsquema, kpiEdicionEsquema, mensajeZod, validarKpiCombinado } from '@/lib/okr/esquemas';
+import { datosDeKpi, entradaDeKpi } from '@/lib/okr/kpiDatos';
+import { CAMPOS_AUDITORIA_KPI, WHERE_KPI_VISIBLE, detalleKpi, filaKpi } from '@/lib/okr/kpiServidor';
 import { bajaKpi, respuestaDeError } from '@/lib/okr/servidor';
 
 export const dynamic = 'force-dynamic';
 
-export async function GET(req: NextRequest, { params: paramsPromise }: { params: Promise<{ id: string }> }) {
-  const params = await paramsPromise;
+type Params = { params: Promise<{ id: string }> };
+
+/** Detalle: la fila del indicador, todos sus registros (con los reemplazados) y sus planes de acción. */
+export async function GET(req: NextRequest, { params: paramsPromise }: Params) {
+    const params = await paramsPromise;
     const auth = await exigirAcceso(req, ['okr.ver', 'okr.gestionar']);
     if (auth instanceof NextResponse) return auth;
 
     try {
-        const kpi = await prisma.kpi.findFirst({
-            where: { id: params.id, eliminadoEn: null },
-            include: {
-                okr: { select: { id: true, codigoOkr: true, nombre: true } },
-                responsableCarga: { select: { id: true, nombreCompleto: true } },
-                dataset: { select: CAMPOS_DATASET_VINCULADO },
-                historico: {
-                    orderBy: { fechaMedicion: 'desc' },
-                },
-                planesAccion: {
-                    include: INCLUIR_RESPONSABLE,
-                    orderBy: { createdAt: 'desc' },
-                },
-            },
-        });
-
-        if (!kpi) {
-            return NextResponse.json({ error: 'KPI no encontrado' }, { status: 404 });
-        }
-
-        // Planes de acción = tareas con KPI (P31): mismo formato que antes
-        return NextResponse.json({ ...kpi, planesAccion: kpi.planesAccion.map(comoPlanKpi) });
+        const detalle = await detalleKpi(params.id);
+        if (!detalle) return NextResponse.json({ error: 'Indicador no encontrado' }, { status: 404 });
+        return NextResponse.json(detalle, { headers: { 'Cache-Control': 'private, no-store' } });
     } catch (error) {
         console.error('Error fetching KPI:', error);
-        return NextResponse.json({ error: 'Error del servidor' }, { status: 500 });
+        return NextResponse.json({ error: 'No se pudo leer el indicador' }, { status: 500 });
     }
 }
 
-export async function PUT(req: NextRequest, { params: paramsPromise }: { params: Promise<{ id: string }> }) {
-  const params = await paramsPromise;
+/** Edición: lo que llega se combina con lo guardado y se valida completo. Recalcula el cumplimiento con la meta nueva. */
+export async function PUT(req: NextRequest, { params: paramsPromise }: Params) {
+    const params = await paramsPromise;
     const auth = await exigirAcceso(req, ['okr.gestionar']);
     if (auth instanceof NextResponse) return auth;
 
     try {
-        const body = await req.json();
+        const cambios = kpiEdicionEsquema.safeParse(await req.json().catch(() => null));
+        if (!cambios.success) return NextResponse.json(mensajeZod(cambios.error), { status: 400 });
 
-        const existing = await prisma.kpi.findFirst({ where: { id: params.id, eliminadoEn: null } });
-        if (!existing) {
-            return NextResponse.json({ error: 'KPI no encontrado' }, { status: 404 });
-        }
+        const existing = await prisma.kpi.findFirst({ where: { id: params.id, ...WHERE_KPI_VISIBLE }, select: CAMPOS_AUDITORIA_KPI });
+        if (!existing) return NextResponse.json({ error: 'Indicador no encontrado' }, { status: 404 });
+
+        const combinado = validarKpiCombinado(entradaDeKpi(existing), cambios.data);
+        if (!combinado.success) return NextResponse.json(mensajeZod(combinado.error), { status: 400 });
+        const r = await datosDeKpi(combinado.data, existing);
+        if (r.error || !r.datos) return NextResponse.json({ error: r.error }, { status: 400 });
 
         const kpi = await prisma.kpi.update({
             where: { id: params.id },
-            data: {
-                nombre: body.nombre ?? existing.nombre,
-                descripcion: body.descripcion !== undefined ? body.descripcion : existing.descripcion,
-                formulaCalculo: body.formulaCalculo !== undefined ? body.formulaCalculo : existing.formulaCalculo,
-                unidadMedida: body.unidadMedida !== undefined ? body.unidadMedida : existing.unidadMedida,
-                valorObjetivo: body.valorObjetivo !== undefined ? parseFloat(body.valorObjetivo) : existing.valorObjetivo,
-                valorMinimoAceptable: body.valorMinimoAceptable !== undefined ? (body.valorMinimoAceptable != null ? parseFloat(body.valorMinimoAceptable) : null) : existing.valorMinimoAceptable,
-                valorMaximoEsperado: body.valorMaximoEsperado !== undefined ? (body.valorMaximoEsperado != null ? parseFloat(body.valorMaximoEsperado) : null) : existing.valorMaximoEsperado,
-                frecuenciaMedicion: body.frecuenciaMedicion !== undefined ? body.frecuenciaMedicion : existing.frecuenciaMedicion,
-                responsableCargaId: body.responsableCargaId !== undefined ? (body.responsableCargaId === "" ? null : body.responsableCargaId) : existing.responsableCargaId,
-                fuenteDatos: body.fuenteDatos !== undefined ? (body.fuenteDatos === "" ? null : body.fuenteDatos) : existing.fuenteDatos,
-                estado: body.estado ?? existing.estado,
-                esSgi: typeof body.esSgi === 'boolean' ? body.esSgi : existing.esSgi,
-                tipoRegistro: body.tipoRegistro !== undefined ? body.tipoRegistro : existing.tipoRegistro,
-                datasetId: body.datasetId !== undefined ? (body.datasetId === "" ? null : body.datasetId) : existing.datasetId,
-                campoValor: body.campoValor !== undefined ? body.campoValor : existing.campoValor,
-                funcionAgregacion: body.funcionAgregacion !== undefined ? body.funcionAgregacion : existing.funcionAgregacion,
-                usuarioModificacionId: auth.userId,
-            },
-            include: {
-                okr: { select: { id: true, codigoOkr: true, nombre: true } },
-                responsableCarga: { select: { id: true, nombreCompleto: true } },
-                dataset: { select: CAMPOS_DATASET_VINCULADO },
-            },
+            data: { ...r.datos, usuarioModificacionId: auth.userId },
+            select: CAMPOS_AUDITORIA_KPI,
         });
+        await recalcularKpi(kpi.id);
+        if (existing.okrId && existing.okrId !== kpi.okrId) await recalcularAvanceOkr(existing.okrId);
 
-        // Recalculate OKR advance (valor objetivo may have changed)
-        await recalcularAvanceOkr(existing.okrId);
+        await logAudit({ userId: auth.userId, userName: auth.nombre, action: 'UPDATE', entity: 'KPI', entityId: kpi.id, oldValue: existing, newValue: kpi });
 
-        await logAudit({
-            userId: auth.userId,
-            action: 'UPDATE',
-            entity: 'KPI',
-            entityId: kpi.id,
-            oldValue: existing,
-            newValue: kpi,
-        });
-
-        return NextResponse.json(kpi);
+        return NextResponse.json(await filaKpi(kpi.id));
     } catch (error) {
         console.error('Error updating KPI:', error);
-        return NextResponse.json({ error: 'Error del servidor al actualizar KPI' }, { status: 500 });
+        return NextResponse.json({ error: 'No se pudo guardar el indicador' }, { status: 500 });
     }
 }
 

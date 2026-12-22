@@ -1,6 +1,7 @@
-/** Filas que devuelve la API de objetivos (`GET /api/okr-kpi/okr`) y de áreas (`GET /api/okr-kpi/areas`). */
+/** Filas que devuelven las API de objetivos, indicadores, registros, áreas y categorías (`/api/okr-kpi/…`). */
 import type { EstadoCumplimientoOkr, MotivoAtencion, TipoOkr } from './objetivos';
-import type { Periodo } from './periodos';
+import type { EstadoCumplimientoKpi, Sentido, TipoValor } from './indicadores';
+import type { Frecuencia, Periodo } from './periodos';
 
 export interface Persona {
     id: string;
@@ -12,26 +13,84 @@ export interface Referencia {
     nombre: string;
 }
 
-export interface KpiDeOkr {
+/** Fila de un indicador (`GET /api/okr-kpi/kpi` y los indicadores de cada objetivo). */
+export interface KpiFila {
     id: string;
     codigoKpi: string;
     nombre: string;
+    descripcion: string | null;
     estado: string;
-    estadoCumplimiento: string | null;
-    ultimoValor: number | null;
-    valorObjetivo: number;
-    unidadMedida: string | null;
-    tipoRegistro: string;
-    frecuenciaMedicion: string | null;
+    esSgi: boolean;
+    okr: { id: string; codigoOkr: string; nombre: string; estado: string } | null;
+    area: Referencia | null;
+    sector: Referencia | null;
+    categoria: Referencia | null;
     responsableCarga: Persona | null;
-    /** ISO del registro más reciente. */
-    ultimoRegistro: string | null;
-    /** El último período cerrado sin registrar. */
+    sentido: Sentido;
+    tipoValor: TipoValor;
+    unidadMedida: string | null;
+    valorObjetivo: number;
+    valorMinimoAceptable: number | null;
+    valorMaximoEsperado: number | null;
+    frecuencia: Frecuencia;
+    tipoRegistro: string;
+    automatico: boolean;
+    permiteCargaManual: boolean;
+    dataset: { id: string; codigoDataset: string; nombre: string } | null;
+    campoValor: string | null;
+    funcionAgregacion: string | null;
+    formulaCalculo: string | null;
+    fuenteDatos: string | null;
+    /** Valor vigente del período más reciente registrado, y su cumplimiento con la meta actual. */
+    ultimoValor: number | null;
+    estadoCumplimiento: EstadoCumplimientoKpi | null;
+    porcentaje: number | null;
+    ultimoPeriodo: Periodo | null;
+    /** Cuándo y quién cargó el registro vigente más reciente (para un automático, su última actualización). */
+    ultimoRegistro: { fecha: string; por: string | null; origen: string } | null;
+    /** Valores vigentes de los últimos períodos registrados, del más viejo al más reciente (hasta 12). */
+    tendencia: { clave: string; etiqueta: string; valor: number }[];
+    /** Manual: el último período cerrado sin registrar, y cuántos faltan de los últimos 12. */
     pendiente: Periodo | null;
+    faltantes: number;
+    /** Automático: el último período cerrado sin actualizar. */
+    desactualizado: Periodo | null;
     registros: number;
     planesAbiertos: number;
     planesVencidos: number;
+    fechaCreacion: string;
     eliminadoEn: string | null;
+}
+
+/** @deprecated Desde la fase 6 los indicadores de un objetivo son `KpiFila`. */
+export type KpiDeOkr = KpiFila;
+
+/** Un registro (`KpiHistorico`) en el detalle de un indicador o en "Registros". */
+export interface RegistroFila {
+    id: string;
+    kpiId: string;
+    periodo: string;
+    etiquetaPeriodo: string;
+    valor: number;
+    estadoCumplimiento: EstadoCumplimientoKpi;
+    comentario: string | null;
+    origen: string;
+    estado: 'vigente' | 'reemplazado';
+    usuario: string | null;
+    /** Cuándo se cargó. */
+    fecha: string;
+    /** El registro que lo reemplazó (quién y cuándo corrigió el valor). */
+    reemplazadoPor: { id: string; valor: number; usuario: string | null; fecha: string } | null;
+    ejecucionId: string | null;
+}
+
+export interface CategoriaFila {
+    id: string;
+    nombre: string;
+    orden: number;
+    activa: boolean;
+    /** Indicadores que la usan. */
+    usos: number;
 }
 
 export interface OkrFila {
@@ -54,7 +113,7 @@ export interface OkrFila {
     /** KPI activos con datos y KPI activos. */
     conDatos: number;
     totalKpis: number;
-    kpis: KpiDeOkr[];
+    kpis: KpiFila[];
     planesAbiertos: number;
     planesVencidos: number;
     motivos: MotivoAtencion[];
@@ -71,6 +130,8 @@ export interface AreaFila {
     activa: boolean;
     /** Objetivos que la usan (como área o como sector). */
     usos: number;
+    /** Indicadores que la usan. */
+    usosKpi: number;
     sectores: AreaFila[];
 }
 
@@ -85,4 +146,29 @@ export interface ImpactoBaja {
     kpis?: { id: string; codigoKpi: string; nombre: string; registros: number }[];
     /** Solo de un indicador: su objetivo, si está dado de baja (no se puede restaurar sin él). */
     okrEliminado?: string | null;
+}
+
+/** Un plan de acción de un indicador (tarea con `kpiId`), como lo devuelve el detalle. */
+export interface PlanKpi {
+    id: string;
+    descripcion: string;
+    causa: string | null;
+    accionCorrectiva: string | null;
+    responsable: Persona | null;
+    fechaCompromiso: string | null;
+    fechaCierre: string | null;
+    estado: string;
+    createdAt: string;
+}
+
+/** `GET /api/okr-kpi/kpi/:id`. */
+export interface DetalleKpi {
+    kpi: KpiFila;
+    registros: RegistroFila[];
+    planes: PlanKpi[];
+}
+
+/** Un registro en "Registros" (`GET /api/okr-kpi/registros`), con su indicador. */
+export interface RegistroConKpi extends RegistroFila {
+    kpi: { id: string; codigoKpi: string; nombre: string; tipoValor: string; unidadMedida: string | null; okr: string | null; area: string | null };
 }
