@@ -1,16 +1,19 @@
 /**
  * Consulta visual por pasos (versión 2 de `Dataset.definicionVisual`) y su traducción a SQL de PostgreSQL.
  *
- * Los pasos, en el orden en que se leen: **datos** (tabla principal y uniones), **columnas**, **filtros** (grupos Y/O
- * anidados), **resumir** (medidas por agrupaciones, con fechas por día, semana, mes, trimestre o año), **ordenar** y
- * **límite**. Con medidas o agrupaciones, el resultado son esas agrupaciones y medidas (las columnas quedan guardadas
- * pero no se usan).
+ * Los pasos, en el orden en que se leen: **datos** (tabla principal, uniones y campos calculados), **columnas**,
+ * **filtros** (grupos Y/O anidados), **resumir** (medidas por agrupaciones, con fechas por día, semana, mes, trimestre
+ * o año, y condiciones sobre las medidas), **ordenar** y **límite**. Con medidas o agrupaciones, el resultado son esas
+ * agrupaciones y medidas (las columnas quedan guardadas pero no se usan). Un campo calculado (fórmula de
+ * `formulas.ts`) se usa como una columna más: su expresión se repite donde haga falta (SQL no deja usar un alias del
+ * SELECT en el WHERE ni en el GROUP BY).
  *
  * Código puro (sin Prisma): lo usan el editor en el navegador, la API al guardar y el motor al ejecutar. Las
  * definiciones de la versión 1 (el constructor anterior) se convierten con `aVersion2`, conservando los nombres de
  * las columnas del resultado, que es lo que usan los KPI.
  */
 import { tipoLegible } from './diccionarioSQL';
+import { compilarFormula, type FormulaCompilada } from './formulas';
 import { zonaValida } from './zonaHoraria';
 
 // ─── Modelo ──────────────────────────────────────────────────────────────────
@@ -19,10 +22,25 @@ import { zonaValida } from './zonaHoraria';
 export type TipoCampo = 'texto' | 'numero' | 'fecha' | 'fechaHora' | 'fechaHoraZona' | 'logico' | 'otro';
 
 export interface RefCampo {
-    /** Alias de la tabla en la consulta. */
+    /** Alias de la tabla en la consulta (vacío en un campo calculado). */
     alias: string;
+    /** Columna de la tabla, o el nombre del campo calculado. */
     campo: string;
     tipo?: TipoCampo;
+    /** Id del campo calculado al que apunta, si no es una columna de una tabla. */
+    calculado?: string;
+}
+
+/**
+ * Campo calculado con una fórmula (`lib/datos/formulas.ts`). Se usa como cualquier columna: en el resultado, en los
+ * filtros, en las medidas y en las agrupaciones.
+ */
+export interface CampoCalculado {
+    id: string;
+    nombre: string;
+    formula: string;
+    /** Columnas que usa la fórmula, con su tipo (lo completa el editor desde el diccionario). */
+    columnas: RefCampo[];
 }
 
 export type TipoUnion = 'interna' | 'izquierda' | 'derecha' | 'completa';
@@ -102,13 +120,26 @@ export interface OrdenVisual {
     direccion: 'asc' | 'desc';
 }
 
+export type OperadorResumen = 'igual' | 'distinto' | 'mayor' | 'mayor_igual' | 'menor' | 'menor_igual' | 'entre';
+
+/** Condición sobre una medida del resumen ("solo los grupos con más de 5 filas"): el HAVING de SQL. */
+export interface CondicionResumen {
+    id: string;
+    /** Id de la medida. */
+    medida: string;
+    operador: OperadorResumen;
+    valor?: string;
+    valor2?: string;
+}
+
 export interface DefinicionVisualV2 {
     version: 2;
     tabla: { tabla: string; alias: string } | null;
     uniones: UnionVisual[];
+    calculados: CampoCalculado[];
     columnas: ColumnaVisual[];
     filtros: GrupoFiltro;
-    resumen: { medidas: MedidaVisual[]; dimensiones: DimensionVisual[] };
+    resumen: { medidas: MedidaVisual[]; dimensiones: DimensionVisual[]; condiciones: CondicionResumen[] };
     orden: OrdenVisual[];
     limite: number | null;
 }
@@ -138,6 +169,9 @@ export const ETIQUETA_OPERADOR: Record<OperadorFiltro, string> = {
     entre: 'entre', contiene: 'contiene', no_contiene: 'no contiene', empieza: 'empieza con', termina: 'termina con',
     en: 'es uno de', no_en: 'no es ninguno de', vacio: 'está vacío', no_vacio: 'tiene valor', verdadero: 'es sí', falso: 'es no',
 };
+
+/** Operadores de las condiciones del resumen, en el orden en que se ofrecen. */
+export const OPERADORES_RESUMEN: OperadorResumen[] = ['mayor', 'mayor_igual', 'menor', 'menor_igual', 'igual', 'distinto', 'entre'];
 
 const OPERADORES_POR_TIPO: Record<TipoCampo, OperadorFiltro[]> = {
     texto: ['igual', 'distinto', 'contiene', 'no_contiene', 'empieza', 'termina', 'en', 'no_en', 'vacio', 'no_vacio'],
@@ -182,6 +216,10 @@ export function tipoCampo(tipoDato: string | null | undefined): TipoCampo {
     return 'otro';
 }
 
+const NOMBRE_TIPO: Record<TipoCampo, string> = {
+    texto: 'un texto', numero: 'un número', fecha: 'una fecha', fechaHora: 'una fecha y hora', fechaHoraZona: 'una fecha y hora', logico: 'un sí/no', otro: 'un valor',
+};
+
 export const esFecha = (tipo: TipoCampo | undefined) => tipo === 'fecha' || tipo === 'fechaHora' || tipo === 'fechaHoraZona';
 
 // ─── Construcción ────────────────────────────────────────────────────────────
@@ -198,7 +236,7 @@ export function grupoVacio(union: 'Y' | 'O' = 'Y'): GrupoFiltro {
 }
 
 export function definicionVacia(): DefinicionVisualV2 {
-    return { version: 2, tabla: null, uniones: [], columnas: [], filtros: grupoVacio(), resumen: { medidas: [], dimensiones: [] }, orden: [], limite: null };
+    return { version: 2, tabla: null, uniones: [], calculados: [], columnas: [], filtros: grupoVacio(), resumen: { medidas: [], dimensiones: [], condiciones: [] }, orden: [], limite: null };
 }
 
 const ALIAS_VALIDO = /^[a-z][a-z0-9_]{0,30}$/;
@@ -224,6 +262,16 @@ export function reglasDe(grupo: GrupoFiltro): ReglaFiltro[] {
     return grupo.reglas.flatMap(r => (r.tipo === 'grupo' ? reglasDe(r) : [r]));
 }
 
+/** Cómo se muestra una referencia: `p.nombre`, o el nombre del campo calculado. */
+export const textoRef = (ref: RefCampo) => (ref.calculado ? ref.campo : `${ref.alias}.${ref.campo}`);
+
+/** Nombre libre para un campo calculado nuevo ("calculado", "calculado_2"…). */
+export function nombreCalculadoLibre(def: DefinicionVisualV2, base = 'calculado'): string {
+    const usados = new Set(def.calculados.map(c => c.nombre.toLowerCase()));
+    if (!usados.has(base)) return base;
+    for (let i = 2; ; i++) if (!usados.has(`${base}_${i}`)) return `${base}_${i}`;
+}
+
 /** ¿Resume (agrupa o mide)? Entonces el resultado son las agrupaciones y medidas. */
 export const resume = (def: DefinicionVisualV2) => def.resumen.medidas.length > 0 || def.resumen.dimensiones.length > 0;
 
@@ -245,6 +293,7 @@ function nombrePorDefecto(def: DefinicionVisualV2, elemento: ColumnaVisual | Med
         const f = (elemento as DimensionVisual).fecha!;
         return `${ref.campo}_${f === 'anio' ? 'anio' : f}`;
     }
+    if (ref.calculado) return ref.campo;
     // Si dos tablas aportan una columna con el mismo nombre, se distingue por el alias.
     const repetida = def.columnas.filter(c => c.ref.campo === ref.campo).length > 1 && tipo === 'columna';
     return repetida ? `${ref.alias}_${ref.campo}` : ref.campo;
@@ -289,15 +338,33 @@ interface Contexto {
     def: DefinicionVisualV2;
     zona: string;
     aliases: Map<string, string>;
+    /** Campos calculados ya traducidos (null si la fórmula tiene un error, que ya está en los problemas). */
+    calculados: Map<string, FormulaCompilada | null>;
     problemas: string[];
 }
 
 function nombreRef(ctx: Contexto, ref: RefCampo): string {
+    if (ref.calculado) return ctx.def.calculados.find(c => c.id === ref.calculado)?.nombre ?? ref.campo;
     const tabla = ctx.aliases.get(ref.alias);
     return tabla ? `${tabla}.${ref.campo}` : `${ref.alias}.${ref.campo}`;
 }
 
+/** Tipo de una referencia: el de la columna, o el que da la fórmula del campo calculado. */
+function tipoRef(ctx: Contexto, ref: RefCampo | null | undefined): TipoCampo | undefined {
+    if (!ref) return undefined;
+    if (ref.calculado) return ctx.calculados.get(ref.calculado)?.tipo ?? ref.tipo;
+    return ref.tipo;
+}
+
 function columna(ctx: Contexto, ref: RefCampo | null | undefined, donde: string): string | null {
+    if (ref?.calculado) {
+        const calculado = ctx.calculados.get(ref.calculado);
+        if (calculado === undefined) {
+            ctx.problemas.push(`${donde[0].toUpperCase()}${donde.slice(1)} usa un campo calculado que ya no existe ("${ref.campo}").`);
+            return null;
+        }
+        return calculado ? `(${calculado.sql})` : null;
+    }
     if (!ref || !ref.alias || !ref.campo) {
         ctx.problemas.push(`Falta elegir la columna ${donde}.`);
         return null;
@@ -342,7 +409,11 @@ function condicionRegla(ctx: Contexto, r: ReglaFiltro): string | null {
     const donde = r.ref ? `"${nombreRef(ctx, r.ref)}"` : 'un filtro';
     const base = columna(ctx, r.ref, `del filtro`);
     if (!base || !r.ref) return null;
-    const tipo = r.ref.tipo;
+    const tipo = tipoRef(ctx, r.ref);
+    if (tipo && tipo !== 'otro' && !operadoresPara(tipo).includes(r.operador)) {
+        ctx.problemas.push(`El filtro sobre ${donde} usa "${ETIQUETA_OPERADOR[r.operador] ?? r.operador}", que no corresponde a ${NOMBRE_TIPO[tipo]}.`);
+        return null;
+    }
     // Las fechas se comparan por día, en la hora local.
     const expr = esFecha(tipo) && tipo !== 'fecha' ? `${enHoraLocal(ctx, base, tipo)}::date` : base;
     const comoTexto = tipo === 'texto' ? base : `${base}::text`;
@@ -354,8 +425,9 @@ function condicionRegla(ctx: Contexto, r: ReglaFiltro): string | null {
         case 'contiene': case 'no_contiene': case 'empieza': case 'termina': {
             const v = (r.valor ?? '').trim();
             if (!v) { ctx.problemas.push(`Falta el valor del filtro sobre ${donde}.`); return null; }
+            // Con una variable, el patrón va entre paréntesis: sin ellos el validador de consultas no lee `ILIKE '%' || …`.
             const patron = VARIABLE.test(v)
-                ? `${r.operador === 'empieza' ? '' : `'%' || `}${v.replace(/\s+/g, '')}${r.operador === 'termina' ? '' : ` || '%'`}`
+                ? `(${r.operador === 'empieza' ? '' : `'%' || `}${v.replace(/\s+/g, '')}${r.operador === 'termina' ? '' : ` || '%'`})`
                 : literal(`${r.operador === 'empieza' ? '' : '%'}${sinComodines(v)}${r.operador === 'termina' ? '' : '%'}`);
             return `${comoTexto} ${r.operador === 'no_contiene' ? 'NOT ILIKE' : 'ILIKE'} ${patron}`;
         }
@@ -394,11 +466,12 @@ function expresionDimension(ctx: Contexto, d: DimensionVisual): string | null {
     const base = columna(ctx, d.ref, 'de una agrupación');
     if (!base) return null;
     if (!d.fecha) return base;
-    if (!esFecha(d.ref.tipo)) {
+    const tipo = tipoRef(ctx, d.ref);
+    if (!esFecha(tipo)) {
         ctx.problemas.push(`"${nombreRef(ctx, d.ref)}" no es una fecha: no se puede agrupar por ${ETIQUETA_FECHA[d.fecha]}.`);
         return null;
     }
-    const local = enHoraLocal(ctx, base, d.ref.tipo);
+    const local = enHoraLocal(ctx, base, tipo);
     return d.fecha === 'dia' ? `${local}::date` : `date_trunc('${TRUNC_FECHA[d.fecha]}', ${local})::date`;
 }
 
@@ -406,7 +479,8 @@ function expresionMedida(ctx: Contexto, m: MedidaVisual): string | null {
     if (m.funcion === 'contar') return 'COUNT(*)';
     const base = columna(ctx, m.ref, `de la medida "${ETIQUETA_MEDIDA[m.funcion]}"`);
     if (!base || !m.ref) return null;
-    if ((m.funcion === 'suma' || m.funcion === 'promedio') && m.ref.tipo && m.ref.tipo !== 'numero') {
+    const tipo = tipoRef(ctx, m.ref);
+    if ((m.funcion === 'suma' || m.funcion === 'promedio') && tipo && tipo !== 'numero' && tipo !== 'otro') {
         ctx.problemas.push(`${ETIQUETA_MEDIDA[m.funcion]} necesita una columna numérica y "${nombreRef(ctx, m.ref)}" no lo es.`);
         return null;
     }
@@ -421,6 +495,61 @@ function expresionMedida(ctx: Contexto, m: MedidaVisual): string | null {
     return null;
 }
 
+/** Tipo del valor de una medida: las cantidades, sumas y promedios son números; mínimo y máximo, el de la columna. */
+function tipoMedida(ctx: Contexto, m: MedidaVisual): TipoCampo | undefined {
+    if (m.funcion === 'minimo' || m.funcion === 'maximo') return tipoRef(ctx, m.ref);
+    return 'numero';
+}
+
+const SQL_COMPARACION: Record<Exclude<OperadorResumen, 'entre'>, string> = { igual: '=', distinto: '<>', mayor: '>', mayor_igual: '>=', menor: '<', menor_igual: '<=' };
+
+function condicionResumen(ctx: Contexto, c: CondicionResumen, medidas: Map<string, { m: MedidaVisual; expr: string }>): string | null {
+    const medida = medidas.get(c.medida);
+    if (!medida) {
+        ctx.problemas.push('Una condición del resumen usa una medida que ya no está.');
+        return null;
+    }
+    const donde = `"${describirMedida(medida.m)}"`;
+    const tipo = tipoMedida(ctx, medida.m);
+    if (tipo && tipo !== 'numero' && tipo !== 'otro') {
+        ctx.problemas.push(`Las condiciones del resumen comparan números: ${donde} no lo es.`);
+        return null;
+    }
+    const valor = (v: string | undefined) => {
+        const x = (v ?? '').trim();
+        if (!x) { ctx.problemas.push(`Falta el valor de la condición sobre ${donde}.`); return null; }
+        if (VARIABLE.test(x)) return x.replace(/\s+/g, '');
+        if (!NUMERO.test(x)) { ctx.problemas.push(`El valor "${x}" de la condición sobre ${donde} no es un número.`); return null; }
+        return x.replace(',', '.');
+    };
+    if (c.operador === 'entre') {
+        const a = valor(c.valor);
+        const b = valor(c.valor2);
+        return a && b ? `${medida.expr} BETWEEN ${a} AND ${b}` : null;
+    }
+    const op = SQL_COMPARACION[c.operador];
+    if (!op) { ctx.problemas.push(`Operador no válido en la condición sobre ${donde}.`); return null; }
+    const v = valor(c.valor);
+    return v ? `${medida.expr} ${op} ${v}` : null;
+}
+
+/** Traduce los campos calculados (necesitan los alias ya registrados). */
+function compilarCalculados(ctx: Contexto) {
+    const nombres = new Set<string>();
+    for (const c of ctx.def.calculados) {
+        const nombre = c.nombre.trim();
+        if (!nombre) ctx.problemas.push('Un campo calculado no tiene nombre.');
+        else if (nombres.has(nombre.toLowerCase())) ctx.problemas.push(`Hay dos campos calculados con el nombre "${nombre}".`);
+        nombres.add(nombre.toLowerCase());
+        const r = compilarFormula(c.formula, {
+            zona: ctx.zona,
+            tipoColumna: (alias, campo) => (ctx.aliases.has(alias) ? c.columnas.find(x => x.alias === alias && x.campo === campo)?.tipo : null),
+        });
+        if (r.error) ctx.problemas.push(`Campo calculado "${nombre || '(sin nombre)'}": ${r.error.mensaje}`);
+        ctx.calculados.set(c.id, r.resultado);
+    }
+}
+
 const SQL_UNION: Record<TipoUnion, string> = { interna: 'INNER JOIN', izquierda: 'LEFT JOIN', derecha: 'RIGHT JOIN', completa: 'FULL JOIN' };
 
 /**
@@ -430,7 +559,7 @@ const SQL_UNION: Record<TipoUnion, string> = { interna: 'INNER JOIN', izquierda:
 export function compilarVisual(definicion: unknown, opciones: { zonaHoraria?: string | null } = {}): ResultadoCompilacion {
     const def = aVersion2(definicion);
     const zona = zonaValida(opciones.zonaHoraria);
-    const ctx: Contexto = { def, zona: /^[A-Za-z0-9_+\-/]+$/.test(zona) ? zona : 'UTC', aliases: new Map(), problemas: [] };
+    const ctx: Contexto = { def, zona: /^[A-Za-z0-9_+\-/]+$/.test(zona) ? zona : 'UTC', aliases: new Map(), calculados: new Map(), problemas: [] };
 
     if (!def.tabla?.tabla) return { sql: null, problemas: ['Elegí la tabla de datos.'], salidas: [] };
 
@@ -451,6 +580,10 @@ export function compilarVisual(definicion: unknown, opciones: { zonaHoraria?: st
             continue;
         }
         const condiciones = u.condiciones.map(c => {
+            if (c.desde.calculado || c.hasta.calculado) {
+                ctx.problemas.push(`La unión con "${u.tabla}" compara un campo calculado: las uniones se hacen por columnas de las tablas.`);
+                return null;
+            }
             const desde = columna(ctx, c.desde, `de la unión con "${u.tabla}"`);
             const hasta = columna(ctx, c.hasta, `de la unión con "${u.tabla}"`);
             if (!desde || !hasta) return null;
@@ -465,19 +598,29 @@ export function compilarVisual(definicion: unknown, opciones: { zonaHoraria?: st
         }
     }
 
+    compilarCalculados(ctx);
+
     // SELECT
     const salidas = nombresDeSalida(def);
     const nombrePorId = new Map(salidas.map(s => [s.id, s.nombre]));
     const seleccion: string[] = [];
     const grupos: string[] = [];
+    const condicionesResumen: string[] = [];
     if (resume(def)) {
         for (const d of def.resumen.dimensiones) {
             const e = expresionDimension(ctx, d);
             if (e) { seleccion.push(`${e} AS ${q(nombrePorId.get(d.id)!)}`); grupos.push(e); }
         }
+        const medidas = new Map<string, { m: MedidaVisual; expr: string }>();
         for (const m of def.resumen.medidas) {
             const e = expresionMedida(ctx, m);
-            if (e) seleccion.push(`${e} AS ${q(nombrePorId.get(m.id)!)}`);
+            if (e) { seleccion.push(`${e} AS ${q(nombrePorId.get(m.id)!)}`); medidas.set(m.id, { m, expr: e }); }
+        }
+        for (const c of def.resumen.condiciones) {
+            // Una medida con problemas ya está informada: su condición no suma otro aviso.
+            if (!medidas.has(c.medida) && def.resumen.medidas.some(m => m.id === c.medida)) continue;
+            const e = condicionResumen(ctx, c, medidas);
+            if (e) condicionesResumen.push(e);
         }
     } else {
         if (def.columnas.length === 0) ctx.problemas.push('Elegí al menos una columna (o resumí los datos).');
@@ -513,6 +656,7 @@ export function compilarVisual(definicion: unknown, opciones: { zonaHoraria?: st
     lineas.push(...uniones);
     if (donde) lineas.push(`WHERE ${donde}`);
     if (grupos.length > 0) lineas.push(`GROUP BY ${grupos.join(', ')}`);
+    if (condicionesResumen.length > 0) lineas.push(`HAVING ${condicionesResumen.join(' AND ')}`);
     if (orden.length > 0) lineas.push(`ORDER BY ${orden.join(', ')}`);
     if (def.limite) lineas.push(`LIMIT ${def.limite}`);
     return { sql: lineas.join('\n'), problemas: [], salidas };
@@ -543,11 +687,20 @@ function normalizarV2(def: any): DefinicionVisualV2 {
         version: 2,
         tabla: def.tabla && typeof def.tabla.tabla === 'string' ? { tabla: def.tabla.tabla, alias: String(def.tabla.alias ?? '') } : null,
         uniones: Array.isArray(def.uniones) ? def.uniones.map((u: any) => ({ ...u, condiciones: Array.isArray(u?.condiciones) ? u.condiciones : [] })) : [],
+        calculados: Array.isArray(def.calculados)
+            ? def.calculados.filter((c: any) => c && typeof c.id === 'string').map((c: any) => ({
+                id: c.id,
+                nombre: String(c.nombre ?? ''),
+                formula: String(c.formula ?? ''),
+                columnas: Array.isArray(c.columnas) ? c.columnas.filter((x: any) => x && typeof x.alias === 'string' && typeof x.campo === 'string') : [],
+            }))
+            : [],
         columnas: Array.isArray(def.columnas) ? def.columnas : [],
         filtros: grupo(def.filtros),
         resumen: {
             medidas: Array.isArray(def.resumen?.medidas) ? def.resumen.medidas : [],
             dimensiones: Array.isArray(def.resumen?.dimensiones) ? def.resumen.dimensiones : [],
+            condiciones: Array.isArray(def.resumen?.condiciones) ? def.resumen.condiciones.filter((c: any) => c && typeof c.id === 'string') : [],
         },
         orden: Array.isArray(def.orden) ? def.orden : [],
         limite: Number.isFinite(Number(def.limite)) && Number(def.limite) > 0 ? Math.floor(Number(def.limite)) : null,
@@ -661,11 +814,17 @@ export function aVersion2(definicion: unknown): DefinicionVisualV2 {
 
 // ─── Textos para el editor ───────────────────────────────────────────────────
 
-const mostrarValor = (v: string | undefined) => (v === undefined || v === '' ? '…' : VARIABLE.test(v.trim()) ? v.trim() : `'${v}'`);
+/** Un valor en palabras: los textos y fechas entre comillas; los números y las variables, tal cual. */
+const valorEnPalabras = (v: string | undefined, tipo?: TipoCampo) => {
+    if (v === undefined || v === '') return '…';
+    if (VARIABLE.test(v.trim())) return v.trim();
+    return tipo === 'numero' && NUMERO.test(v.trim()) ? v.trim() : `'${v}'`;
+};
 
-/** Una regla en palabras, para el editor: `p.estado no es 'finalizado'`. */
+/** Una regla en palabras, para el editor: `p.estado no es 'finalizado'`, `p.horas mayor que 8`. */
 export function describirRegla(r: ReglaFiltro): string {
-    const campo = r.ref ? `${r.ref.alias}.${r.ref.campo}` : '(columna)';
+    const campo = r.ref ? textoRef(r.ref) : '(columna)';
+    const mostrarValor = (v: string | undefined) => valorEnPalabras(v, r.ref?.tipo);
     const op = ETIQUETA_OPERADOR[r.operador] ?? r.operador;
     switch (r.operador) {
         case 'vacio': case 'no_vacio': case 'verdadero': case 'falso': return `${campo} ${op}`;
@@ -681,12 +840,23 @@ export function describirRegla(r: ReglaFiltro): string {
 /** Una medida en palabras: "Suma de horas". */
 export function describirMedida(m: MedidaVisual): string {
     if (m.funcion === 'contar' || !m.ref) return ETIQUETA_MEDIDA.contar;
-    return `${ETIQUETA_MEDIDA[m.funcion]} de ${m.ref.alias}.${m.ref.campo}`;
+    return `${ETIQUETA_MEDIDA[m.funcion]} de ${textoRef(m.ref)}`;
+}
+
+const SIMBOLO_RESUMEN: Record<OperadorResumen, string> = { igual: '=', distinto: '≠', mayor: '>', mayor_igual: '≥', menor: '<', menor_igual: '≤', entre: 'entre' };
+
+/** Una condición del resumen en palabras: "Cantidad de filas > 5". */
+export function describirCondicionResumen(c: CondicionResumen, def: DefinicionVisualV2): string {
+    const m = def.resumen.medidas.find(x => x.id === c.medida);
+    const medida = m ? describirMedida(m) : '(medida)';
+    const v = (x: string | undefined) => (x?.trim() ? x.trim() : '…');
+    if (c.operador === 'entre') return `${medida} entre ${v(c.valor)} y ${v(c.valor2)}`;
+    return `${medida} ${SIMBOLO_RESUMEN[c.operador] ?? c.operador} ${v(c.valor)}`;
 }
 
 /** Una agrupación en palabras: "p.fecha por mes". */
 export function describirDimension(d: DimensionVisual): string {
-    return `${d.ref.alias}.${d.ref.campo}${d.fecha ? ` por ${ETIQUETA_FECHA[d.fecha]}` : ''}`;
+    return `${textoRef(d.ref)}${d.fecha ? ` por ${ETIQUETA_FECHA[d.fecha]}` : ''}`;
 }
 
 // ─── Uniones sugeridas ───────────────────────────────────────────────────────

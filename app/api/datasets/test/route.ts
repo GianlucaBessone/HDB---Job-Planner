@@ -15,6 +15,8 @@ const cuerpoSchema = z.object({
     zonaHoraria: z.string().optional().nullable(),
     /** Filas de la prueba: 10 por defecto, hasta 100. */
     limite: z.coerce.number().int().min(1).max(100).optional().nullable(),
+    /** Máximo de filas del dataset: con él, la respuesta trae los avisos de costo de la consulta completa. */
+    limiteRegistros: z.coerce.number().int().min(1).max(50_000).optional().nullable(),
     /** Muestra de filas de una tabla, solo con las columnas que se pueden leer. */
     muestraTabla: z.string().min(1).max(128).optional().nullable(),
 });
@@ -47,7 +49,12 @@ export async function POST(req: NextRequest) {
             return NextResponse.json({ error: 'Falta la consulta SQL o definición visual válida' }, { status: 400 });
         }
 
-        const resultado = await testearSQL(queryToExecute, { limite, variables: variables as any, zonaHoraria });
+        const resultado = await testearSQL(queryToExecute, {
+            limite,
+            variables: variables as any,
+            zonaHoraria,
+            ...(muestraTabla ? {} : { limiteRegistros: parsed.data.limiteRegistros ?? null }),
+        });
         return NextResponse.json(resultado);
     } catch (error) {
         return respuestaErrorDataset(error, 'Error al ejecutar la consulta de prueba', 'Error test dataset');

@@ -6,6 +6,7 @@ import { CODIGOS_PROPIOS, interpretarErrorSQL, type ErrorEjecucion } from './dat
 import { limiteRecordatorio, tipoAvisoFalla, type EventoAlerta } from './datos/alertas';
 import { enviarAvisosDatasets } from './datos/avisosDataset';
 import { motivoTablaProtegida, esColumnaProtegida } from './datos/protegidos';
+import { avisosDelPlan, tablasDelPlan, type NodoPlan } from './datos/planConsulta';
 
 // Lo que antes vivía acá y sigue importándose desde este módulo.
 export type { VariableDefinicion };
@@ -18,6 +19,8 @@ export interface ResultadoDataset {
     cantidadRegistros: number;
     duracionMs: number;
     consultaEjecutada: string;
+    /** Solo al probar: lo que el plan de la consulta completa anticipa (tablas grandes enteras, productos cruzados…). */
+    avisosCosto?: string[];
 }
 
 /** Consulta rechazada antes de ejecutarse (sintaxis, datos protegidos, variables). */
@@ -33,6 +36,8 @@ export class ErrorConsultaDataset extends Error {
 const LIMITE_PRUEBA = 10;
 const LIMITE_MAXIMO = 50_000;
 const TIMEOUT_PRUEBA_MS = 15_000;
+const TIMEOUT_PLAN_MS = 3_000;
+const LIMITE_PREDETERMINADO = 10_000;
 const TIMEOUT_MAXIMO_S = 300;
 const LOCK_TIMEOUT_MS = 5_000;
 
@@ -109,11 +114,51 @@ function armarResultado(datos: Record<string, any>[], duracionMs: number, sql: s
     };
 }
 
+// ── Plan de la consulta (avisos de costo) ─────────────────────────────────
+
+/**
+ * Avisos de costo de una consulta ya validada: pide el plan (EXPLAIN sin ANALYZE, que no la ejecuta) en una
+ * transacción de solo lectura y el tamaño estimado de las tablas que lee. Si algo falla, no hay avisos: es una ayuda,
+ * no un control.
+ */
+async function avisosDeCosto(sql: string, limite: number): Promise<string[]> {
+    try {
+        return await prisma.$transaction(
+            async (tx) => {
+                await tx.$executeRawUnsafe('SET TRANSACTION READ ONLY');
+                await tx.$executeRawUnsafe(`SET LOCAL statement_timeout = ${TIMEOUT_PLAN_MS}`);
+                const filas = await tx.$queryRawUnsafe<Record<string, unknown>[]>(`EXPLAIN (FORMAT JSON) ${sql}`);
+                const crudo = filas[0]?.['QUERY PLAN'];
+                const plan = (typeof crudo === 'string' ? JSON.parse(crudo) : crudo) as { Plan?: NodoPlan }[] | undefined;
+                const raiz = plan?.[0]?.Plan;
+                if (!raiz) return [];
+                const tablas = tablasDelPlan(raiz);
+                const tamanos = tablas.length > 0
+                    ? await tx.$queryRaw<{ relname: string; reltuples: number }[]>`
+                          SELECT relname, reltuples::float8 AS reltuples FROM pg_class
+                          WHERE relkind IN ('r', 'p', 'm') AND relnamespace = 'public'::regnamespace AND relname = ANY(${tablas})`
+                    : [];
+                return avisosDelPlan(raiz, { filasPorTabla: Object.fromEntries(tamanos.map(t => [t.relname, Number(t.reltuples)])), limite });
+            },
+            { maxWait: 5_000, timeout: TIMEOUT_PLAN_MS + 3_000 }
+        );
+    } catch (err) {
+        console.warn('[datasets] Sin plan de la consulta:', (err as Error)?.message);
+        return [];
+    }
+}
+
 // ── Probar una consulta (editor) ──────────────────────────────────────────
 
 export async function testearSQL(
     sql: string,
-    opciones?: { variables?: VariableDefinicion[] | null; limite?: number; zonaHoraria?: string | null }
+    opciones?: {
+        variables?: VariableDefinicion[] | null;
+        limite?: number;
+        zonaHoraria?: string | null;
+        /** Con el máximo de filas del dataset, se agregan los avisos de costo de la consulta completa. */
+        limiteRegistros?: number | null;
+    }
 ): Promise<ResultadoDataset> {
     const sqlEjecutar = prepararConsulta(sql, {
         variables: opciones?.variables,
@@ -129,7 +174,14 @@ export async function testearSQL(
         const e = interpretarErrorSQL(err, TIMEOUT_PRUEBA_MS / 1000);
         throw new ErrorEjecucionDataset(e.mensaje, { ejecucionId: null, codigo: e.codigo, sugerencia: e.sugerencia });
     }
-    return armarResultado(datos, Date.now() - inicio, sqlEjecutar);
+    const resultado = armarResultado(datos, Date.now() - inicio, sqlEjecutar);
+    if (opciones?.limiteRegistros !== undefined) {
+        // El plan es el de la consulta como corre programada (con el máximo del dataset), no el de la prueba.
+        const limite = Math.min(Math.max(1, Math.floor(opciones.limiteRegistros ?? LIMITE_PREDETERMINADO) || LIMITE_PREDETERMINADO), LIMITE_MAXIMO);
+        const completa = prepararConsulta(sql, { variables: opciones.variables, zonaHoraria: opciones.zonaHoraria, limite });
+        resultado.avisosCosto = await avisosDeCosto(completa, limite);
+    }
+    return resultado;
 }
 
 /**

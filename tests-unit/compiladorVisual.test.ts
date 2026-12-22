@@ -107,6 +107,7 @@ test('resumir: medidas por agrupaciones, mes en la hora local, orden y límite',
         ...base(),
         columnas: [{ id: 'c1', ref: { alias: 'p', campo: 'nombre' } }], // se ignora al resumir
         resumen: {
+            condiciones: [],
             dimensiones: [
                 { id: 'd1', ref: { alias: 'p', campo: 'estado', tipo: 'texto' } },
                 { id: 'd2', ref: { alias: 'p', campo: 'createdAt', tipo: 'fechaHora' }, fecha: 'mes' },
@@ -142,6 +143,7 @@ test('problemas: unión sin condición, alias que ya no está, suma de texto, ag
         ...base(),
         uniones: [{ id: 'u1', tabla: 'Tarea', alias: 't', tipo: 'interna', condiciones: [] }],
         resumen: {
+            condiciones: [],
             dimensiones: [{ id: 'd1', ref: { alias: 'p', campo: 'estado', tipo: 'texto' }, fecha: 'mes' }],
             medidas: [
                 { id: 'm1', funcion: 'suma', ref: { alias: 'p', campo: 'nombre', tipo: 'texto' } },
@@ -251,5 +253,6 @@ test('textos del editor', () => {
     assert.equal(describirRegla({ id: 'r', tipo: 'regla', ref: { alias: 'p', campo: 'estado' }, operador: 'distinto', valor: 'finalizado' }), "p.estado no es 'finalizado'");
     assert.equal(describirRegla({ id: 'r', tipo: 'regla', ref: { alias: 'p', campo: 'fecha' }, operador: 'mayor_igual', valor: '{{INICIO_MES}}' }), 'p.fecha desde {{INICIO_MES}}');
     assert.equal(describirRegla({ id: 'r', tipo: 'regla', ref: { alias: 'p', campo: 'tipo' }, operador: 'en', valores: ['A', 'B', 'C', 'D'] }), "p.tipo es uno de 'A', 'B' y 2 más");
+    assert.equal(describirRegla({ id: 'r', tipo: 'regla', ref: { alias: 'p', campo: 'horas', tipo: 'numero' }, operador: 'mayor', valor: '8' }), 'p.horas mayor que 8');
     assert.deepEqual(nombresDeSalida({ ...base(), columnas: [{ id: 'a', ref: { alias: 'p', campo: 'x' }, nombre: 'n' }, { id: 'b', ref: { alias: 'p', campo: 'y' }, nombre: 'n' }] }).map(s => s.nombre), ['n', 'n_2']);
 });

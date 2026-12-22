@@ -473,6 +473,51 @@ resultado de la prueba debajo, y propiedades.
 - Pendiente (4c): columnas calculadas, filtros sobre el resumen (`HAVING`), leer SQL escrito a mano en el
   constructor y el costo con `EXPLAIN`.
 
+**Implementado (fase 4c, calculados, resumen, SQL → visual y costo).** Sin cambios de esquema: los campos calculados
+y las condiciones del resumen viven en `definicionVisual`.
+
+- **Campos calculados** (paso 1, "Campo calculado"; paso 2, "Calculada" lo agrega también como columna). Se escriben
+  como en una planilla: columnas `p.horas`, textos entre comillas simples, operadores `+ - * / & = <> < > <= >=` y 22
+  funciones en español (`lib/datos/formulas.ts`):
+  - Lógica: `SI`, `Y`, `O`, `NO`, `ESVACIO`, `SI_VACIO`.
+  - Números: `REDONDEAR`, `ENTERO`, `ABS`, `MAYOR`, `MENOR`.
+  - Texto: `CONCATENAR`, `LARGO`, `MAYUSCULAS`, `MINUSCULAS`, `TEXTO`.
+  - Fechas: `HOY`, `FECHA`, `ANIO`, `MES`, `DIA`, `DIAS_ENTRE`, en la zona horaria del dataset.
+
+  El editor de la fórmula (CodeMirror) resalta, autocompleta funciones, columnas y variables, y marca el error en el
+  lugar con un mensaje en llano ("Falta cerrar el paréntesis de REDONDEAR("). Muestra el tipo que da la fórmula y el
+  SQL que arma. Una división por cero da vacío (`NULLIF`). El calculado se elige en todos los selectores (columnas,
+  filtros, medidas, agrupación, orden) en el grupo "Campos calculados"; quitarlo avisa dónde se usa. Al cambiar su
+  fórmula se actualiza el tipo en todos los usos.
+- **Por qué un lenguaje propio y no SQL libre**: una expresión SQL escrita a mano habría que analizarla igual para
+  saber su tipo, qué columnas usa y si es segura. Un lenguaje chico, con funciones conocidas, se compila siempre a SQL
+  válido, da errores en español con posición, y es lo que conoce un gerente (planilla). Lo que no entra en él sigue
+  disponible en modo SQL.
+- **Condiciones del resumen** (paso 4, "Solo los grupos con"): sobre una medida, con `=`, `≠`, `>`, `≥`, `<`, `≤` o
+  "entre", un número o una variable numérica. Se compilan a `HAVING`.
+- **SQL → visual**: `POST /api/datasets/validar` con `aVisual` lee el SQL escrito (`lib/datos/desdeSQL.ts`, sobre el
+  árbol de `node-sql-parser`) y devuelve la definición visual o el motivo por el que no se puede. En modo SQL, junto
+  al estado aparece **"Se puede pasar a visual"** (un clic pasa) o **"Solo SQL"** con el motivo. Al pasar, el
+  constructor arranca con esa consulta; si hubo cambios de forma (`LIKE` → `ILIKE`, `||` → `&`, fechas que se leían en
+  UTC) los lista antes de confirmar. Las expresiones que no son una columna se convierten en campos calculados; los
+  que ya existían conservan su nombre y su fórmula.
+  - Se lee: uniones por igualdad (`JOIN`, `LEFT`, `RIGHT`, `FULL`), filtros con `AND`/`OR`/`NOT`, `IN`, `BETWEEN`,
+    `LIKE`/`ILIKE`, `IS NULL`, variables del sistema, `CASE`, `COALESCE`, funciones del catálogo, `GROUP BY` con
+    agrupación de fechas, `SELECT DISTINCT` (como agrupación), `HAVING`, `ORDER BY` y `LIMIT`.
+  - No se lee, con el motivo a la vista: `WITH`, subconsultas, `UNION`, funciones de ventana, `DISTINCT ON`, `OFFSET`,
+    uniones por coma o `CROSS JOIN`, `USING`, columnas sin tabla cuando hay varias, variables personalizadas,
+    agrupaciones que no coinciden con las columnas y medidas combinadas (`SUM(a) / COUNT(*)`).
+- **Costo al probar**: con el máximo de filas del dataset, el servidor corre `EXPLAIN (FORMAT JSON)` sin `ANALYZE`,
+  en la transacción de solo lectura y con 3 segundos de tope (`lib/datos/planConsulta.ts`). Avisa, encima del
+  resultado, si lee entera una tabla de más de 100.000 filas, si una unión combina todo con todo, o si el resultado
+  superaría el máximo de filas del dataset. Si el plan falla, no avisa nada: nunca impide probar.
+- **Corrección de 4b**: un filtro "contiene" con una variable generaba `ILIKE '%' || {{V}} || '%'`, que el validador
+  no podía leer; ahora va entre paréntesis.
+- Pruebas: `tests-unit/formulas.test.ts` (cada función, tipos, errores con posición), `tests-unit/desdeSQL.test.ts`
+  (ida y vuelta visual → SQL → visual con el mismo SQL, todas las agrupaciones de fecha, conversiones de SQL escrito
+  a mano y 20 casos que no se pueden leer, cada uno con su motivo) y `tests-unit/planConsulta.test.ts` (planes reales
+  de PostgreSQL 16).
+
 ---
 
 ## 7. Objetivos (OKR) (fase 5)

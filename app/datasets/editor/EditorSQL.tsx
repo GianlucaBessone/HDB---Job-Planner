@@ -76,6 +76,8 @@ const estilos = {
 };
 const temaClaro = [EditorView.theme(estilos), syntaxHighlighting(resaltadoClaro())];
 const temaOscuro = [EditorView.theme(estilos, { dark: true }), syntaxHighlighting(resaltadoOscuro())];
+/** Colores del editor (los mismos del sistema de diseño); también los usa el editor de fórmulas. */
+export const temaEditor = (oscuro: boolean) => (oscuro ? temaOscuro : temaClaro);
 
 function resaltadoClaro() {
     return HighlightStyle.define([

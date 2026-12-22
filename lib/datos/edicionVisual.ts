@@ -10,9 +10,13 @@ import {
     definicionVacia,
     esFecha,
     grupoVacio,
+    nombreCalculadoLibre,
+    nombresDeSalida,
     nuevoId,
     unionesSugeridas,
+    type CampoCalculado,
     type ColumnaVisual,
+    type CondicionResumen,
     type DefinicionVisualV2,
     type DimensionVisual,
     type FuncionMedida,
@@ -26,6 +30,7 @@ import {
     type TipoCampo,
     type UnionVisual,
 } from './compilador';
+import { columnasDeFormula, compilarFormula, reemplazarAlias } from './formulas';
 
 type Def = DefinicionVisualV2;
 
@@ -68,34 +73,72 @@ export function quitarUnion(def: Def, id: string): Def {
             return !depende;
         });
     }
-    return sinReferenciasA({ ...def, uniones }, quitados);
+    return sinReferencias({ ...def, uniones }, quitados);
 }
 
 /** Lo que se pierde al quitar una unión, para avisarlo antes. */
-export function dependenciasDeUnion(def: Def, id: string): { uniones: string[]; elementos: number } {
+export function dependenciasDeUnion(def: Def, id: string): { uniones: string[]; calculados: string[]; elementos: number } {
     const despues = quitarUnion(def, id);
     const quedan = new Set(despues.uniones.map(u => u.id));
-    const contar = (d: Def) => d.columnas.length + d.resumen.medidas.length + d.resumen.dimensiones.length + d.orden.length + reglas(d.filtros).length;
+    const siguen = new Set(despues.calculados.map(c => c.id));
     return {
         uniones: def.uniones.filter(u => u.id !== id && !quedan.has(u.id)).map(u => `${u.tabla} (${u.alias})`),
-        elementos: contar(def) - contar(despues),
+        calculados: def.calculados.filter(c => !siguen.has(c.id)).map(c => c.nombre),
+        elementos: contarElementos(def) - contarElementos(despues),
     };
 }
 
+const contarElementos = (d: Def) => d.columnas.length + d.resumen.medidas.length + d.resumen.dimensiones.length + d.resumen.condiciones.length + d.orden.length + reglas(d.filtros).length;
+
 const reglas = (g: GrupoFiltro): ReglaFiltro[] => g.reglas.flatMap(r => (r.tipo === 'grupo' ? reglas(r) : [r]));
 
-function sinReferenciasA(def: Def, aliases: Set<string>): Def {
-    const usa = (r?: RefCampo | null) => !!r && aliases.has(r.alias);
+/** Alias de tabla que usa un campo calculado (por la fórmula; si no se puede leer, por las columnas guardadas). */
+function aliasesDeCalculado(c: CampoCalculado): string[] {
+    const enFormula = columnasDeFormula(c.formula).map(x => x.alias);
+    return enFormula.length > 0 ? enFormula : c.columnas.map(x => x.alias);
+}
+
+/**
+ * Quita todo lo que usa las tablas (alias) o los campos calculados indicados: los campos calculados que leen esas
+ * tablas, y las columnas, filtros, medidas (con sus condiciones), agrupaciones y órdenes que los usan.
+ */
+function sinReferencias(def: Def, aliases: Set<string>, calculadosQuitados: Set<string> = new Set()): Def {
+    const quitados = new Set(Array.from(calculadosQuitados));
+    const calculados = def.calculados.filter(c => {
+        const sale = quitados.has(c.id) || aliasesDeCalculado(c).some(a => aliases.has(a));
+        if (sale) quitados.add(c.id);
+        return !sale;
+    });
+    const usa = (r?: RefCampo | null) => !!r && (r.calculado ? quitados.has(r.calculado) : aliases.has(r.alias));
     const columnas = def.columnas.filter(c => !usa(c.ref));
     const medidas = def.resumen.medidas.filter(m => !usa(m.ref));
     const dimensiones = def.resumen.dimensiones.filter(d => !usa(d.ref));
     const ids = new Set([...columnas, ...medidas, ...dimensiones].map(x => x.id));
     return {
         ...def,
+        calculados,
         columnas,
         filtros: filtrarReglas(def.filtros, r => !usa(r.ref)),
-        resumen: { medidas, dimensiones },
+        resumen: { medidas, dimensiones, condiciones: def.resumen.condiciones.filter(c => medidas.some(m => m.id === c.medida)) },
         orden: def.orden.filter(o => (o.salida ? ids.has(o.salida) : !usa(o.ref))),
+    };
+}
+
+/** Aplica un cambio a cada referencia a una columna o campo calculado de la definición. */
+function mapearRefs(def: Def, fn: (r: RefCampo) => RefCampo): Def {
+    const ref = <T extends RefCampo | null | undefined>(r: T): T => (r ? (fn(r) as T) : r);
+    const grupo = (g: GrupoFiltro): GrupoFiltro => ({ ...g, reglas: g.reglas.map(r => (r.tipo === 'grupo' ? grupo(r) : { ...r, ref: ref(r.ref) })) });
+    return {
+        ...def,
+        uniones: def.uniones.map(u => ({ ...u, condiciones: u.condiciones.map(c => ({ desde: ref(c.desde), hasta: ref(c.hasta) })) })),
+        columnas: def.columnas.map(c => ({ ...c, ref: ref(c.ref) })),
+        filtros: grupo(def.filtros),
+        resumen: {
+            ...def.resumen,
+            medidas: def.resumen.medidas.map(m => ({ ...m, ref: ref(m.ref) })),
+            dimensiones: def.resumen.dimensiones.map(d => ({ ...d, ref: ref(d.ref) })),
+        },
+        orden: def.orden.map(o => ({ ...o, ref: ref(o.ref) })),
     };
 }
 
@@ -104,31 +147,113 @@ export function renombrarAlias(def: Def, viejo: string, nuevo: string): Def | nu
     const n = nuevo.trim();
     if (n === viejo) return def;
     if (!/^[a-z][a-z0-9_]{0,30}$/.test(n) || aliasesDe(def).some(a => a.alias === n)) return null;
-    const ref = <T extends RefCampo | null | undefined>(r: T): T => (r && r.alias === viejo ? { ...r, alias: n } : r);
-    const grupo = (g: GrupoFiltro): GrupoFiltro => ({ ...g, reglas: g.reglas.map(r => (r.tipo === 'grupo' ? grupo(r) : { ...r, ref: ref(r.ref) })) });
+    const cambiada = mapearRefs(def, r => (!r.calculado && r.alias === viejo ? { ...r, alias: n } : r));
     return {
-        ...def,
+        ...cambiada,
         tabla: def.tabla && def.tabla.alias === viejo ? { ...def.tabla, alias: n } : def.tabla,
-        uniones: def.uniones.map(u => ({
-            ...u,
-            alias: u.alias === viejo ? n : u.alias,
-            condiciones: u.condiciones.map(c => ({ desde: ref(c.desde), hasta: ref(c.hasta) })),
+        uniones: cambiada.uniones.map(u => (u.alias === viejo ? { ...u, alias: n } : u)),
+        calculados: def.calculados.map(c => ({
+            ...c,
+            formula: reemplazarAlias(c.formula, viejo, n),
+            columnas: c.columnas.map(x => (x.alias === viejo ? { ...x, alias: n } : x)),
         })),
-        columnas: def.columnas.map(c => ({ ...c, ref: ref(c.ref) })),
-        filtros: grupo(def.filtros),
-        resumen: {
-            medidas: def.resumen.medidas.map(m => ({ ...m, ref: ref(m.ref) })),
-            dimensiones: def.resumen.dimensiones.map(d => ({ ...d, ref: ref(d.ref) })),
-        },
-        orden: def.orden.map(o => ({ ...o, ref: ref(o.ref) })),
     };
+}
+
+// ─── Campos calculados ───────────────────────────────────────────────────────
+
+/** Campo calculado nuevo, con un nombre libre. */
+export function agregarCalculado(def: Def, formula = ''): { def: Def; id: string } {
+    const calculado: CampoCalculado = { id: nuevoId('f'), nombre: nombreCalculadoLibre(def), formula, columnas: [] };
+    return { def: { ...def, calculados: [...def.calculados, calculado] }, id: calculado.id };
+}
+
+/** Referencia a un campo calculado, para usarlo como columna, filtro, medida o agrupación. */
+export function refCalculado(c: CampoCalculado, tipo?: TipoCampo): RefCampo {
+    return { alias: '', campo: c.nombre, calculado: c.id, ...(tipo ? { tipo } : {}) };
+}
+
+/**
+ * Cambia un campo calculado. Las referencias a él toman el nombre nuevo y el tipo que da la fórmula (`tipo`); si deja
+ * de ser una fecha, sus agrupaciones dejan de agrupar por período.
+ */
+export function actualizarCalculado(def: Def, id: string, cambios: Partial<Pick<CampoCalculado, 'nombre' | 'formula' | 'columnas'>>, tipo?: TipoCampo): Def {
+    const actual = def.calculados.find(c => c.id === id);
+    if (!actual) return def;
+    const sig = { ...actual, ...cambios };
+    const conRefs = mapearRefs({ ...def, calculados: def.calculados.map(c => (c.id === id ? sig : c)) }, r =>
+        r.calculado === id ? { ...r, campo: sig.nombre, ...(tipo ? { tipo } : {}) } : r);
+    if (!tipo || esFecha(tipo)) return conRefs;
+    return {
+        ...conRefs,
+        resumen: {
+            ...conRefs.resumen,
+            dimensiones: conRefs.resumen.dimensiones.map(d => {
+                if (d.ref.calculado !== id || !d.fecha) return d;
+                const { fecha: _fecha, ...resto } = d;
+                return resto;
+            }),
+        },
+    };
+}
+
+/**
+ * Al pasar de SQL a visual, los campos calculados que ya existían (la misma fórmula, aunque escrita de otra manera)
+ * recuperan su nombre y su fórmula como la escribió la persona. Las columnas del resultado conservan el nombre que
+ * tenían en el SQL.
+ */
+export function conservarCalculados(nueva: Def, anterior: Def, zona: string): Def {
+    const sqlDe = (c: CampoCalculado) => compilarFormula(c.formula, {
+        zona,
+        tipoColumna: (alias, campo) => c.columnas.find(x => x.alias === alias && x.campo === campo)?.tipo,
+    }).resultado?.sql ?? null;
+    const previos = anterior.calculados.map(c => ({ c, sql: sqlDe(c) })).filter(x => x.sql);
+    const tomados = new Set<string>();
+    let def = nueva;
+    for (const c of nueva.calculados) {
+        const sql = sqlDe(c);
+        const previo = sql ? previos.find(x => x.sql === sql && !tomados.has(x.c.id)) : undefined;
+        if (!previo) continue;
+        tomados.add(previo.c.id);
+        const libre = !def.calculados.some(o => o.id !== c.id && o.nombre.trim().toLowerCase() === previo.c.nombre.trim().toLowerCase());
+        if (!libre) continue;
+        const antes = new Map(nombresDeSalida(def).map(x => [x.id, x.nombre]));
+        def = actualizarCalculado(def, c.id, { nombre: previo.c.nombre, formula: previo.c.formula, columnas: previo.c.columnas });
+        // Lo que cambió de nombre en el resultado vuelve a llamarse como en el SQL.
+        for (const x of nombresDeSalida(def)) {
+            const nombre = antes.get(x.id);
+            if (!nombre || nombre === x.nombre) continue;
+            def = {
+                ...def,
+                columnas: def.columnas.map(k => (k.id === x.id ? { ...k, nombre } : k)),
+                resumen: {
+                    ...def.resumen,
+                    medidas: def.resumen.medidas.map(k => (k.id === x.id ? { ...k, nombre } : k)),
+                    dimensiones: def.resumen.dimensiones.map(k => (k.id === x.id ? { ...k, nombre } : k)),
+                },
+            };
+        }
+    }
+    return def;
+}
+
+/** Quita un campo calculado y lo que lo usa. */
+export function quitarCalculado(def: Def, id: string): Def {
+    return sinReferencias(def, new Set(), new Set([id]));
+}
+
+/** Cuántos elementos usan un campo calculado, para avisarlo antes de quitarlo. */
+export function usosDeCalculado(def: Def, id: string): number {
+    return contarElementos(def) - contarElementos(quitarCalculado(def, id));
 }
 
 // ─── Columnas ────────────────────────────────────────────────────────────────
 
+const claveRef = (r: RefCampo) => (r.calculado ? `#${r.calculado}` : `${r.alias}.${r.campo}`);
+
 export function agregarColumnas(def: Def, refs: RefCampo[]): { def: Def; ids: string[] } {
-    const ya = new Set(def.columnas.map(c => `${c.ref.alias}.${c.ref.campo}`));
-    const nuevas: ColumnaVisual[] = refs.filter(r => !ya.has(`${r.alias}.${r.campo}`)).map(ref => ({ id: nuevoId('c'), ref }));
+    const ya = new Set(def.columnas.map(c => claveRef(c.ref)));
+    const nuevas: ColumnaVisual[] = refs.filter(r => !ya.has(claveRef(r))).map(ref => ({ id: nuevoId('c'), ref }));
     return { def: { ...def, columnas: [...def.columnas, ...nuevas] }, ids: nuevas.map(c => c.id) };
 }
 
@@ -213,16 +338,42 @@ export function agregarOrden(def: Def, salida: string, direccion: 'asc' | 'desc'
     return { def: { ...def, orden: [...def.orden.filter(o => o.salida !== salida), orden] }, id: orden.id };
 }
 
-export type TipoElemento = 'columna' | 'medida' | 'dimension' | 'orden';
+/** Condición sobre una medida del resumen ("solo los grupos con…"). */
+export function agregarCondicionResumen(def: Def, medida: string): { def: Def; id: string } {
+    const condicion: CondicionResumen = { id: nuevoId('h'), medida, operador: 'mayor' };
+    return { def: { ...def, resumen: { ...def.resumen, condiciones: [...def.resumen.condiciones, condicion] } }, id: condicion.id };
+}
 
-/** Quita una columna, medida, agrupación u orden (y los órdenes que apuntaban a lo quitado). */
+export function actualizarCondicionResumen(def: Def, id: string, cambios: Partial<Omit<CondicionResumen, 'id'>>): Def {
+    return {
+        ...def,
+        resumen: {
+            ...def.resumen,
+            condiciones: def.resumen.condiciones.map(c => {
+                if (c.id !== id) return c;
+                const sig = { ...c, ...cambios };
+                if (sig.operador !== 'entre') delete sig.valor2;
+                return sig;
+            }),
+        },
+    };
+}
+
+export type TipoElemento = 'columna' | 'medida' | 'dimension' | 'orden' | 'condicion';
+
+/** Quita una columna, medida (con sus condiciones), agrupación, orden o condición del resumen, y los órdenes por lo quitado. */
 export function quitarElemento(def: Def, tipo: TipoElemento, id: string): Def {
     const orden = def.orden.filter(o => o.id !== id && o.salida !== id);
     switch (tipo) {
         case 'columna': return { ...def, columnas: def.columnas.filter(c => c.id !== id), orden };
-        case 'medida': return { ...def, resumen: { ...def.resumen, medidas: def.resumen.medidas.filter(m => m.id !== id) }, orden };
+        case 'medida': return {
+            ...def,
+            resumen: { ...def.resumen, medidas: def.resumen.medidas.filter(m => m.id !== id), condiciones: def.resumen.condiciones.filter(c => c.medida !== id) },
+            orden,
+        };
         case 'dimension': return { ...def, resumen: { ...def.resumen, dimensiones: def.resumen.dimensiones.filter(d => d.id !== id) }, orden };
         case 'orden': return { ...def, orden };
+        case 'condicion': return { ...def, resumen: { ...def.resumen, condiciones: def.resumen.condiciones.filter(c => c.id !== id) } };
     }
 }
 
@@ -267,5 +418,5 @@ export function actualizarOrden(def: Def, id: string, cambios: Partial<Omit<Orde
 /** Deja de resumir: quita medidas y agrupaciones (y los órdenes por ellas). */
 export function sinResumen(def: Def): Def {
     const ids = new Set([...def.resumen.medidas, ...def.resumen.dimensiones].map(x => x.id));
-    return { ...def, resumen: { medidas: [], dimensiones: [] }, orden: def.orden.filter(o => !o.salida || !ids.has(o.salida)) };
+    return { ...def, resumen: { medidas: [], dimensiones: [], condiciones: [] }, orden: def.orden.filter(o => !o.salida || !ids.has(o.salida)) };
 }
