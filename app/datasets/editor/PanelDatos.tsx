@@ -39,6 +39,8 @@ export const VARIABLES_SISTEMA: { nombre: string; descripcion: string }[] = [
     { nombre: 'MES_ACTUAL', descripcion: 'Número del mes (1-12)' },
     { nombre: 'ANIO_ACTUAL', descripcion: 'Año (ej. 2026)' },
     { nombre: 'DIA_ACTUAL', descripcion: 'Día del mes' },
+    { nombre: 'INICIO_PERIODO', descripcion: 'Primer día del período que calcula un indicador (sin indicador, el del mes en curso)' },
+    { nombre: 'FIN_PERIODO', descripcion: 'Último día del período que calcula un indicador (con hora: columna::date <= {{FIN_PERIODO}})' },
 ];
 
 const identificador = (nombre: string) => (/^[a-z_][a-z_\d]*$/.test(nombre) ? nombre : `"${nombre.replace(/"/g, '""')}"`);

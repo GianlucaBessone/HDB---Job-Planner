@@ -7,7 +7,9 @@
  *    (dos llamadas simultáneas no ejecutan lo mismo, y una falla o un corte no provocan re-ejecuciones). Una
  *    programación que ya no tiene más ejecuciones (una sola vez, o vencida) queda pausada.
  * 4. Ejecuta de a `PARALELO` con un presupuesto de tiempo por llamada: lo que no entra queda para el próximo llamado.
- * 5. Manda los avisos de falla juntos al final (uno por persona).
+ * 5. Después de cada ejecución exitosa, actualiza los indicadores automáticos de ese dataset
+ *    (lib/okr/kpiAutomatico.ts).
+ * 6. Manda los avisos de falla juntos al final (uno por persona): los de datasets y los de indicadores.
  *
  * Si se perdieron varias ejecuciones (el cron no llamó), se ejecuta una vez y se programa la siguiente.
  */
@@ -16,6 +18,7 @@ import { ejecutarDataset, marcarEjecucionesInterrumpidas } from '@/lib/datasetEn
 import { enviarAvisosDatasets } from './avisosDataset';
 import type { EventoAlerta } from './alertas';
 import { programacionDeDataset, proximaEjecucion } from './programacion';
+import { actualizarKpisDelDataset, enviarAvisosKpi, type AvisoKpi } from '@/lib/okr/kpiAutomatico';
 
 export const PARALELO = 2;
 /** Por debajo del `maxDuration` de la ruta (300 s), con margen para los avisos y el latido. */
@@ -31,6 +34,8 @@ export interface ResultadoCron {
     inicializados: number;
     interrumpidas: number;
     avisos: { avisos: number; destinatarios: number };
+    /** Indicadores automáticos actualizados después de las ejecuciones (y avisos a sus responsables). */
+    kpis: { actualizados: number; sinCambios: number; errores: number; pospuestos: number; avisos: number };
     duracionMs: number;
     detalles: { codigo: string; estado: 'Exitosa' | 'Error' | 'Pospuesto'; error?: string }[];
 }
@@ -96,6 +101,8 @@ export async function correrCronDatasets(opciones: { presupuestoMs?: number; par
 
     const detalles: ResultadoCron['detalles'] = [];
     const avisos: EventoAlerta[] = [];
+    const avisosKpi: AvisoKpi[] = [];
+    const kpis = { actualizados: 0, sinCambios: 0, errores: 0, pospuestos: 0, avisos: 0 };
     const cola = [...pendientes];
 
     const trabajar = async () => {
@@ -111,17 +118,34 @@ export async function correrCronDatasets(opciones: { presupuestoMs?: number; par
                 data: siguiente(ds, new Date()),
             });
             if (tomado.count === 0) continue; // lo tomó otra llamada
+            let resultado: Awaited<ReturnType<typeof ejecutarDataset>>;
             try {
-                await ejecutarDataset(ds.id, { origen: 'programada', avisos });
+                resultado = await ejecutarDataset(ds.id, { origen: 'programada', avisos });
                 detalles.push({ codigo: ds.codigoDataset, estado: 'Exitosa' });
             } catch (err) {
                 detalles.push({ codigo: ds.codigoDataset, estado: 'Error', error: err instanceof Error ? err.message : String(err) });
+                continue;
+            }
+            // Los indicadores del dataset: con el mismo resultado o, si usa variables de período, ejecutándolo por período.
+            try {
+                const r = await actualizarKpisDelDataset(ds.id, { datos: resultado.datos, ejecucionId: resultado.ejecucionId ?? null }, {
+                    avisos: avisosKpi,
+                    avisosDataset: avisos,
+                    puedeEjecutar: () => Date.now() - inicio + timeoutMs <= presupuesto,
+                });
+                kpis.actualizados += r.actualizados;
+                kpis.sinCambios += r.sinCambios;
+                kpis.errores += r.errores;
+                kpis.pospuestos += r.pospuestos;
+            } catch (err) {
+                console.error('[CRON-DATASETS] no se pudieron actualizar los indicadores de', ds.codigoDataset, err);
             }
         }
     };
     await Promise.all(Array.from({ length: Math.max(1, Math.min(paralelo, cola.length || 1)) }, trabajar));
 
     const enviados = await enviarAvisosDatasets(avisos);
+    kpis.avisos = await enviarAvisosKpi(avisosKpi);
 
     return {
         pendientes: pendientes.length,
@@ -131,6 +155,7 @@ export async function correrCronDatasets(opciones: { presupuestoMs?: number; par
         inicializados: sinProxima.length,
         interrumpidas,
         avisos: enviados,
+        kpis,
         duracionMs: Date.now() - inicio,
         detalles,
     };

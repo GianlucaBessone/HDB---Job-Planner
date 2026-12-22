@@ -1,14 +1,17 @@
 'use client';
 
 import React, { useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
 import dynamic from 'next/dynamic';
-import { Pencil, PenLine, RefreshCw } from 'lucide-react';
-import { Badge, BarraAvance, Button, Drawer, EmptyState, ErrorState, EstadoCumplimiento, LoadingState, Skeleton } from '@/components/ui';
+import { AlertTriangle, CalendarClock, Pencil, PenLine, RefreshCw } from 'lucide-react';
+import { Badge, BarraAvance, Button, Drawer, EmptyState, ErrorState, EstadoCumplimiento, LoadingState, Select, Skeleton } from '@/components/ui';
 import { cn } from '@/lib/cn';
 import { COLOR_ESTADO, formatoEje } from '@/lib/graficos/tema';
-import { ETIQUETA_AGREGACION } from '@/lib/okr/esquemas';
+import { ETIQUETA_AGREGACION, ETIQUETA_PERIODO_CALCULO, agregacionDe } from '@/lib/okr/automaticos';
+import { ZONA_HORARIA_PREDETERMINADA } from '@/lib/datos/zonaHoraria';
+import { useAcceso } from '@/lib/store/useAccessStore';
 import { ETIQUETA_SENTIDO, ETIQUETA_TIPO_VALOR, calcularCumplimiento, formatearValor, limitesRango, textoObjetivo, umbralRiesgo } from '@/lib/okr/indicadores';
-import { etiquetaCorta, periodoDeClave } from '@/lib/okr/periodos';
+import { etiquetaCorta, periodoDeClave, periodosParaRegistrar } from '@/lib/okr/periodos';
 import type { DetalleKpi, KpiFila, RegistroFila } from '@/lib/okr/tipos';
 import { fechaCorta, fechaHora } from '../okr/formato';
 
@@ -33,6 +36,7 @@ export default function DetalleIndicador({
     onActualizar,
     onEditar,
     onIrAPlanes,
+    actualizando = false,
 }: {
     kpiId: string | null;
     /** Cambia después de registrar o editar: vuelve a pedir el detalle. */
@@ -40,9 +44,11 @@ export default function DetalleIndicador({
     puedeGestionar: boolean;
     onCerrar: () => void;
     onRegistrar: (k: KpiFila) => void;
-    onActualizar: (k: KpiFila) => void;
+    /** Sin período: "Actualizar ahora"; con período: recalcular ese período. */
+    onActualizar: (k: KpiFila, periodo?: string) => void;
     onEditar: (k: KpiFila) => void;
     onIrAPlanes?: () => void;
+    actualizando?: boolean;
 }) {
     const [detalle, setDetalle] = useState<DetalleKpi | null>(null);
     const [error, setError] = useState<string | null>(null);
@@ -143,7 +149,7 @@ export default function DetalleIndicador({
     const acciones = k && puedeGestionar ? (
         <div className="flex items-center gap-2">
             {k.automatico ? (
-                <Button size="sm" icon={<RefreshCw />} onClick={() => onActualizar(k)} disabled={k.estado !== 'Activo'}>Actualizar ahora</Button>
+                <Button size="sm" icon={<RefreshCw />} onClick={() => onActualizar(k)} isLoading={actualizando} disabled={k.estado !== 'Activo' || actualizando}>Actualizar ahora</Button>
             ) : (
                 <Button size="sm" icon={<PenLine />} onClick={() => onRegistrar(k)} disabled={k.estado !== 'Activo'}>Registrar</Button>
             )}
@@ -213,6 +219,10 @@ export default function DetalleIndicador({
                             </div>
                         </dl>
 
+                        {k.automatico && k.actualizacion && (
+                            <ActualizacionAutomatica k={k} puedeGestionar={puedeGestionar} actualizando={actualizando} onRecalcular={p => onActualizar(k, p)} />
+                        )}
+
                         <PanelGrafico
                             titulo="Evolución"
                             subtitulo={`Últimos ${vigentes.length} ${vigentes.length === 1 ? 'período registrado' : 'períodos registrados'}`}
@@ -230,18 +240,7 @@ export default function DetalleIndicador({
                                 <Dato termino="Responsable de carga">{k.responsableCarga?.nombreCompleto ?? 'Sin asignar'}</Dato>
                                 <Dato termino="Frecuencia">{k.frecuencia}</Dato>
                                 <Dato termino="Tipo de valor">{ETIQUETA_TIPO_VALOR[k.tipoValor]}{k.unidadMedida && k.tipoValor !== 'porcentaje' ? ` (${k.unidadMedida})` : ''}</Dato>
-                                <Dato termino="Origen">
-                                    {k.automatico ? (
-                                        <>
-                                            Dataset {k.dataset ? `${k.dataset.codigoDataset} · ${k.dataset.nombre}` : '(sin dataset)'}
-                                            <span className="block text-xs text-muted-foreground">
-                                                {k.funcionAgregacion ? ETIQUETA_AGREGACION[k.funcionAgregacion.toUpperCase() as keyof typeof ETIQUETA_AGREGACION] ?? k.funcionAgregacion : 'Primer valor'}
-                                                {k.campoValor ? ` de ${k.campoValor}` : ''}
-                                                {k.permiteCargaManual ? ' · admite carga manual' : ''}
-                                            </span>
-                                        </>
-                                    ) : 'Carga manual'}
-                                </Dato>
+                                <Dato termino="Origen">{k.automatico ? 'Automático, desde un dataset' : 'Carga manual'}</Dato>
                                 {k.esSgi && <Dato termino="SGI">Objetivo de calidad</Dato>}
                                 {k.formulaCalculo && <Dato termino="Fórmula">{k.formulaCalculo}</Dato>}
                                 {k.fuenteDatos && <Dato termino="Fuente del dato">{k.fuenteDatos}</Dato>}
@@ -311,6 +310,91 @@ export default function DetalleIndicador({
                 )}
             </div>
         </Drawer>
+    );
+}
+
+/**
+ * Cómo se actualiza un automático: de qué dataset y columna sale, cuándo se ejecuta, qué período calcula, cómo salió
+ * la última vez (con el error y la ejecución que falló) y, si la consulta filtra por período, recalcular uno pasado.
+ */
+function ActualizacionAutomatica({ k, puedeGestionar, actualizando, onRecalcular }: {
+    k: KpiFila;
+    puedeGestionar: boolean;
+    actualizando: boolean;
+    onRecalcular: (periodo: string) => void;
+}) {
+    const { puedeVer } = useAcceso();
+    const a = k.actualizacion!;
+    const verDatasets = puedeVer('/datasets');
+    const periodos = useMemo(() => periodosParaRegistrar(k.frecuencia, new Date(), ZONA_HORARIA_PREDETERMINADA, 12), [k.frecuencia]);
+    const [periodo, setPeriodo] = useState(a.periodo.clave);
+    const agregacion = agregacionDe(k.funcionAgregacion);
+    const calculo = `${agregacion ? ETIQUETA_AGREGACION[agregacion] : k.funcionAgregacion ?? 'Primer valor'}${k.campoValor ? ` de ${k.campoValor}` : ' de filas'}`;
+    const enlaceDataset = k.dataset && verDatasets ? `/datasets?dataset=${encodeURIComponent(k.dataset.id)}` : null;
+
+    return (
+        <section aria-labelledby="actualizacion-kpi" className="rounded-lg border border-border bg-card px-4 py-3">
+            <div className="mb-2 flex flex-wrap items-center gap-2">
+                <h3 id="actualizacion-kpi" className="mr-auto text-sm font-semibold text-foreground">Actualización automática</h3>
+                {a.estado === 'error' ? <Badge tone="danger">Falló</Badge> : a.estado === 'ok' ? <Badge tone="success">Al día</Badge> : <Badge tone="neutral">Sin actualizar</Badge>}
+            </div>
+            <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2 text-sm">
+                <Dato termino="Dataset">
+                    {k.dataset ? (enlaceDataset ? <Link href={enlaceDataset} className="text-primary hover:underline">{k.dataset.codigoDataset} · {k.dataset.nombre}</Link> : `${k.dataset.codigoDataset} · ${k.dataset.nombre}`) : 'Sin dataset'}
+                </Dato>
+                <Dato termino="Cálculo">{calculo}{k.permiteCargaManual ? ' · admite carga manual' : ''}</Dato>
+                <Dato termino="Se ejecuta">
+                    {a.programado ? (
+                        <>{a.programacion}{a.proxima && <span className="block text-xs text-muted-foreground">Próxima: {fechaHora(a.proxima)}</span>}</>
+                    ) : (
+                        <span className="inline-flex items-start gap-1 text-warning-700 dark:text-warning-300">
+                            <CalendarClock className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                            <span>{a.programacion}: se actualiza solo con «Actualizar ahora».{enlaceDataset && <> <Link href={enlaceDataset} className="text-primary hover:underline">Programar</Link></>}</span>
+                        </span>
+                    )}
+                </Dato>
+                <Dato termino="Período que calcula">
+                    {ETIQUETA_PERIODO_CALCULO[k.periodoCalculo]}
+                    <span className="block text-xs text-muted-foreground">Hoy: {a.periodo.etiqueta}</span>
+                </Dato>
+                <Dato termino="Última actualización">{a.ultima ? fechaHora(a.ultima) : 'Nunca'}</Dato>
+                {a.intento && a.intento !== a.ultima && <Dato termino="Último intento">{fechaHora(a.intento)}</Dato>}
+            </dl>
+
+            {a.estado === 'error' && a.error && (
+                <div role="alert" className="mt-3 flex items-start gap-2 rounded-md border border-danger-200 bg-danger-50 px-3 py-2 text-sm text-danger-800 dark:border-danger-900 dark:bg-danger-950/40 dark:text-danger-300">
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                    <div className="min-w-0">
+                        <p className="break-words">{a.error}</p>
+                        {a.ejecucionId && k.dataset && verDatasets && (
+                            <Link href={`/datasets?dataset=${encodeURIComponent(k.dataset.id)}&ejecucion=${encodeURIComponent(a.ejecucionId)}`} className="text-xs font-medium underline">
+                                Ver la ejecución que falló
+                            </Link>
+                        )}
+                    </div>
+                </div>
+            )}
+
+            {puedeGestionar && k.estado === 'Activo' && (
+                a.usaPeriodo ? (
+                    <div className="mt-3 flex flex-wrap items-end gap-2 border-t border-border pt-3">
+                        <div className="w-52">
+                            <Select label="Recalcular un período" value={periodo} onChange={e => setPeriodo(e.target.value)} disabled={actualizando}>
+                                {periodos.map(p => <option key={p.clave} value={p.clave}>{p.etiqueta}</option>)}
+                            </Select>
+                        </div>
+                        <Button size="sm" variant="secondary" icon={<RefreshCw />} onClick={() => onRecalcular(periodo)} isLoading={actualizando} disabled={actualizando} className="mb-0.5">
+                            Recalcular
+                        </Button>
+                        <p className="basis-full text-xs text-muted-foreground">Ejecuta el dataset con las fechas de ese período y reemplaza su valor si cambió.</p>
+                    </div>
+                ) : (
+                    <p className="mt-3 border-t border-border pt-3 text-xs text-muted-foreground">
+                        Para recalcular un período pasado, la consulta del dataset tiene que filtrar las fechas con {'{{INICIO_PERIODO}}'} y {'{{FIN_PERIODO}}'}.
+                    </p>
+                )
+            )}
+        </section>
     );
 }
 

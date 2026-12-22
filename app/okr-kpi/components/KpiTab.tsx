@@ -1,8 +1,8 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { useRouter } from 'next/navigation';
-import { BarChart3, ClipboardList, Database, Eye, FolderTree, Pencil, PencilLine, PenLine, Plus, Power, RefreshCw, Trash2 } from 'lucide-react';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { AlertTriangle, BarChart3, ClipboardList, Database, Eye, FolderTree, Pencil, PencilLine, PenLine, Plus, Power, RefreshCw, Trash2 } from 'lucide-react';
 import { showToast } from '@/components/Toast';
 import { useCommandStore } from '@/lib/store/useCommandStore';
 import {
@@ -26,6 +26,7 @@ type Agrupar = 'ninguno' | 'area' | 'categoria' | 'okr';
 
 const PENDIENTES = 'carga';
 const MIOS = 'mios';
+const FALLAS = 'actualizacion';
 
 const ETIQUETA_CUMPLIMIENTO: Record<string, string> = { Cumple: 'Cumple', 'En Riesgo': 'En riesgo', 'No Cumple': 'No cumple', '': 'Sin datos' };
 
@@ -33,6 +34,8 @@ const tonoDe = (k: KpiFila): TonoEstado => (k.estadoCumplimiento ? CUMPLIMIENTO[
 
 /** Lo que falta cargar: el período manual sin registrar o el automático sin actualizar. */
 const faltaCargar = (k: KpiFila) => k.estado === 'Activo' && (!!k.pendiente || !!k.desactualizado);
+/** Automático cuya última actualización falló. */
+const conFalla = (k: KpiFila) => k.estado === 'Activo' && k.actualizacion?.estado === 'error';
 
 /**
  * Indicadores (KPI): grilla compacta con filtros, agrupación, tendencia y estado de carga, para encontrar y
@@ -133,23 +136,37 @@ export default function KpiTab({
 
     const propios = useMemo(() => (soloSgi ? kpis.filter(k => k.esSgi) : kpis), [kpis, soloSgi]);
 
+    // ?kpi=<id> (desde un aviso) abre el detalle. Solo la pestaña Indicadores, que tiene todos.
+    const kpiParam = useSearchParams().get('kpi');
+    useEffect(() => {
+        if (kpiParam && !soloSgi) setDetalle(kpiParam);
+    }, [kpiParam, soloSgi]);
+
     /** Reemplaza una fila (después de registrar o editar) sin volver a pedir la lista. */
     const ponerFila = (fila: KpiFila) => {
         setKpis(lista => (lista.some(k => k.id === fila.id) ? lista.map(k => (k.id === fila.id ? fila : k)) : [...lista, fila]));
         setVersion(v => v + 1);
     };
 
-    const actualizar = async (k: KpiFila) => {
+    /** "Actualizar ahora" (sin período) o "Recalcular" un período pasado. */
+    const actualizar = async (k: KpiFila, periodo?: string) => {
         setActualizando(k.id);
         try {
-            const r = await fetch(`/api/okr-kpi/kpi/${k.id}/sincronizar`, { method: 'POST' });
+            const r = await fetch(`/api/okr-kpi/kpi/${k.id}/sincronizar`, {
+                method: 'POST',
+                ...(periodo ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ periodo }) } : {}),
+            });
             const json = await r.json().catch(() => null);
+            // Una falla del dataset (422) también devuelve el indicador, con el error guardado.
+            if (json?.kpi) ponerFila(json.kpi);
             if (!r.ok) {
                 showToast(json?.error || 'No se pudo actualizar el indicador', 'error');
                 return;
             }
-            ponerFila(json.kpi);
-            showToast(`${k.codigoKpi}: ${formatearValor(json.valor, k)} en ${json.periodo?.etiqueta ?? 'el período en curso'}`);
+            const etiqueta = json.periodo?.etiqueta ?? 'el período';
+            showToast(json.resultado === 'sin_cambios'
+                ? `${k.codigoKpi}: sin cambios (${formatearValor(json.valor, k)} en ${etiqueta})`
+                : `${k.codigoKpi}: ${formatearValor(json.valor, k)} en ${etiqueta}`);
         } catch {
             showToast('No se pudo conectar con el servidor', 'error');
         } finally {
@@ -194,6 +211,7 @@ export default function KpiTab({
             { id: 'cumplimiento', etiqueta: 'Cumplimiento', opciones: opcionesDesde(propios, k => k.estadoCumplimiento ?? '', c => ETIQUETA_CUMPLIMIENTO[c] ?? c) },
             { id: 'estado', etiqueta: 'Estado', opciones: opcionesDesde(propios, k => k.estado) },
             { id: PENDIENTES, etiqueta: 'Carga', multiple: false, opciones: [{ valor: 'si', etiqueta: 'Falta cargar', cantidad: propios.filter(faltaCargar).length }] },
+            ...(propios.some(conFalla) ? [{ id: FALLAS, etiqueta: 'Actualización', multiple: false, opciones: [{ valor: 'si', etiqueta: 'Con error', cantidad: propios.filter(conFalla).length }] }] : []),
             ...(user?.id ? [{ id: MIOS, etiqueta: 'Míos', multiple: false, opciones: [{ valor: 'si', etiqueta: 'Mis indicadores', cantidad: mios }] }] : []),
         ];
     }, [propios, filtros.valores.area, user?.id]);
@@ -211,6 +229,7 @@ export default function KpiTab({
             coincideFiltro(v.cumplimiento, k.estadoCumplimiento ?? '') &&
             coincideFiltro(v.estado, k.estado) &&
             (!(v[PENDIENTES]?.length) || faltaCargar(k)) &&
+            (!(v[FALLAS]?.length) || conFalla(k)) &&
             (!(v[MIOS]?.length) || (!!user?.id && k.responsableCarga?.id === user.id))
         );
     }, [propios, filtros.busqueda, filtros.valores, user?.id]);
@@ -222,6 +241,7 @@ export default function KpiTab({
             pendientes: activos.filter(k => k.pendiente).length,
             desactualizados: activos.filter(k => k.desactualizado).length,
             noCumplen: activos.filter(k => k.estadoCumplimiento === 'No Cumple').length,
+            fallas: activos.filter(conFalla).length,
         };
     }, [propios]);
 
@@ -252,11 +272,18 @@ export default function KpiTab({
                 <div className="min-w-[11rem] max-w-[20rem]">
                     <div className="font-medium text-foreground truncate" title={k.nombre}>{k.nombre}</div>
                     <div className="flex items-center gap-1 text-xs text-muted-foreground truncate">
-                        {k.automatico && (
-                            <span className="inline-flex shrink-0 items-center gap-0.5 text-info-700 dark:text-info-300" title={k.dataset ? `Automático: ${k.dataset.codigoDataset} · ${k.dataset.nombre}` : 'Automático'}>
+                        {k.automatico && (conFalla(k) ? (
+                            <Tooltip content={`No se pudo actualizar: ${k.actualizacion?.error ?? 'error desconocido'}`}>
+                                <span tabIndex={0} className="inline-flex shrink-0 items-center gap-0.5 font-medium text-danger-700 dark:text-danger-400">
+                                    <AlertTriangle className="h-3 w-3" aria-hidden="true" /> Auto con error ·
+                                </span>
+                            </Tooltip>
+                        ) : (
+                            <span className="inline-flex shrink-0 items-center gap-0.5 text-info-700 dark:text-info-300"
+                                title={[k.dataset ? `Automático: ${k.dataset.codigoDataset} · ${k.dataset.nombre}` : 'Automático', k.actualizacion?.programacion].filter(Boolean).join(' · ')}>
                                 <Database className="h-3 w-3" aria-hidden="true" /> Auto ·
                             </span>
-                        )}
+                        ))}
                         <span className="truncate">
                             {[k.categoria?.nombre, k.okr?.codigoOkr, k.frecuencia, k.esSgi && !soloSgi ? 'SGI' : null].filter(Boolean).join(' · ')}
                             {k.estado !== 'Activo' && <> · <span className="font-medium">Inactivo</span></>}
@@ -343,7 +370,7 @@ export default function KpiTab({
         },
         {
             id: 'carga', encabezado: 'Carga', oculta: true,
-            valor: k => (k.estado !== 'Activo' ? 'Inactivo' : k.pendiente ? `Falta ${k.pendiente.etiqueta}` : k.desactualizado ? `Sin actualizar ${k.desactualizado.etiqueta}` : 'Al día'),
+            valor: k => (k.estado !== 'Activo' ? 'Inactivo' : conFalla(k) ? 'Error al actualizar' : k.pendiente ? `Falta ${k.pendiente.etiqueta}` : k.desactualizado ? `Sin actualizar ${k.desactualizado.etiqueta}` : 'Al día'),
         },
         {
             id: 'acciones', encabezado: 'Acciones', ocultable: false, ordenable: false, exportable: false, alinear: 'fin', ancho: 140, fija: 'fin',
@@ -406,6 +433,11 @@ export default function KpiTab({
                             {resumen.pendientes + resumen.desactualizados > 0 && (
                                 <> · <button type="button" className="btn-icon-inline text-info-700 dark:text-info-300 hover:underline" onClick={mostrarFaltan}>
                                     {resumen.pendientes + resumen.desactualizados} sin cargar en su último período
+                                </button></>
+                            )}
+                            {resumen.fallas > 0 && (
+                                <> · <button type="button" className="btn-icon-inline text-danger-700 dark:text-danger-400 hover:underline" onClick={() => filtros.setValor(FALLAS, ['si'])}>
+                                    {resumen.fallas} {resumen.fallas === 1 ? 'automático no se pudo actualizar' : 'automáticos no se pudieron actualizar'}
                                 </button></>
                             )}
                             {resumen.noCumplen > 0 && (
@@ -523,6 +555,7 @@ export default function KpiTab({
                 onCerrar={() => setDetalle(null)}
                 onRegistrar={k => setRegistrar(k)}
                 onActualizar={actualizar}
+                actualizando={!!detalle && actualizando === detalle}
                 onEditar={k => setFormulario({ kpi: k })}
                 onIrAPlanes={onIrAPlanes ? () => { setDetalle(null); onIrAPlanes(); } : undefined}
             />

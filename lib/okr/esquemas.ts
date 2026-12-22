@@ -4,6 +4,7 @@ import { ESTADOS_OKR, FRECUENCIAS_REVISION, TIPOS_OKR } from './objetivos';
 import { SENTIDOS, TIPOS_VALOR, errorDeValor } from './indicadores';
 import { FRECUENCIAS } from './periodos';
 import { MAXIMO_LOTE } from './planilla';
+import { ETIQUETA_AGREGACION, FUNCIONES_GUARDADAS, PERIODOS_CALCULO } from './automaticos';
 
 const textoOpcional = (max: number, mensaje: string) =>
     z.string().max(max, mensaje).nullable().optional().transform(v => (v === undefined ? undefined : v?.trim() ? v.trim() : null));
@@ -75,16 +76,9 @@ export function mensajeZod(error: z.ZodError): { error: string; detalles: string
 const numeroFinito = (mensaje: string) => z.number({ error: mensaje }).refine(v => Number.isFinite(v) && Math.abs(v) < 1e12, 'El número es demasiado grande');
 const numeroOpcional = (mensaje: string) => numeroFinito(mensaje).nullable().optional();
 
-/** Funciones para llevar las filas del dataset a un valor (`extraerValorParaKpi`). */
-export const FUNCIONES_AGREGACION = ['SUM', 'AVG', 'MIN', 'MAX', 'COUNT', 'LAST'] as const;
-export const ETIQUETA_AGREGACION: Record<(typeof FUNCIONES_AGREGACION)[number], string> = {
-    SUM: 'Suma',
-    AVG: 'Promedio',
-    MIN: 'Mínimo',
-    MAX: 'Máximo',
-    COUNT: 'Cantidad de filas',
-    LAST: 'Primer valor',
-};
+/** Funciones para llevar las filas del dataset a un valor (`lib/okr/automaticos.ts`; null = primer valor). */
+export const FUNCIONES_AGREGACION = FUNCIONES_GUARDADAS;
+export { ETIQUETA_AGREGACION };
 
 const camposKpi = {
     nombre: z.string({ error: 'El nombre es obligatorio' }).trim().min(3, 'El nombre tiene que tener al menos 3 caracteres').max(200, 'El nombre admite hasta 200 caracteres'),
@@ -107,6 +101,7 @@ const camposKpi = {
     campoValor: textoOpcional(120, 'El campo admite hasta 120 caracteres'),
     funcionAgregacion: z.enum(FUNCIONES_AGREGACION, { error: 'Función no válida' }).nullable().optional(),
     permiteCargaManual: z.boolean().optional(),
+    periodoCalculo: z.enum(PERIODOS_CALCULO, { error: 'Elegí qué período se calcula' }).optional(),
     formulaCalculo: textoOpcional(2000, 'La fórmula admite hasta 2.000 caracteres'),
     fuenteDatos: textoOpcional(500, 'La fuente admite hasta 500 caracteres'),
     estado: z.enum(['Activo', 'Inactivo'], { error: 'Estado no válido' }).optional(),
@@ -158,7 +153,7 @@ export function validarKpiCombinado(guardado: Record<string, unknown>, cambios: 
     return kpiEsquema.safeParse({ ...guardado, ...cambios });
 }
 
-const clavePeriodo = z.string({ error: 'Elegí el período' }).trim().regex(/^\d{4}(-(\d{2}(-\d{2})?|W\d{2}|T[1-4]|S[12]))?$/, 'El período no es válido');
+export const clavePeriodo = z.string({ error: 'Elegí el período' }).trim().regex(/^\d{4}(-(\d{2}(-\d{2})?|W\d{2}|T[1-4]|S[12]))?$/, 'El período no es válido');
 
 export const registroEsquema = z.object({
     periodo: clavePeriodo,
@@ -177,6 +172,17 @@ export const registroEsquema = z.object({
 });
 
 /** Carga masiva (`POST /api/okr-kpi/registros/lote`): las filas modificadas de la planilla. */
+/** Vista previa del valor de un automático con el último resultado del dataset. */
+export const vistaPreviaEsquema = z.object({
+    datasetId: z.string({ error: 'Elegí el dataset' }).min(1, 'Elegí el dataset'),
+    campoValor: textoOpcional(120, 'El campo admite hasta 120 caracteres'),
+    funcionAgregacion: z.enum(FUNCIONES_AGREGACION, { error: 'Función no válida' }).nullable().optional(),
+    tipoValor: z.enum(TIPOS_VALOR, { error: 'Tipo de valor no válido' }).optional(),
+});
+
+/** "Actualizar ahora" o "Recalcular período" de un indicador automático (sin período: el que corresponde). */
+export const actualizacionEsquema = z.object({ periodo: clavePeriodo.nullable().optional() }, { error: 'El cuerpo no es válido' });
+
 export const loteEsquema = z.object({
     filas: z
         .array(
