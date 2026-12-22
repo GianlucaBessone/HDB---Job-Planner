@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { calcularAvanceOkr, motivosAtencion } from '@/lib/okr/objetivos';
-import { fechaDeRegistro, frecuenciaValida, periodoDe, registroPendiente, ultimoPeriodoCerrado } from '@/lib/okr/periodos';
+import { actualizacionPendiente, fechaDeRegistro, frecuenciaValida, periodoDe, ultimoPeriodoCerrado } from '@/lib/okr/periodos';
 
 const ZONA = 'America/Argentina/Buenos_Aires';
 const kpi = (ultimoValor: number | null, valorObjetivo = 100, estado = 'Activo') => ({ ultimoValor, valorObjetivo, estado });
@@ -26,13 +26,13 @@ test('avance: inactivos no cuentan; sin datos; umbrales', () => {
 
 test('períodos por frecuencia', () => {
     const d = { anio: 2026, mes: 12, dia: 22 }; // martes
-    assert.deepEqual(periodoDe('Diario', d), { inicio: '2026-12-22', fin: '2026-12-22', etiqueta: '22/12/2026' });
-    assert.deepEqual(periodoDe('Semanal', d), { inicio: '2026-12-21', fin: '2026-12-27', etiqueta: 'semana del 21/12' });
+    assert.deepEqual(periodoDe('Diario', d), { clave: '2026-12-22', inicio: '2026-12-22', fin: '2026-12-22', etiqueta: '22/12/2026' });
+    assert.deepEqual(periodoDe('Semanal', d), { clave: '2026-W52', inicio: '2026-12-21', fin: '2026-12-27', etiqueta: 'semana del 21/12' });
     assert.deepEqual(periodoDe('Semanal', { anio: 2026, mes: 12, dia: 27 }).inicio, '2026-12-21'); // domingo
-    assert.deepEqual(periodoDe('Mensual', { anio: 2028, mes: 2, dia: 10 }), { inicio: '2028-02-01', fin: '2028-02-29', etiqueta: 'febrero 2028' });
-    assert.deepEqual(periodoDe('Trimestral', d), { inicio: '2026-10-01', fin: '2026-12-31', etiqueta: 'T4 2026' });
-    assert.deepEqual(periodoDe('Semestral', { anio: 2026, mes: 6, dia: 30 }), { inicio: '2026-01-01', fin: '2026-06-30', etiqueta: 'S1 2026' });
-    assert.deepEqual(periodoDe('Anual', d), { inicio: '2026-01-01', fin: '2026-12-31', etiqueta: '2026' });
+    assert.deepEqual(periodoDe('Mensual', { anio: 2028, mes: 2, dia: 10 }), { clave: '2028-02', inicio: '2028-02-01', fin: '2028-02-29', etiqueta: 'febrero 2028' });
+    assert.deepEqual(periodoDe('Trimestral', d), { clave: '2026-T4', inicio: '2026-10-01', fin: '2026-12-31', etiqueta: 'T4 2026' });
+    assert.deepEqual(periodoDe('Semestral', { anio: 2026, mes: 6, dia: 30 }), { clave: '2026-S1', inicio: '2026-01-01', fin: '2026-06-30', etiqueta: 'S1 2026' });
+    assert.deepEqual(periodoDe('Anual', d), { clave: '2026', inicio: '2026-01-01', fin: '2026-12-31', etiqueta: '2026' });
     assert.equal(ultimoPeriodoCerrado('Mensual', d).etiqueta, 'noviembre 2026');
     assert.equal(ultimoPeriodoCerrado('Mensual', { anio: 2026, mes: 1, dia: 5 }).etiqueta, 'diciembre 2025');
     assert.equal(ultimoPeriodoCerrado('Trimestral', d).etiqueta, 'T3 2026');
@@ -50,36 +50,37 @@ test('fecha de un registro: sin hora se toma tal cual; con hora, en la zona', ()
     assert.deepEqual(fechaDeRegistro(new Date('2026-12-01T01:00:00Z'), ZONA), { anio: 2026, mes: 11, dia: 30 });
 });
 
-test('registro pendiente del último período cerrado', () => {
+test('indicador automático sin actualizar en el último período cerrado', () => {
     const hoy = new Date('2026-12-22T15:00:00Z');
     const base = { frecuencia: 'Mensual', desde: new Date('2026-01-10T12:00:00Z'), hoy, zona: ZONA };
-    assert.equal(registroPendiente({ ...base, ultimoRegistro: new Date('2026-10-31') })?.etiqueta, 'noviembre 2026');
-    assert.equal(registroPendiente({ ...base, ultimoRegistro: null })?.etiqueta, 'noviembre 2026');
-    assert.equal(registroPendiente({ ...base, ultimoRegistro: new Date('2026-11-30') }), null);
-    // El valor de noviembre cargado a principios de diciembre cuenta.
-    assert.equal(registroPendiente({ ...base, ultimoRegistro: new Date('2026-12-03T13:00:00Z') }), null);
+    assert.equal(actualizacionPendiente({ ...base, ultimaActualizacion: new Date('2026-10-31') })?.etiqueta, 'noviembre 2026');
+    assert.equal(actualizacionPendiente({ ...base, ultimaActualizacion: null })?.etiqueta, 'noviembre 2026');
+    assert.equal(actualizacionPendiente({ ...base, ultimaActualizacion: new Date('2026-11-30') }), null);
+    // El valor de noviembre calculado a principios de diciembre cuenta.
+    assert.equal(actualizacionPendiente({ ...base, ultimaActualizacion: new Date('2026-12-03T13:00:00Z') }), null);
     // Dado de alta en diciembre: noviembre no se le pide.
-    assert.equal(registroPendiente({ ...base, desde: new Date('2026-12-05T12:00:00Z'), ultimoRegistro: null }), null);
-    // Alta el 30/11: noviembre sí.
-    assert.equal(registroPendiente({ ...base, desde: new Date('2026-11-30'), ultimoRegistro: null })?.etiqueta, 'noviembre 2026');
-    // Sin frecuencia conocida no se puede saber.
-    assert.equal(registroPendiente({ ...base, frecuencia: null, ultimoRegistro: null }), null);
-    assert.equal(registroPendiente({ ...base, frecuencia: 'Trimestral', ultimoRegistro: new Date('2026-09-15') }), null);
-    assert.equal(registroPendiente({ ...base, frecuencia: 'Trimestral', ultimoRegistro: new Date('2026-06-30') })?.etiqueta, 'T3 2026');
+    assert.equal(actualizacionPendiente({ ...base, desde: new Date('2026-12-05T12:00:00Z'), ultimaActualizacion: null }), null);
+    assert.equal(actualizacionPendiente({ ...base, desde: new Date('2026-11-30'), ultimaActualizacion: null })?.etiqueta, 'noviembre 2026');
+    // Sin frecuencia: la predeterminada (mensual).
+    assert.equal(actualizacionPendiente({ ...base, frecuencia: null, ultimaActualizacion: null })?.etiqueta, 'noviembre 2026');
+    assert.equal(actualizacionPendiente({ ...base, frecuencia: 'Trimestral', ultimaActualizacion: new Date('2026-09-15') }), null);
+    assert.equal(actualizacionPendiente({ ...base, frecuencia: 'Trimestral', ultimaActualizacion: new Date('2026-06-30') })?.etiqueta, 'T3 2026');
 });
 
 test('motivos de atención', () => {
-    const noviembre = { inicio: '2026-11-01', fin: '2026-11-30', etiqueta: 'noviembre 2026' };
+    const noviembre = { clave: '2026-11', inicio: '2026-11-01', fin: '2026-11-30', etiqueta: 'noviembre 2026' };
     const kpis = [
         { estado: 'Activo', estadoCumplimiento: 'No Cumple', pendiente: null },
         { estado: 'Activo', estadoCumplimiento: 'Cumple', pendiente: noviembre },
         { estado: 'Activo', estadoCumplimiento: 'No Cumple', pendiente: noviembre },
         { estado: 'Inactivo', estadoCumplimiento: 'No Cumple', pendiente: noviembre },
+        { estado: 'Activo', estadoCumplimiento: 'Cumple', pendiente: null, desactualizado: noviembre },
     ];
     assert.deepEqual(motivosAtencion({ estado: 'Activo', estadoCumplimiento: 'Rojo', kpis, planesVencidos: 1 }).map(m => m.texto), [
         'Avance por debajo del 70 %',
         '2 indicadores no cumplen',
         '2 indicadores sin registrar en su último período',
+        '1 indicador automático sin actualizar en su último período',
         '1 plan de acción vencido',
     ]);
     assert.deepEqual(motivosAtencion({ estado: 'Activo', estadoCumplimiento: 'Verde', kpis: [kpis[1]], planesVencidos: 0 }).map(m => m.tipo), ['pendiente']);

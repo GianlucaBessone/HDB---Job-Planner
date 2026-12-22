@@ -6,8 +6,11 @@ import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { formatoISO, partesLocales, ZONA_HORARIA_PREDETERMINADA } from '@/lib/datos/zonaHoraria';
 import { calcularAvanceOkr, ESTADOS_PLAN_CERRADO, motivosAtencion, type TipoOkr } from './objetivos';
-import { registroPendiente } from './periodos';
-import type { ImpactoBaja, KpiDeOkr, OkrFila } from './tipos';
+import type { ImpactoBaja, OkrFila } from './tipos';
+import { ErrorBaja } from './errores';
+import { SELECCION_KPI, filasDeKpis } from './kpiServidor';
+
+export { ErrorBaja, respuestaDeError } from './errores';
 
 export const ZONA_OKR = ZONA_HORARIA_PREDETERMINADA;
 
@@ -59,25 +62,7 @@ export async function listarOkrs(opciones: { eliminados?: boolean; hoy?: Date } 
             ...seleccionOkr,
             kpis: {
                 where: opciones.eliminados ? undefined : { eliminadoEn: null },
-                select: {
-                    id: true,
-                    codigoKpi: true,
-                    nombre: true,
-                    estado: true,
-                    estadoCumplimiento: true,
-                    ultimoValor: true,
-                    valorObjetivo: true,
-                    valorMaximoEsperado: true,
-                    unidadMedida: true,
-                    tipoRegistro: true,
-                    frecuenciaMedicion: true,
-                    fechaCreacion: true,
-                    eliminadoEn: true,
-                    responsableCarga: persona,
-                    historico: { orderBy: { fechaMedicion: 'desc' }, take: 1, select: { fechaMedicion: true } },
-                    planesAccion: { where: planAbierto, select: { fechaVencimiento: true } },
-                    _count: { select: { historico: true } },
-                },
+                select: SELECCION_KPI,
                 orderBy: { codigoKpi: 'asc' },
             },
         },
@@ -86,41 +71,15 @@ export async function listarOkrs(opciones: { eliminados?: boolean; hoy?: Date } 
 
     const eliminadores = opciones.eliminados ? await nombresDe(okrs.map(o => o.eliminadoPorId)) : new Map<string, string>();
 
+    // Dados de baja: solo los indicadores que se dieron de baja junto con el objetivo.
+    const seleccionados = okrs.flatMap(o =>
+        o.kpis.filter(k => !opciones.eliminados || (k.eliminadoEn && o.eliminadoEn && k.eliminadoEn.getTime() === o.eliminadoEn.getTime()))
+    );
+    const filas = new Map((await filasDeKpis(seleccionados, { hoy })).map(k => [k.id, k]));
+
     return okrs.map(o => {
-        const inicioVigencia = o.fechaInicio;
-        const kpis: KpiDeOkr[] = o.kpis
-            // Dados de baja: solo los que se dieron de baja junto con el objetivo.
-            .filter(k => !opciones.eliminados || (k.eliminadoEn && o.eliminadoEn && k.eliminadoEn.getTime() === o.eliminadoEn.getTime()))
-            .map(k => {
-                const ultimo = k.historico[0]?.fechaMedicion ?? null;
-                // Desde cuándo se mide: el alta del KPI, o antes si tiene registros anteriores (carga retroactiva); nunca
-                // antes del inicio de la vigencia del objetivo.
-                const desdeKpi = ultimo && ultimo < k.fechaCreacion ? ultimo : k.fechaCreacion;
-                const desde = inicioVigencia && inicioVigencia > desdeKpi ? inicioVigencia : desdeKpi;
-                const vencidos = k.planesAccion.filter(p => p.fechaVencimiento && p.fechaVencimiento < hoy).length;
-                return {
-                    id: k.id,
-                    codigoKpi: k.codigoKpi,
-                    nombre: k.nombre,
-                    estado: k.estado,
-                    estadoCumplimiento: k.estadoCumplimiento,
-                    ultimoValor: k.ultimoValor,
-                    valorObjetivo: k.valorObjetivo,
-                    unidadMedida: k.unidadMedida,
-                    tipoRegistro: k.tipoRegistro,
-                    frecuenciaMedicion: k.frecuenciaMedicion,
-                    responsableCarga: k.responsableCarga,
-                    ultimoRegistro: iso(ultimo),
-                    pendiente: k.estado === 'Activo' && o.estado === 'Activo'
-                        ? registroPendiente({ frecuencia: k.frecuenciaMedicion, ultimoRegistro: ultimo, desde, hoy, zona: ZONA_OKR })
-                        : null,
-                    registros: k._count.historico,
-                    planesAbiertos: k.planesAccion.length,
-                    planesVencidos: vencidos,
-                    eliminadoEn: iso(k.eliminadoEn),
-                };
-            });
-        const avance = calcularAvanceOkr(o.kpis.filter(k => kpis.some(x => x.id === k.id)));
+        const kpis = o.kpis.map(k => filas.get(k.id)).filter((k): k is NonNullable<typeof k> => !!k);
+        const avance = calcularAvanceOkr(kpis);
         const planesVencidos = kpis.reduce((n, k) => n + k.planesVencidos, 0);
         return {
             id: o.id,
@@ -235,16 +194,6 @@ export async function impactoKpi(id: string, db: Tx | typeof prisma = prisma): P
     return { codigo: kpi.codigoKpi, nombre: kpi.nombre, registros: kpi._count.historico, planesAbiertos: planes.abiertos, planesCerrados: planes.cerrados };
 }
 
-export class ErrorBaja extends Error {
-    estado: number;
-    datos: Record<string, unknown>;
-    constructor(mensaje: string, estado: number, datos: Record<string, unknown> = {}) {
-        super(mensaje);
-        this.estado = estado;
-        this.datos = datos;
-    }
-}
-
 const codigoCoincide = (escrito: string | undefined, codigo: string) => (escrito ?? '').trim().toLowerCase() === codigo.toLowerCase();
 
 const listaPlanes = (planes: ImpactoBaja['planesAbiertos']) =>
@@ -330,7 +279,7 @@ export async function restaurarKpi(id: string, usuarioId: string) {
     return prisma.$transaction(async tx => {
         const kpi = await tx.kpi.findFirst({ where: { id, eliminadoEn: { not: null } }, select: { id: true, okrId: true, okr: { select: { codigoOkr: true, eliminadoEn: true } } } });
         if (!kpi) throw new ErrorBaja('Indicador no encontrado entre los dados de baja', 404);
-        if (kpi.okr.eliminadoEn) throw new ErrorBaja(`Su objetivo ${kpi.okr.codigoOkr} está dado de baja: restauralo primero.`, 409);
+        if (kpi.okr?.eliminadoEn) throw new ErrorBaja(`Su objetivo ${kpi.okr.codigoOkr} está dado de baja: restauralo primero.`, 409);
         const restaurado = await tx.kpi.update({
             where: { id },
             data: { eliminadoEn: null, eliminadoPorId: null, motivoEliminacion: null, usuarioModificacionId: usuarioId },
@@ -340,16 +289,11 @@ export async function restaurarKpi(id: string, usuarioId: string) {
     });
 }
 
-/** Respuesta de un ErrorBaja (o 500). */
-export function respuestaDeError(e: unknown): { cuerpo: Record<string, unknown>; estado: number } | null {
-    if (e instanceof ErrorBaja) return { cuerpo: { error: e.message, ...e.datos }, estado: e.estado };
-    return null;
-}
-
 /** Indicadores dados de baja por su cuenta (con su objetivo activo), para restaurarlos. */
 export async function listarKpisEliminados() {
     const kpis = await prisma.kpi.findMany({
-        where: { eliminadoEn: { not: null }, okr: { eliminadoEn: null } },
+        // Sin objetivo, o con su objetivo activo (los dados de baja con su objetivo se restauran con él).
+        where: { eliminadoEn: { not: null }, OR: [{ okrId: null }, { okr: { eliminadoEn: null } }] },
         select: {
             id: true, codigoKpi: true, nombre: true, eliminadoEn: true, eliminadoPorId: true, motivoEliminacion: true,
             okr: { select: { id: true, codigoOkr: true, nombre: true } },

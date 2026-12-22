@@ -1,118 +1,176 @@
 'use client';
 
-import React, { useEffect, useState, useCallback } from 'react';
-import { History, Calendar, Filter, Download } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { History } from 'lucide-react';
+import { DataTable, EmptyState, EstadoCumplimiento, FilterBar, Button, useFiltros, type ColumnaTabla, type DefinicionFiltro } from '@/components/ui';
+import { cn } from '@/lib/cn';
+import { useViewState } from '@/lib/hooks/useViewState';
+import { coincideBusqueda, coincideFiltro, opcionesDesde } from '@/lib/tablas/filtrar';
+import { formatearValor } from '@/lib/okr/indicadores';
+import type { RegistroConKpi } from '@/lib/okr/tipos';
+import { fechaHora } from './okr/formato';
 
-export default function HistoricoTab({ user, isActive = true }: { user: any; isActive?: boolean }) {
-    const [kpis, setKpis] = useState<any[]>([]);
-    const [selectedKpiId, setSelectedKpiId] = useState('');
-    const [mediciones, setMediciones] = useState<any[]>([]);
-    const [loading, setLoading] = useState(true);
+const ORIGEN: Record<string, string> = { manual: 'Manual', automatico: 'Dataset', importacion: 'Importación' };
+const ETIQUETA_CUMPLIMIENTO: Record<string, string> = { Cumple: 'Cumple', 'En Riesgo': 'En riesgo', 'No Cumple': 'No cumple' };
 
-    const fetchKpis = useCallback(async () => {
+/**
+ * Registros de todos los indicadores, los más recientes primero: quién cargó qué valor y cuándo. Con "Ver
+ * correcciones" también los valores reemplazados (trazabilidad de cada cambio).
+ */
+export default function HistoricoTab({ isActive = true }: { user?: unknown; isActive?: boolean }) {
+    const [registros, setRegistros] = useState<RegistroConKpi[]>([]);
+    const [cargando, setCargando] = useState(true);
+    const [error, setError] = useState<string | null>(null);
+    const [cargadoCon, setCargadoCon] = useState<boolean | null>(null);
+    const [vista, setVista] = useViewState<{ correcciones: boolean }>('kpi-registros-vista', { correcciones: false });
+    const filtros = useFiltros('kpi-registros');
+
+    const cargar = useCallback(async (correcciones: boolean) => {
+        setCargando(true);
+        setError(null);
         try {
-            const res = await fetch('/api/okr-kpi/kpi');
-            if (res.ok) setKpis(await res.json());
-        } catch (err) { console.error(err); }
-        finally { setLoading(false); }
+            const r = await fetch(`/api/okr-kpi/registros${correcciones ? '?reemplazados=1' : ''}`);
+            const json = await r.json().catch(() => null);
+            if (!r.ok) throw new Error(json?.error || 'No se pudieron leer los registros');
+            setRegistros(json);
+            setCargadoCon(correcciones);
+        } catch (e) {
+            setError(e instanceof Error ? e.message : 'No se pudieron leer los registros');
+        } finally {
+            setCargando(false);
+        }
     }, []);
 
-    useEffect(() => { 
-        if (isActive) fetchKpis(); 
-    }, [fetchKpis, isActive]);
-
     useEffect(() => {
-        if (selectedKpiId) {
-            fetchMediciones(selectedKpiId);
-        } else {
-            // Show all mediciones from all KPIs
-            const all = kpis.flatMap((k: any) =>
-                (k.historico || []).map((h: any) => ({ ...h, kpiCodigo: k.codigoKpi, kpiNombre: k.nombre, okrCodigo: k.okr?.codigoOkr || '' }))
-            );
-            all.sort((a, b) => new Date(b.fechaMedicion).getTime() - new Date(a.fechaMedicion).getTime());
-            setMediciones(all);
-        }
-    }, [selectedKpiId, kpis]);
+        if (isActive && cargadoCon !== vista.correcciones) cargar(vista.correcciones);
+    }, [isActive, cargadoCon, vista.correcciones, cargar]);
 
-    const fetchMediciones = async (kpiId: string) => {
-        try {
-            const res = await fetch(`/api/okr-kpi/kpi/${kpiId}/medicion`);
-            if (res.ok) {
-                const data = await res.json();
-                const kpi = kpis.find(k => k.id === kpiId);
-                setMediciones(data.map((m: any) => ({ ...m, kpiCodigo: kpi?.codigoKpi || '', kpiNombre: kpi?.nombre || '', okrCodigo: kpi?.okr?.codigoOkr || '' })));
-            }
-        } catch (err) { console.error(err); }
-    };
+    const definiciones: DefinicionFiltro[] = useMemo(() => {
+        const nombres = new Map(registros.map(r => [r.kpi.id, `${r.kpi.codigoKpi} ${r.kpi.nombre}`]));
+        return [
+            { id: 'kpi', etiqueta: 'Indicador', opciones: opcionesDesde(registros, r => r.kpi.id, id => nombres.get(id) ?? id) },
+            { id: 'area', etiqueta: 'Área', opciones: opcionesDesde(registros, r => r.kpi.area ?? '', a => a || 'Sin área') },
+            { id: 'cumplimiento', etiqueta: 'Cumplimiento', opciones: opcionesDesde(registros, r => r.estadoCumplimiento, c => ETIQUETA_CUMPLIMIENTO[c] ?? c) },
+            { id: 'origen', etiqueta: 'Origen', opciones: opcionesDesde(registros, r => r.origen, o => ORIGEN[o] ?? o) },
+            { id: 'usuario', etiqueta: 'Cargado por', opciones: opcionesDesde(registros, r => r.usuario ?? '', u => u || 'Sin usuario') },
+        ];
+    }, [registros]);
 
-    if (loading) return <div className="flex items-center justify-center py-20"><div className="w-10 h-10 border-4 border-slate-200 border-t-slate-600 rounded-full animate-spin" /></div>;
+    const filtrados = useMemo(() => {
+        const v = filtros.valores;
+        return registros.filter(r =>
+            coincideBusqueda(filtros.busqueda, [r.kpi.codigoKpi, r.kpi.nombre, r.etiquetaPeriodo, r.periodo, r.comentario, r.usuario, r.kpi.okr]) &&
+            coincideFiltro(v.kpi, r.kpi.id) &&
+            coincideFiltro(v.area, r.kpi.area ?? '') &&
+            coincideFiltro(v.cumplimiento, r.estadoCumplimiento) &&
+            coincideFiltro(v.origen, r.origen) &&
+            coincideFiltro(v.usuario, r.usuario ?? '')
+        );
+    }, [registros, filtros.busqueda, filtros.valores]);
+
+    const columnas: ColumnaTabla<RegistroConKpi>[] = useMemo(() => [
+        {
+            id: 'fecha', encabezado: 'Cargado', ancho: 132,
+            valor: r => r.fecha,
+            celda: r => <span className="tabular-nums whitespace-nowrap">{fechaHora(r.fecha)}</span>,
+        },
+        {
+            id: 'indicador', encabezado: 'Indicador', ocultable: false,
+            valor: r => `${r.kpi.codigoKpi} ${r.kpi.nombre}`,
+            celda: r => (
+                <div className="min-w-[12rem] max-w-[22rem]">
+                    <div className="truncate"><span className="font-mono text-xs text-muted-foreground mr-1.5">{r.kpi.codigoKpi}</span><span className="font-medium text-foreground">{r.kpi.nombre}</span></div>
+                    <div className="text-xs text-muted-foreground truncate">{[r.kpi.area, r.kpi.okr].filter(Boolean).join(' · ')}</div>
+                </div>
+            ),
+        },
+        {
+            id: 'periodo', encabezado: 'Período',
+            valor: r => r.periodo,
+            celda: r => <span className="whitespace-nowrap">{r.etiquetaPeriodo}</span>,
+        },
+        {
+            id: 'valor', encabezado: 'Valor', alinear: 'fin',
+            valor: r => r.valor,
+            celda: r => <span className={cn('tabular-nums whitespace-nowrap', r.estado === 'reemplazado' ? 'line-through text-muted-foreground' : 'font-medium text-foreground')}>{formatearValor(r.valor, r.kpi)}</span>,
+        },
+        {
+            id: 'cumplimiento', encabezado: 'Cumplimiento',
+            valor: r => ETIQUETA_CUMPLIMIENTO[r.estadoCumplimiento] ?? r.estadoCumplimiento,
+            celda: r => <EstadoCumplimiento estado={r.estadoCumplimiento} variante="punto" className="text-xs" />,
+        },
+        {
+            id: 'origen', encabezado: 'Origen',
+            valor: r => ORIGEN[r.origen] ?? r.origen,
+        },
+        {
+            id: 'usuario', encabezado: 'Cargado por',
+            valor: r => r.usuario,
+        },
+        {
+            id: 'comentario', encabezado: 'Observaciones',
+            valor: r => r.comentario,
+            celda: r => r.comentario ? <span className="block max-w-[20rem] truncate" title={r.comentario}>{r.comentario}</span> : null,
+        },
+        {
+            id: 'estado', encabezado: 'Estado', oculta: !vista.correcciones,
+            valor: r => (r.estado === 'reemplazado' ? 'Reemplazado' : 'Vigente'),
+            celda: r => r.estado === 'reemplazado' ? (
+                <span className="text-xs text-muted-foreground whitespace-nowrap">
+                    Reemplazado{r.reemplazadoPor && <span className="block">por {formatearValor(r.reemplazadoPor.valor, r.kpi)}{r.reemplazadoPor.usuario ? ` (${r.reemplazadoPor.usuario})` : ''}</span>}
+                </span>
+            ) : <span className="text-xs text-muted-foreground">Vigente</span>,
+        },
+    ], [vista.correcciones]);
+
+    const sinRegistros = cargadoCon !== null && registros.length === 0;
 
     return (
-        <div className="space-y-6">
-            <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-3">
-                <div>
-                    <h2 className="text-xl font-bold text-slate-800 dark:text-slate-100">Historial de Mediciones</h2>
-                    <p className="text-sm text-slate-400">Trazabilidad completa de todas las mediciones — ISO 9001:2015</p>
-                </div>
-                <div className="flex items-center gap-2">
-                    <select value={selectedKpiId} onChange={e => setSelectedKpiId(e.target.value)} className="h-9 px-3 border border-slate-200 dark:border-slate-600 rounded-lg text-sm bg-card text-slate-700 dark:text-slate-200">
-                        <option value="">Todos los KPIs</option>
-                        {kpis.map((k: any) => <option key={k.id} value={k.id}>{k.codigoKpi} — {k.nombre}</option>)}
-                    </select>
-                </div>
-            </div>
-
-            {mediciones.length === 0 ? (
-                <div className="bg-card text-card-foreground border border-dashed border-slate-300 dark:border-slate-700 rounded-2xl p-12 text-center">
-                    <History className="w-12 h-12 mx-auto mb-4 text-slate-300 dark:text-slate-600" />
-                    <h3 className="text-lg font-bold text-slate-600 dark:text-slate-300 mb-1">Sin mediciones registradas</h3>
-                    <p className="text-sm text-slate-400">Las mediciones aparecerán acá una vez registradas</p>
-                </div>
-            ) : (
-                <div className="bg-card text-card-foreground border border-slate-200 dark:border-slate-700 rounded-xl overflow-hidden shadow-sm">
-                    <div className="overflow-x-auto">
-                        <table className="w-full text-sm">
-                            <thead>
-                                <tr className="bg-background text-foreground border-b border-slate-200 dark:border-slate-700">
-                                    <th className="text-left px-4 py-3 text-[11px] font-semibold text-slate-500 uppercase tracking-wider">Fecha</th>
-                                    <th className="text-left px-4 py-3 text-[11px] font-semibold text-slate-500 uppercase tracking-wider">OKR</th>
-                                    <th className="text-left px-4 py-3 text-[11px] font-semibold text-slate-500 uppercase tracking-wider">KPI</th>
-                                    <th className="text-right px-4 py-3 text-[11px] font-semibold text-slate-500 uppercase tracking-wider">Valor</th>
-                                    <th className="text-left px-4 py-3 text-[11px] font-semibold text-slate-500 uppercase tracking-wider">Comentario</th>
-                                    <th className="text-left px-4 py-3 text-[11px] font-semibold text-slate-500 uppercase tracking-wider">Registrado por</th>
-                                </tr>
-                            </thead>
-                            <tbody className="divide-y divide-slate-100 dark:divide-slate-700/50">
-                                {mediciones.map((m: any) => (
-                                    <tr key={m.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors">
-                                        <td className="px-4 py-3 text-slate-600 dark:text-slate-300 whitespace-nowrap">
-                                            <div className="flex items-center gap-1.5">
-                                                <Calendar className="w-3.5 h-3.5 text-slate-400" />
-                                                {new Date(m.fechaMedicion).toLocaleDateString('es-AR')}
-                                            </div>
-                                        </td>
-                                        <td className="px-4 py-3">
-                                            <span className="text-[11px] font-bold text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-900/30 px-1.5 py-0.5 rounded">{m.okrCodigo}</span>
-                                        </td>
-                                        <td className="px-4 py-3">
-                                            <div>
-                                                <span className="text-[11px] font-bold text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-900/30 px-1.5 py-0.5 rounded">{m.kpiCodigo}</span>
-                                                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 truncate max-w-[200px]">{m.kpiNombre}</p>
-                                            </div>
-                                        </td>
-                                        <td className="px-4 py-3 text-right font-bold text-slate-800 dark:text-slate-100">{m.valorObtenido}</td>
-                                        <td className="px-4 py-3 text-slate-500 dark:text-slate-400 truncate max-w-[200px]">{m.comentario || '—'}</td>
-                                        <td className="px-4 py-3 text-slate-500 dark:text-slate-400 whitespace-nowrap">{m.usuarioRegistroNombre || '—'}</td>
-                                    </tr>
-                                ))}
-                            </tbody>
-                        </table>
-                    </div>
-                    <div className="px-4 py-3 border-t border-slate-200 dark:border-slate-700 bg-background text-foreground/30 text-xs text-slate-400">
-                        {mediciones.length} mediciones registradas • Los registros históricos no pueden ser eliminados (ISO 9001)
-                    </div>
-                </div>
+        <div className="space-y-3">
+            <p className="text-sm text-muted-foreground">
+                Cada valor cargado, con quién y cuándo. Un valor corregido no se borra: queda como reemplazado.
+            </p>
+            {!sinRegistros && (
+                <FilterBar
+                    busqueda={filtros.busqueda}
+                    onBusqueda={filtros.setBusqueda}
+                    placeholder="Buscar por indicador, período, observación o usuario…"
+                    filtros={definiciones}
+                    valores={filtros.valores}
+                    onCambio={filtros.setValor}
+                    onLimpiar={filtros.limpiar}
+                    extra={
+                        <button
+                            type="button"
+                            className={cn('btn btn-sm', vista.correcciones ? 'btn-tonal' : 'btn-ghost')}
+                            aria-pressed={vista.correcciones}
+                            onClick={() => setVista({ correcciones: !vista.correcciones })}
+                        >
+                            <History aria-hidden="true" /> Ver correcciones
+                        </button>
+                    }
+                />
             )}
+            <DataTable
+                etiqueta="Registros de indicadores"
+                datos={filtrados}
+                columnas={columnas}
+                idFila={r => r.id}
+                nombreFila={r => `${r.kpi.codigoKpi} ${r.etiquetaPeriodo}`}
+                unidad={['registro', 'registros']}
+                claveVista="kpi-registros"
+                ordenInicial={{ id: 'fecha', desc: true }}
+                claseFila={r => (r.estado === 'reemplazado' ? 'opacity-70' : undefined)}
+                exportar="registros-de-indicadores"
+                cargando={cargando}
+                error={error}
+                onReintentar={() => cargar(vista.correcciones)}
+                vacio={sinRegistros ? (
+                    <EmptyState icon={<History className="w-6 h-6" />} title="Todavía no hay registros" description="Se cargan desde Indicadores, con Registrar o al actualizar desde un dataset." />
+                ) : (
+                    <EmptyState title="Ningún registro coincide con los filtros" action={<Button variant="secondary" onClick={filtros.limpiar}>Limpiar filtros</Button>} />
+                )}
+            />
         </div>
     );
 }

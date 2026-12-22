@@ -21,6 +21,8 @@ export interface ResultadoDataset {
     consultaEjecutada: string;
     /** Solo al probar: lo que el plan de la consulta completa anticipa (tablas grandes enteras, productos cruzados…). */
     avisosCosto?: string[];
+    /** La ejecución registrada (al ejecutar, no al probar). */
+    ejecucionId?: string;
 }
 
 /** Consulta rechazada antes de ejecutarse (sintaxis, datos protegidos, variables). */
@@ -430,7 +432,7 @@ export async function ejecutarDataset(datasetId: string, opciones: OpcionesEjecu
         },
     });
     await registrarExito(dataset, ejecucion.id, resultado, fin, opciones);
-    return resultado;
+    return { ...resultado, ejecucionId: ejecucion.id };
 }
 
 function consultaBase(dataset: { modoConsulta: string; consultaSQL: string | null; definicionVisual: unknown; zonaHoraria?: string | null }): string {

@@ -498,7 +498,8 @@ export function DataTable<T>({
                                     <span className="truncate">{agrupar?.etiqueta?.(g.clave, originales) ?? (g.clave || agrupar?.sinGrupo || 'Sin grupo')}</span>
                                 </button>
                                 <span className="text-xs text-muted-foreground tabular-nums">{g.filas.length}</span>
-                                {agrupar?.resumen && <span className="ml-auto flex items-center gap-2 text-xs">{agrupar.resumen(originales)}</span>}
+                                {/* Junto a la cantidad, no a la derecha: con scroll horizontal, la derecha queda fuera de la vista. */}
+                                {agrupar?.resumen && <span className="ml-2 flex min-w-0 items-center gap-2 text-xs">{agrupar.resumen(originales)}</span>}
                             </div>
                         </td>
                     </tr>

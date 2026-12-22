@@ -1992,6 +1992,8 @@ model AreaOrganizacional {
 
   okrsArea   Okr[] @relation("OkrArea")
   okrsSector Okr[] @relation("OkrSector")
+  kpisArea   Kpi[] @relation("KpiArea")
+  kpisSector Kpi[] @relation("KpiSector")
 
   @@index([padreId])
 }
@@ -1999,15 +2001,26 @@ model AreaOrganizacional {
 model Kpi {
   id                   String    @id @default(uuid())
   codigoKpi            String    @unique // KPI-001
-  okrId                String
-  okr                  Okr       @relation(fields: [okrId], references: [id], onDelete: Restrict)
+  // Objetivo al que aporta. Opcional desde la fase 6: un indicador operativo de un área no necesita un objetivo.
+  okrId                String?
+  okr                  Okr?      @relation(fields: [okrId], references: [id], onDelete: Restrict)
+  areaId               String?
+  area                 AreaOrganizacional? @relation("KpiArea", fields: [areaId], references: [id], onDelete: SetNull)
+  sectorId             String?
+  sector               AreaOrganizacional? @relation("KpiSector", fields: [sectorId], references: [id], onDelete: SetNull)
+  categoriaId          String?
+  categoria            KpiCategoria? @relation(fields: [categoriaId], references: [id], onDelete: SetNull)
   nombre               String
   descripcion          String?   @db.Text
   formulaCalculo       String?   @db.Text
   unidadMedida         String?
   valorObjetivo        Float
+  // Mayor: umbral de riesgo. Rango: límite inferior (lib/okr/indicadores.ts).
   valorMinimoAceptable Float?
+  // Menor: umbral de riesgo. Rango: límite superior.
   valorMaximoEsperado  Float?
+  sentido              String    @default("mayor") // mayor | menor | rango
+  tipoValor            String    @default("numero") // numero | porcentaje | entero | moneda | horas
   frecuenciaMedicion   String? // Diario | Semanal | Mensual | Trimestral | Semestral | Anual
   responsableCargaId   String?
   responsableCarga     Operator? @relation("KpiResponsableCarga", fields: [responsableCargaId], references: [id])
@@ -2018,6 +2031,8 @@ model Kpi {
 
   // Tipo de registro y fuente de datos
   tipoRegistro      String   @default("Manual") // Manual | Dataset
+  // Un automático acepta una carga manual solo si esto está activo (con observación obligatoria).
+  permiteCargaManual Boolean @default(false)
   datasetId         String?
   dataset           Dataset? @relation("KpiDataset", fields: [datasetId], references: [id], onDelete: SetNull)
   campoValor        String? // Columna del resultado del Dataset a usar como valor
@@ -2046,6 +2061,22 @@ model Kpi {
   @@index([eliminadoEn])
   @@index([responsableCargaId])
   @@index([datasetId])
+  @@index([areaId])
+  @@index([sectorId])
+  @@index([categoriaId])
+}
+
+/// Categoría de indicadores (Calidad, Productividad, Seguridad…), configurable desde Indicadores.
+model KpiCategoria {
+  id        String   @id @default(uuid())
+  /// Único sin distinguir mayúsculas ni espacios (índice por expresión en la migración bi_kpi_v2).
+  nombre    String
+  orden     Int      @default(0)
+  activa    Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  kpis Kpi[]
 }
 
 model KpiHistorico {
@@ -2058,10 +2089,25 @@ model KpiHistorico {
   usuarioRegistroId     String?
   usuarioRegistroNombre String?
 
+  // Período según la frecuencia del KPI ("2026-11", "2026-W47", "2026-T4"…, lib/okr/periodos.ts).
+  periodo          String?
+  periodoInicio    DateTime? @db.Date
+  periodoFin       DateTime? @db.Date
+  origen           String    @default("manual") // manual | automatico | importacion
+  // Un solo registro vigente por KPI y período (índice único parcial en la migración bi_kpi_v2). Corregir un
+  // valor no lo pisa: el anterior queda "reemplazado" por el nuevo, que dice quién y cuándo.
+  estado           String    @default("vigente") // vigente | reemplazado
+  reemplazadoPorId String?
+  reemplazadoPor   KpiHistorico?  @relation("KpiHistoricoReemplazo", fields: [reemplazadoPorId], references: [id], onDelete: SetNull)
+  reemplaza        KpiHistorico[] @relation("KpiHistoricoReemplazo")
+  ejecucionId      String?
+  ejecucion        DatasetEjecucion? @relation(fields: [ejecucionId], references: [id], onDelete: SetNull)
+
   createdAt DateTime @default(now())
 
   @@index([kpiId])
   @@index([fechaMedicion])
+  @@index([kpiId, periodoInicio])
 }
 
 model GraficoConfig {
@@ -2254,6 +2300,8 @@ model DatasetEjecucion {
   errorDetalle      Json? // mensaje técnico, posición, sugerencia
 
   createdAt DateTime @default(now())
+
+  registrosKpi KpiHistorico[]
 
   @@index([datasetId])
   @@index([fechaEjecucion])

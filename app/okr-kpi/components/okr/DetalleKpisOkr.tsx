@@ -3,8 +3,9 @@
 import React from 'react';
 import { ListTree, Trash2 } from 'lucide-react';
 import { EstadoCumplimiento, MenuAcciones, type AccionMenu } from '@/components/ui';
-import type { KpiDeOkr, OkrFila } from '@/lib/okr/tipos';
-import { fechaCorta, numero } from './formato';
+import type { KpiFila, OkrFila } from '@/lib/okr/tipos';
+import { formatearValor, textoObjetivo } from '@/lib/okr/indicadores';
+import { fechaCorta } from './formato';
 
 /** Indicadores de un objetivo, debajo de su fila: valor contra objetivo, último registro y pendientes. */
 export default function DetalleKpisOkr({
@@ -16,7 +17,7 @@ export default function DetalleKpisOkr({
     okr: OkrFila;
     puedeEliminar: boolean;
     onIrAIndicadores?: () => void;
-    onEliminarKpi: (k: KpiDeOkr) => void;
+    onEliminarKpi: (k: KpiFila) => void;
 }) {
     if (okr.kpis.length === 0) {
         return (
@@ -29,8 +30,8 @@ export default function DetalleKpisOkr({
         );
     }
 
-    const acciones = (k: KpiDeOkr): AccionMenu[] => [
-        ...(onIrAIndicadores ? [{ id: 'ir', etiqueta: 'Ir a Indicadores', icono: <ListTree />, onClick: onIrAIndicadores }] : []),
+    const acciones = (k: KpiFila): AccionMenu[] => [
+        ...(onIrAIndicadores ? [{ id: 'ir', etiqueta: 'Ver en Indicadores', icono: <ListTree />, onClick: onIrAIndicadores }] : []),
         ...(puedeEliminar ? [{ id: 'eliminar', etiqueta: 'Eliminar indicador', icono: <Trash2 />, peligro: true, onClick: () => onEliminarKpi(k) }] : []),
     ];
 
@@ -62,15 +63,17 @@ export default function DetalleKpisOkr({
                                     {inactivo && <span className="ml-1.5 text-xs">({k.estado.toLowerCase()})</span>}
                                 </td>
                                 <td className="py-1.5 pr-3 whitespace-nowrap">
-                                    {k.tipoRegistro === 'Manual' ? 'Manual' : 'Automática'}
-                                    {k.frecuenciaMedicion && <span className="text-muted-foreground"> · {k.frecuenciaMedicion.toLowerCase()}</span>}
+                                    {k.automatico ? 'Automática' : 'Manual'}
+                                    <span className="text-muted-foreground"> · {k.frecuencia.toLowerCase()}</span>
                                     {k.responsableCarga && <div className="text-xs text-muted-foreground truncate max-w-[12rem]">{k.responsableCarga.nombreCompleto}</div>}
                                 </td>
-                                <td className="py-1.5 pr-3 text-right tabular-nums whitespace-nowrap">{numero(k.ultimoValor, k.unidadMedida)}</td>
-                                <td className="py-1.5 pr-3 text-right tabular-nums whitespace-nowrap text-muted-foreground">{numero(k.valorObjetivo, k.unidadMedida)}</td>
+                                <td className="py-1.5 pr-3 text-right tabular-nums whitespace-nowrap">{formatearValor(k.ultimoValor, k)}</td>
+                                <td className="py-1.5 pr-3 text-right tabular-nums whitespace-nowrap text-muted-foreground">{textoObjetivo(k, k)}</td>
                                 <td className="py-1.5 pr-3 whitespace-nowrap">
-                                    {k.ultimoRegistro ? <span className="tabular-nums">{fechaCorta(k.ultimoRegistro)}</span> : <span className="text-muted-foreground">Nunca</span>}
+                                    {k.ultimoPeriodo ? <span>{k.ultimoPeriodo.etiqueta}</span> : <span className="text-muted-foreground">Nunca</span>}
+                                    {k.ultimoRegistro && <div className="text-xs text-muted-foreground tabular-nums">cargado {fechaCorta(k.ultimoRegistro.fecha)}</div>}
                                     {k.pendiente && <div className="text-xs text-info-700 dark:text-info-300">Falta {k.pendiente.etiqueta}</div>}
+                                    {k.desactualizado && <div className="text-xs text-warning-700 dark:text-warning-300">Sin actualizar {k.desactualizado.etiqueta}</div>}
                                 </td>
                                 <td className="py-1.5 pr-3"><EstadoCumplimiento estado={k.ultimoValor === null ? null : k.estadoCumplimiento} variante="punto" /></td>
                                 <td className="py-1.5 pr-3 text-right whitespace-nowrap tabular-nums">

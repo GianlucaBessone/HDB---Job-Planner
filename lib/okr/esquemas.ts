@@ -1,6 +1,8 @@
-/** Validación de objetivos, áreas y bajas que llegan a la API (y que el formulario repite antes de enviar). */
+/** Validación de objetivos, indicadores, registros, áreas, categorías y bajas que llegan a la API (y que los formularios repiten antes de enviar). */
 import { z } from 'zod';
 import { ESTADOS_OKR, FRECUENCIAS_REVISION, TIPOS_OKR } from './objetivos';
+import { SENTIDOS, TIPOS_VALOR, errorDeValor } from './indicadores';
+import { FRECUENCIAS } from './periodos';
 
 const textoOpcional = (max: number, mensaje: string) =>
     z.string().max(max, mensaje).nullable().optional().transform(v => (v === undefined ? undefined : v?.trim() ? v.trim() : null));
@@ -66,3 +68,117 @@ export function mensajeZod(error: z.ZodError): { error: string; detalles: string
     const detalles = error.issues.map(i => i.message);
     return { error: detalles[0] ?? 'Datos no válidos', detalles };
 }
+
+// ── Indicadores ────────────────────────────────────────────────────────
+
+const numeroFinito = (mensaje: string) => z.number({ error: mensaje }).refine(v => Number.isFinite(v) && Math.abs(v) < 1e12, 'El número es demasiado grande');
+const numeroOpcional = (mensaje: string) => numeroFinito(mensaje).nullable().optional();
+
+/** Funciones para llevar las filas del dataset a un valor (`extraerValorParaKpi`). */
+export const FUNCIONES_AGREGACION = ['SUM', 'AVG', 'MIN', 'MAX', 'COUNT', 'LAST'] as const;
+export const ETIQUETA_AGREGACION: Record<(typeof FUNCIONES_AGREGACION)[number], string> = {
+    SUM: 'Suma',
+    AVG: 'Promedio',
+    MIN: 'Mínimo',
+    MAX: 'Máximo',
+    COUNT: 'Cantidad de filas',
+    LAST: 'Primer valor',
+};
+
+const camposKpi = {
+    nombre: z.string({ error: 'El nombre es obligatorio' }).trim().min(3, 'El nombre tiene que tener al menos 3 caracteres').max(200, 'El nombre admite hasta 200 caracteres'),
+    descripcion: textoOpcional(5000, 'La descripción admite hasta 5.000 caracteres'),
+    okrId: idOpcional,
+    areaId: idOpcional,
+    sectorId: idOpcional,
+    categoriaId: idOpcional,
+    responsableCargaId: idOpcional,
+    sentido: z.enum(SENTIDOS, { error: 'Elegí cómo se evalúa el indicador' }),
+    tipoValor: z.enum(TIPOS_VALOR, { error: 'Elegí el tipo de valor' }),
+    unidadMedida: textoOpcional(40, 'La unidad admite hasta 40 caracteres'),
+    /** En un indicador de rango es opcional (se toma el centro del rango). */
+    valorObjetivo: numeroOpcional('El objetivo tiene que ser un número'),
+    valorMinimoAceptable: numeroOpcional('El mínimo tiene que ser un número'),
+    valorMaximoEsperado: numeroOpcional('El máximo tiene que ser un número'),
+    frecuenciaMedicion: z.enum(FRECUENCIAS, { error: 'Elegí la frecuencia' }),
+    tipoRegistro: z.enum(['Manual', 'Dataset'], { error: 'Elegí cómo se carga' }),
+    datasetId: idOpcional,
+    campoValor: textoOpcional(120, 'El campo admite hasta 120 caracteres'),
+    funcionAgregacion: z.enum(FUNCIONES_AGREGACION, { error: 'Función no válida' }).nullable().optional(),
+    permiteCargaManual: z.boolean().optional(),
+    formulaCalculo: textoOpcional(2000, 'La fórmula admite hasta 2.000 caracteres'),
+    fuenteDatos: textoOpcional(500, 'La fuente admite hasta 500 caracteres'),
+    estado: z.enum(['Activo', 'Inactivo'], { error: 'Estado no válido' }).optional(),
+    esSgi: z.boolean().optional(),
+};
+
+type EntradaKpi = { [K in keyof typeof camposKpi]?: z.output<(typeof camposKpi)[K]> };
+
+/** Reglas entre campos: metas coherentes con el sentido y el tipo de valor, y origen completo para un automático. */
+function revisarKpi(d: EntradaKpi, ctx: z.RefinementCtx) {
+    const problema = (message: string, campo: string) => ctx.addIssue({ code: 'custom', message, path: [campo] });
+    const tipo = d.tipoValor ?? 'numero';
+    const valorOk = (v: number | null | undefined, campo: string, nombre: string) => {
+        if (v === null || v === undefined) return true;
+        const e = errorDeValor(v, tipo);
+        if (e) problema(`${nombre}: ${e.charAt(0).toLowerCase()}${e.slice(1)}`, campo);
+        return !e;
+    };
+    valorOk(d.valorObjetivo, 'valorObjetivo', 'Objetivo');
+    valorOk(d.valorMinimoAceptable, 'valorMinimoAceptable', 'Mínimo');
+    valorOk(d.valorMaximoEsperado, 'valorMaximoEsperado', 'Máximo');
+
+    const o = d.valorObjetivo, min = d.valorMinimoAceptable, max = d.valorMaximoEsperado;
+    if (d.sentido === 'rango') {
+        if (min == null || max == null) problema('Un indicador de rango necesita el mínimo y el máximo', min == null ? 'valorMinimoAceptable' : 'valorMaximoEsperado');
+        else if (min >= max) problema('El mínimo tiene que ser menor que el máximo', 'valorMaximoEsperado');
+        else if (o != null && (o < min || o > max)) problema('El valor ideal tiene que estar dentro del rango', 'valorObjetivo');
+    } else {
+        if (o == null) problema('El objetivo es obligatorio', 'valorObjetivo');
+        else if (d.sentido === 'mayor' && min != null && min > o) problema('El umbral de riesgo no puede ser mayor que el objetivo', 'valorMinimoAceptable');
+        else if (d.sentido === 'menor' && max != null && max < o) problema('El umbral de riesgo no puede ser menor que el objetivo', 'valorMaximoEsperado');
+    }
+    if (d.sectorId && !d.areaId) problema('Para elegir un sector, elegí primero el área', 'sectorId');
+    if (d.tipoRegistro === 'Dataset') {
+        if (!d.datasetId) problema('Elegí el dataset del que sale el valor', 'datasetId');
+        if (!d.campoValor && d.funcionAgregacion !== 'COUNT') problema('Elegí el campo del dataset', 'campoValor');
+    }
+}
+
+export const kpiEsquema = z.object(camposKpi).superRefine(revisarKpi);
+
+/** Edición: lo que llega se combina con lo guardado y se valida completo (`kpiEsquema`). */
+export const kpiEdicionEsquema = z.object(camposKpi).partial();
+
+export type DatosKpi = z.infer<typeof kpiEsquema>;
+
+/** Las reglas de `kpiEsquema` sobre un indicador guardado más los cambios (para la edición). */
+export function validarKpiCombinado(guardado: Record<string, unknown>, cambios: Record<string, unknown>) {
+    return kpiEsquema.safeParse({ ...guardado, ...cambios });
+}
+
+const clavePeriodo = z.string({ error: 'Elegí el período' }).trim().regex(/^\d{4}(-(\d{2}(-\d{2})?|W\d{2}|T[1-4]|S[12]))?$/, 'El período no es válido');
+
+export const registroEsquema = z.object({
+    periodo: clavePeriodo,
+    valor: z.number({ error: 'Escribí el valor' }),
+    observaciones: textoOpcional(2000, 'Las observaciones admiten hasta 2.000 caracteres'),
+    /** El registro vigente que se reemplaza (el que vio quien carga). */
+    reemplazaId: idOpcional,
+    plan: z
+        .object({
+            descripcion: z.string().trim().min(5, 'Describí la acción del plan (al menos 5 caracteres)').max(2000, 'La acción admite hasta 2.000 caracteres'),
+            responsableId: idOpcional,
+            fechaCompromiso: fecha,
+        })
+        .nullable()
+        .optional(),
+});
+
+export const categoriaEsquema = z.object({
+    nombre: z.string({ error: 'El nombre es obligatorio' }).trim().min(2, 'El nombre tiene que tener al menos 2 caracteres').max(60, 'El nombre admite hasta 60 caracteres'),
+    orden: z.coerce.number().int().min(0).max(100_000).optional(),
+    activa: z.boolean().optional(),
+});
+
+export const categoriaEdicionEsquema = categoriaEsquema.partial();

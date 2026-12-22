@@ -24,7 +24,8 @@ import { fechaCorta } from './okr/formato';
 interface OkrTabProps {
     user?: unknown;
     isActive?: boolean;
-    onNavigateToKpi?: () => void;
+    /** Abre Indicadores filtrado por el objetivo. */
+    onNavigateToKpi?: (okrId?: string) => void;
 }
 
 const ATENCION = 'atencion';
@@ -136,7 +137,7 @@ export default function OkrTab({ isActive = true, onNavigateToKpi }: OkrTabProps
     // ── Acciones ───────────────────────────────────────────────────────────
     const accionesFila = useCallback((o: OkrFila): AccionMenu[] => [
         ...(puedeGestionar ? [{ id: 'editar', etiqueta: 'Editar', icono: <Pencil />, onClick: () => setFormulario({ okr: o }) }] : []),
-        ...(onNavigateToKpi ? [{ id: 'kpi', etiqueta: 'Ir a Indicadores', icono: <ListTree />, onClick: onNavigateToKpi }] : []),
+        ...(onNavigateToKpi ? [{ id: 'kpi', etiqueta: 'Ver sus indicadores', icono: <ListTree />, onClick: () => onNavigateToKpi(o.id) }] : []),
         ...(puedeEliminar ? [{ id: 'eliminar', etiqueta: 'Eliminar objetivo', icono: <Trash2 />, peligro: true, onClick: () => setBaja({ tipo: 'okr', id: o.id, codigo: o.codigoOkr, nombre: o.nombre }) }] : []),
     ], [puedeGestionar, puedeEliminar, onNavigateToKpi]);
 
@@ -334,7 +335,7 @@ export default function OkrTab({ isActive = true, onNavigateToKpi }: OkrTabProps
                     <DetalleKpisOkr
                         okr={o}
                         puedeEliminar={puedeEliminar}
-                        onIrAIndicadores={onNavigateToKpi}
+                        onIrAIndicadores={onNavigateToKpi ? () => onNavigateToKpi(o.id) : undefined}
                         onEliminarKpi={k => setBaja({ tipo: 'kpi', id: k.id, codigo: k.codigoKpi, nombre: k.nombre })}
                     />
                 )}
