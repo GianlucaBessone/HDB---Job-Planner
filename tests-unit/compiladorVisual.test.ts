@@ -253,5 +253,6 @@ test('textos del editor', () => {
     assert.equal(describirRegla({ id: 'r', tipo: 'regla', ref: { alias: 'p', campo: 'estado' }, operador: 'distinto', valor: 'finalizado' }), "p.estado no es 'finalizado'");
     assert.equal(describirRegla({ id: 'r', tipo: 'regla', ref: { alias: 'p', campo: 'fecha' }, operador: 'mayor_igual', valor: '{{INICIO_MES}}' }), 'p.fecha desde {{INICIO_MES}}');
     assert.equal(describirRegla({ id: 'r', tipo: 'regla', ref: { alias: 'p', campo: 'tipo' }, operador: 'en', valores: ['A', 'B', 'C', 'D'] }), "p.tipo es uno de 'A', 'B' y 2 más");
+    assert.equal(describirRegla({ id: 'r', tipo: 'regla', ref: { alias: 'p', campo: 'horas', tipo: 'numero' }, operador: 'mayor', valor: '8' }), 'p.horas mayor que 8');
     assert.deepEqual(nombresDeSalida({ ...base(), columnas: [{ id: 'a', ref: { alias: 'p', campo: 'x' }, nombre: 'n' }, { id: 'b', ref: { alias: 'p', campo: 'y' }, nombre: 'n' }] }).map(s => s.nombre), ['n', 'n_2']);
 });

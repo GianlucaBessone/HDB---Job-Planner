@@ -24,12 +24,13 @@ import { useAcceso } from '@/lib/store/useAccessStore';
 import { useHistoryStore } from '@/lib/store/useHistoryStore';
 import { tomarBorradorDataset, type BorradorDataset } from '@/lib/datos/borradorDataset';
 import { aliasesDe, aVersion2, compilarVisual, definicionVacia, type DefinicionVisualV2 } from '@/lib/datos/compilador';
-import { agregarColumnas, agregarUnion, conTablaPrincipal } from '@/lib/datos/edicionVisual';
+import { agregarColumnas, agregarUnion, conservarCalculados, conTablaPrincipal } from '@/lib/datos/edicionVisual';
 import { describirProgramacion, errorProgramacion, programacionDeDataset, proximaEjecucion, type Programacion } from '@/lib/datos/programacion';
 import { tipoLegible } from '@/lib/datos/diccionarioSQL';
 import type { ProblemaSQL, RevisionSQL } from '@/lib/datos/validarEditor';
+import type { ResultadoDesdeSQL } from '@/lib/datos/desdeSQL';
 import type { VariableDefinicion } from '@/lib/datos/variables';
-import { ZONA_HORARIA_PREDETERMINADA } from '@/lib/datos/zonaHoraria';
+import { ZONA_HORARIA_PREDETERMINADA, zonaValida } from '@/lib/datos/zonaHoraria';
 import { errorDeRespuesta, type CategoriaDataset, type Operador } from '../tipos';
 import type { EditorSQLHandle, TablaEsquema } from './EditorSQL';
 import EditorProgramacion, { type ValorProgramacion } from './EditorProgramacion';
@@ -147,7 +148,8 @@ export default function EditorDataset({ datasetId }: Props) {
     const [cargandoDiccionario, setCargandoDiccionario] = useState(true);
     const [errorDiccionario, setErrorDiccionario] = useState<string | null>(null);
 
-    const [revision, setRevision] = useState<{ texto: string; resultado: RevisionSQL } | null>(null);
+    // En modo SQL, la revisión dice además si la consulta se puede pasar al constructor visual.
+    const [revision, setRevision] = useState<{ texto: string; resultado: RevisionSQL & { visual?: ResultadoDesdeSQL } } | null>(null);
     const [validando, setValidando] = useState(false);
     const [resultado, setResultado] = useState<ResultadoPrueba | null>(null);
     const [errorPrueba, setErrorPrueba] = useState<ErrorPrueba | null>(null);
@@ -278,7 +280,7 @@ export default function EditorDataset({ datasetId }: Props) {
                 const res = await fetch('/api/datasets/validar', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ sql: texto, variables: form.variables, zonaHoraria: form.zonaHoraria }),
+                    body: JSON.stringify({ sql: texto, variables: form.variables, zonaHoraria: form.zonaHoraria, aVisual: !visual && !soloLectura }),
                     signal: control.signal,
                 });
                 if (res.ok) setRevision({ texto, resultado: await res.json() });
@@ -286,7 +288,7 @@ export default function EditorDataset({ datasetId }: Props) {
             finally { if (!control.signal.aborted) setValidando(false); }
         }, 500);
         return () => { clearTimeout(espera); control.abort(); };
-    }, [textoValidar, form.variables, form.zonaHoraria, cargando]);
+    }, [textoValidar, form.variables, form.zonaHoraria, cargando, visual, soloLectura]);
 
     // Las marcas solo valen para el texto que se revisó (si se siguió escribiendo, se esperan las nuevas).
     const revisionActual = revision && revision.texto === textoValidar ? revision.resultado : null;
@@ -316,6 +318,8 @@ export default function EditorDataset({ datasetId }: Props) {
                           variables: form.variables,
                           zonaHoraria: form.zonaHoraria,
                           limite: opciones.limite ?? limitePrueba,
+                          // Con el máximo de filas, el servidor avisa lo que costaría la consulta completa.
+                          limiteRegistros: form.limiteRegistros,
                       }),
             });
             const datos = await res.json().catch(() => ({}));
@@ -472,17 +476,53 @@ export default function EditorDataset({ datasetId }: Props) {
         }
         const escrito = form.consultaSQL.trim();
         if (escrito && escrito !== (sqlVisual ?? '').trim()) {
+            // El SQL escrito se lee en el servidor: si se puede, el constructor arranca con esa consulta.
+            const conversion = await conversionAVisual(form.consultaSQL);
+            if (conversion?.representable) {
+                if (conversion.avisos.length > 0) {
+                    const ok = await confirmar({
+                        title: 'Pasar al constructor visual',
+                        message: `La consulta pasa al constructor con ${conversion.avisos.length === 1 ? 'un cambio' : `${conversion.avisos.length} cambios`}: ${conversion.avisos.join(' ')}`,
+                        confirmLabel: 'Pasar a visual',
+                        tone: 'warning',
+                    });
+                    if (!ok) return;
+                }
+                // Los campos calculados que ya estaban vuelven con su nombre y su fórmula.
+                setForm(f => ({ ...f, modoConsulta: 'Visual', definicionVisual: conservarCalculados(aVersion2(conversion.definicion), f.definicionVisual, zonaValida(f.zonaHoraria)) }));
+                setSeleccion(null);
+                return;
+            }
+            const motivo = conversion ? `El constructor no puede leer esta consulta. ${conversion.motivo}` : 'No se pudo revisar la consulta.';
             const ok = await confirmar({
                 title: 'Pasar al constructor visual',
                 message: form.definicionVisual.tabla
-                    ? 'El constructor no lee el SQL escrito: vuelve a la última consulta armada en modo visual. Al guardar o al volver a SQL, el SQL escrito se reemplaza por el del constructor.'
-                    : 'El constructor no lee el SQL escrito: empieza vacío. Al guardar o al volver a SQL, el SQL escrito se reemplaza por el del constructor.',
-                confirmLabel: 'Pasar a visual',
+                    ? `${motivo} Si seguís, vuelve la última consulta armada en modo visual y, al guardar o al volver a SQL, el SQL escrito se reemplaza por el del constructor.`
+                    : `${motivo} Si seguís, el constructor empieza vacío y, al guardar o al volver a SQL, el SQL escrito se reemplaza por el del constructor.`,
+                confirmLabel: 'Pasar a visual igual',
                 tone: 'warning',
             });
             if (!ok) return;
         }
         setForm(f => ({ ...f, modoConsulta: 'Visual' }));
+    };
+
+    /** La conversión del SQL escrito: la de la última revisión si es del mismo texto; si no, se pide ahora. */
+    const conversionAVisual = async (texto: string): Promise<ResultadoDesdeSQL | null> => {
+        if (revision?.texto === texto && revision.resultado.visual) return revision.resultado.visual;
+        try {
+            const res = await fetch('/api/datasets/validar', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ sql: texto, variables: form.variables, zonaHoraria: form.zonaHoraria, aVisual: true }),
+            });
+            if (!res.ok) return null;
+            const datos = await res.json();
+            setRevision({ texto, resultado: datos });
+            return datos.visual ?? null;
+        } catch {
+            return null;
+        }
     };
 
     // Clic en el panel de datos en modo visual: una tabla se usa en la consulta y una columna va al resultado.
@@ -639,6 +679,20 @@ export default function EditorDataset({ datasetId }: Props) {
                                     errores={errores.length}
                                     avisos={avisos.length}
                                 />
+                                {!visual && !soloLectura && revisionActual?.visual && errores.length === 0 && (
+                                    revisionActual.visual.representable ? (
+                                        <button type="button" className="inline-flex h-6 items-center gap-1 rounded px-1.5 text-[12px] text-brand-700 hover:bg-brand-50 dark:text-brand-300 dark:hover:bg-brand-950/40"
+                                            onClick={() => cambiarModo('Visual')}
+                                            title={revisionActual.visual.avisos.length > 0 ? `Al pasarla: ${revisionActual.visual.avisos.join(' ')}` : 'El constructor visual puede leer esta consulta tal como está'}>
+                                            <Workflow className="h-3.5 w-3.5" aria-hidden="true" /> Se puede pasar a visual
+                                        </button>
+                                    ) : (
+                                        <span className="inline-flex h-6 cursor-help items-center gap-1 px-1 text-[12px] text-muted-foreground" title={revisionActual.visual.motivo}>
+                                            <Code2 className="h-3.5 w-3.5" aria-hidden="true" /> Solo SQL
+                                            <span className="sr-only">: {revisionActual.visual.motivo}</span>
+                                        </span>
+                                    )
+                                )}
                                 <span className="ml-auto hidden whitespace-nowrap text-[12px] text-muted-foreground 2xl:inline">
                                     {visual ? 'Ctrl+Enter prueba · Ctrl+S guarda' : 'Ctrl+Enter prueba · Ctrl+S guarda · Ctrl+Espacio sugiere'}
                                 </span>
@@ -682,6 +736,7 @@ export default function EditorDataset({ datasetId }: Props) {
                                             onSeleccion={setSeleccion}
                                             soloLectura={soloLectura || esMovil}
                                             confirmar={confirmar}
+                                            zonaHoraria={form.zonaHoraria}
                                         />
                                     </>
                                 )}
@@ -726,6 +781,7 @@ export default function EditorDataset({ datasetId }: Props) {
                                 onSeleccion={setSeleccion}
                                 soloLectura={soloLectura || esMovil}
                                 confirmar={confirmar}
+                                zonaHoraria={form.zonaHoraria}
                             />
                         ) : (
                         <Propiedades
@@ -751,6 +807,7 @@ export default function EditorDataset({ datasetId }: Props) {
                         onSeleccion={setSeleccion}
                         soloLectura={soloLectura || esMovil}
                         confirmar={confirmar}
+                        zonaHoraria={form.zonaHoraria}
                     />
                 )}
             </Drawer>

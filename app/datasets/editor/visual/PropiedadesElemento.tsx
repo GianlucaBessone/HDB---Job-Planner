@@ -1,11 +1,11 @@
 'use client';
 
 /**
- * Panel derecho del constructor visual: propiedades del elemento elegido (tabla, unión, columna, filtro, grupo,
- * medida, agrupación u orden), con ayuda en palabras de lo que hace cada opción.
+ * Panel derecho del constructor visual: propiedades del elemento elegido (tabla, unión, campo calculado, columna,
+ * filtro, grupo, medida, agrupación, condición del resumen u orden), con ayuda en palabras de lo que hace cada opción.
  */
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { ArrowLeft, ArrowLeftRight, ChevronLeft, ChevronRight, Layers, Plus, Repeat, Trash2, X } from 'lucide-react';
+import { ArrowLeft, ArrowLeftRight, ChevronLeft, ChevronRight, Layers, Plus, Repeat, SquareFunction, Trash2, X } from 'lucide-react';
 import { Button, Field, SegmentedControl } from '@/components/ui';
 import { cn } from '@/lib/cn';
 import {
@@ -13,19 +13,24 @@ import {
     ETIQUETA_MEDIDA,
     ETIQUETA_OPERADOR,
     ETIQUETA_UNION,
+    OPERADORES_RESUMEN,
+    describirMedida,
     esFecha,
     nombresDeSalida,
     operadoresPara,
+    textoRef,
     type AgrupacionFecha,
     type DefinicionVisualV2,
     type FuncionMedida,
     type OperadorFiltro,
+    type OperadorResumen,
     type RefCampo,
     type TipoCampo,
     type TipoUnion,
 } from '@/lib/datos/compilador';
 import {
     actualizarColumna,
+    actualizarCondicionResumen,
     actualizarDimension,
     actualizarMedida,
     actualizarOrden,
@@ -40,15 +45,18 @@ import {
     moverColumna,
     operadorInicial,
     quitarElemento,
+    quitarCalculado,
     quitarFiltro,
     quitarUnion,
     renombrarAlias,
 } from '@/lib/datos/edicionVisual';
-import { confirmarQuitarUnion, menuTablas } from './EditorVisual';
+import { zonaValida } from '@/lib/datos/zonaHoraria';
+import { confirmarQuitarCalculado, confirmarQuitarUnion, medidasParaCondicion, menuTablas } from './EditorVisual';
+import PropiedadesCalculado from './PropiedadesCalculado';
 import MenuBuscable from './MenuBuscable';
 import SelectorCampo from './SelectorCampo';
 import { CampoValor, ListaValores } from './ValorFiltro';
-import { campoDeRef, gruposDeCampos, refDe, type Seleccion, type TablaVisual } from './tipos';
+import { calculadosVisuales, campoDeRef, gruposDeCampos, refDe, TIPO_CORTO, type Seleccion, type TablaVisual } from './tipos';
 
 type Confirmar = (opciones: { title: string; message: string; confirmLabel?: string; tone?: 'danger' | 'warning' | 'primary' }) => Promise<boolean>;
 
@@ -60,7 +68,13 @@ interface Props {
     onSeleccion: (s: Seleccion) => void;
     soloLectura: boolean;
     confirmar: Confirmar;
+    zonaHoraria?: string | null;
 }
+
+const ETIQUETA_RESUMEN: Record<OperadorResumen, string> = {
+    mayor: 'mayor que', mayor_igual: 'mayor o igual que', menor: 'menor que', menor_igual: 'menor o igual que', igual: 'igual a', distinto: 'distinto de', entre: 'entre',
+};
+const VALOR_RESUMEN = /^(-?\d+([.,]\d+)?|\{\{\s*[A-Za-z_][A-Za-z0-9_]*\s*\}\})$/;
 
 const AYUDA_UNION: Record<TipoUnion, string> = {
     interna: 'Solo las filas que tienen pareja en las dos tablas.',
@@ -81,8 +95,10 @@ const AYUDA_MEDIDA: Record<FuncionMedida, string> = {
 
 const BOTON_CAMPO = 'input flex h-8 w-full items-center justify-between gap-2 text-left text-[13px]';
 
-export default function PropiedadesElemento({ def, onChange, tablas, seleccion, onSeleccion, soloLectura, confirmar }: Props) {
+export default function PropiedadesElemento({ def, onChange, tablas, seleccion, onSeleccion, soloLectura, confirmar, zonaHoraria }: Props) {
+    const zona = zonaValida(zonaHoraria);
     const grupos = useMemo(() => gruposDeCampos(def, tablas), [def, tablas]);
+    const calculados = useMemo(() => calculadosVisuales(def, tablas, zona), [def, tablas, zona]);
     const salidas = useMemo(() => nombresDeSalida(def), [def]);
 
     const titulo = (texto: string, quitar?: () => void, etiquetaQuitar?: string) => (
@@ -102,6 +118,8 @@ export default function PropiedadesElemento({ def, onChange, tablas, seleccion, 
     const selectorCampo = (valor: RefCampo | null | undefined, onElegir: (ref: RefCampo) => void, etiqueta: string, opciones?: { filtro?: (c: { tipo: TipoCampo }) => boolean; ayuda?: string; grupos?: typeof grupos }) => (
         <SelectorCampo
             grupos={opciones?.grupos ?? grupos}
+            // Las uniones solo comparan columnas de las tablas: sin campos calculados.
+            calculados={opciones?.grupos ? undefined : calculados}
             valor={valor}
             onElegir={onElegir}
             etiqueta={etiqueta}
@@ -110,7 +128,13 @@ export default function PropiedadesElemento({ def, onChange, tablas, seleccion, 
             disabled={soloLectura}
             className={BOTON_CAMPO}
         >
-            {valor ? (
+            {valor?.calculado ? (
+                <span className="flex min-w-0 items-center gap-1 truncate">
+                    <SquareFunction className="h-3.5 w-3.5 shrink-0 text-brand-600 dark:text-brand-400" aria-label="Campo calculado" />
+                    {valor.campo}
+                    {valor.tipo && <span className="ml-0.5 text-[11.5px] text-muted-foreground">{TIPO_CORTO[valor.tipo]}</span>}
+                </span>
+            ) : valor ? (
                 <span className="min-w-0 truncate">
                     <span className="text-muted-foreground">{valor.alias}.</span>{valor.campo}
                     {campoDeRef(def, tablas, valor) && <span className="ml-1.5 text-[11.5px] text-muted-foreground">{campoDeRef(def, tablas, valor)!.tipoTexto}</span>}
@@ -226,6 +250,65 @@ export default function PropiedadesElemento({ def, onChange, tablas, seleccion, 
         );
     }
 
+    // ── Campo calculado ────────────────────────────────────────────────────
+    if (seleccion.tipo === 'calculado') {
+        const c = def.calculados.find(x => x.id === seleccion.id);
+        if (!c) return <Desaparecido onVolver={() => onSeleccion(null)} />;
+        const quitar = async () => {
+            if (!(await confirmarQuitarCalculado(def, c.id, confirmar))) return;
+            onChange(quitarCalculado(def, c.id));
+            onSeleccion(null);
+        };
+        return (
+            <div className="flex flex-col">
+                {titulo(`Campo calculado: ${c.nombre}`, quitar, 'Quitar el campo calculado')}
+                <PropiedadesCalculado def={def} onChange={onChange} tablas={tablas} id={c.id} zona={zona} soloLectura={soloLectura} />
+            </div>
+        );
+    }
+
+    // ── Condición del resumen ──────────────────────────────────────────────
+    if (seleccion.tipo === 'condicion') {
+        const h = def.resumen.condiciones.find(x => x.id === seleccion.id);
+        if (!h) return <Desaparecido onVolver={() => onSeleccion(null)} />;
+        const medidas = medidasParaCondicion(def);
+        const elegida = def.resumen.medidas.find(m => m.id === h.medida);
+        const entre = h.operador === 'entre';
+        const errorValor = (v: string | undefined) => (v?.trim() && !VALOR_RESUMEN.test(v.trim()) ? 'Escribí un número (o una variable numérica, como {{ANIO_ACTUAL}}).' : undefined);
+        return (
+            <div className="flex flex-col">
+                {titulo('Condición del resumen', () => { onChange(quitarElemento(def, 'condicion', h.id)); onSeleccion(null); }, 'Quitar la condición')}
+                <div className="flex flex-col gap-3.5 p-4">
+                    <p className="text-[12.5px] text-muted-foreground">Del resultado resumido quedan solo los grupos que la cumplen. Para elegir filas antes de resumir, usá el paso Filtros.</p>
+                    <Field label="Medida">
+                        <select aria-label="Medida" className="input h-8 text-[13px]" value={h.medida} disabled={soloLectura}
+                            onChange={e => onChange(actualizarCondicionResumen(def, h.id, { medida: e.target.value }))}>
+                            {!elegida && <option value={h.medida}>(medida quitada)</option>}
+                            {elegida && !medidas.includes(elegida) && <option value={h.medida}>{describirMedida(elegida)}</option>}
+                            {medidas.map(m => <option key={m.id} value={m.id}>{describirMedida(m)}</option>)}
+                        </select>
+                    </Field>
+                    <Field label="Condición">
+                        <select aria-label="Condición" className="input h-8 text-[13px]" value={h.operador} disabled={soloLectura}
+                            onChange={e => onChange(actualizarCondicionResumen(def, h.id, { operador: e.target.value as OperadorResumen }))}>
+                            {OPERADORES_RESUMEN.map(o => <option key={o} value={o}>{ETIQUETA_RESUMEN[o]}</option>)}
+                        </select>
+                    </Field>
+                    <Field label={entre ? 'Desde' : 'Valor'} hint={errorValor(h.valor) ?? (entre ? 'Incluye los dos extremos.' : 'Un número o una variable numérica.')} error={errorValor(h.valor)}>
+                        <input aria-label={entre ? 'Desde' : 'Valor'} className="input h-8 text-[13px] tabular-nums" value={h.valor ?? ''} disabled={soloLectura} inputMode="decimal"
+                            placeholder="0" onChange={e => onChange(actualizarCondicionResumen(def, h.id, { valor: e.target.value }))} />
+                    </Field>
+                    {entre && (
+                        <Field label="Hasta" hint={errorValor(h.valor2)} error={errorValor(h.valor2)}>
+                            <input aria-label="Hasta" className="input h-8 text-[13px] tabular-nums" value={h.valor2 ?? ''} disabled={soloLectura} inputMode="decimal"
+                                placeholder="0" onChange={e => onChange(actualizarCondicionResumen(def, h.id, { valor2: e.target.value }))} />
+                        </Field>
+                    )}
+                </div>
+            </div>
+        );
+    }
+
     // ── Columna ────────────────────────────────────────────────────────────
     if (seleccion.tipo === 'columna') {
         const i = def.columnas.findIndex(x => x.id === seleccion.id);
@@ -235,9 +318,14 @@ export default function PropiedadesElemento({ def, onChange, tablas, seleccion, 
         const campo = campoDeRef(def, tablas, c.ref);
         return (
             <div className="flex flex-col">
-                {titulo(`Columna ${c.ref.alias}.${c.ref.campo}`, () => { onChange(quitarElemento(def, 'columna', c.id)); onSeleccion(null); }, 'Quitar la columna')}
+                {titulo(`Columna ${textoRef(c.ref)}`, () => { onChange(quitarElemento(def, 'columna', c.id)); onSeleccion(null); }, 'Quitar la columna')}
                 <div className="flex flex-col gap-3.5 p-4">
                     <Field label="Columna">{selectorCampo(c.ref, ref => onChange(actualizarColumna(def, c.id, { ref })), 'Cambiar la columna')}</Field>
+                    {c.ref.calculado && (
+                        <Button variant="ghost" size="sm" icon={<SquareFunction />} className="-mt-2 self-start" onClick={() => onSeleccion({ tipo: 'calculado', id: c.ref.calculado! })}>
+                            {soloLectura ? 'Ver la fórmula' : 'Editar la fórmula'}
+                        </Button>
+                    )}
                     {campo?.descripcion && <p className="-mt-2 text-[12px] text-muted-foreground">{campo.descripcion}</p>}
                     <CampoNombre valor={c.nombre ?? ''} porDefecto={nombre} onChange={v => onChange(actualizarColumna(def, c.id, { nombre: v || undefined }))} soloLectura={soloLectura} />
                     {!soloLectura && def.columnas.length > 1 && (
@@ -339,7 +427,7 @@ export default function PropiedadesElemento({ def, onChange, tablas, seleccion, 
                     <p className="text-[13px] text-muted-foreground">{g.reglas.length === 0 ? 'El grupo está vacío.' : `${g.reglas.length} ${g.reglas.length === 1 ? 'elemento' : 'elementos'}.`}</p>
                     {!soloLectura && (
                         <div className="flex flex-wrap gap-2">
-                            <SelectorCampo grupos={grupos} etiqueta="Agregar un filtro al grupo" className="btn btn-secondary btn-sm"
+                            <SelectorCampo grupos={grupos} calculados={calculados} etiqueta="Agregar un filtro al grupo" className="btn btn-secondary btn-sm"
                                 onElegir={ref => { const r = agregarRegla(def, g.id, ref); onChange(r.def); onSeleccion({ tipo: 'regla', id: r.id }); }}>
                                 <Plus aria-hidden="true" /> Filtro
                             </SelectorCampo>

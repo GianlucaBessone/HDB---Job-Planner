@@ -16,6 +16,7 @@ import {
     agregarRegla,
     agregarUnion,
     conTablaPrincipal,
+    conservarCalculados,
     refCalculado,
 } from '@/lib/datos/edicionVisual';
 
@@ -235,4 +236,23 @@ test('SQL escrito a mano: lo que no se convierte explica por qué', () => {
         assert.equal(r.representable, false, sql);
         if (!r.representable) assert.match(r.motivo, motivo, `${sql} → ${r.motivo}`);
     }
+});
+
+test('de vuelta a visual: los campos calculados conservan su nombre y su fórmula', () => {
+    let def = conTablaPrincipal(definicionVacia(), 'TimeEntry');
+    const c = agregarCalculado(def, 'REDONDEAR(te.horas / 8 * 100, 1)');
+    def = actualizarCalculado(c.def, c.id, { nombre: 'avance', columnas: [horas] }, 'numero');
+    const usado = agregarRegla(def, def.filtros.id, refCalculado(def.calculados[0], 'numero'));
+    def = actualizarRegla(usado.def, usado.id, { operador: 'mayor', valor: '10' });
+    def = agregarColumnas(def, [{ alias: 'te', campo: 'id', tipo: 'texto' }, refCalculado(def.calculados[0], 'numero')]).def;
+    def = { ...def, columnas: def.columnas.map((x, i) => (i === 1 ? { ...x, nombre: 'porcentaje' } : x)) };
+    const sql = compilarVisual(def, { zonaHoraria: ZONA }).sql!;
+    const r = convertir(sql);
+    assert.ok(r.representable);
+    if (!r.representable) return;
+    // Sin el nombre del calculado en el SQL (se usa en el filtro con otro nombre de columna), vuelve como "porcentaje".
+    assert.deepEqual(r.definicion.calculados.map(x => x.nombre), ['porcentaje']);
+    const final = conservarCalculados(r.definicion, def, ZONA);
+    assert.deepEqual(final.calculados.map(x => [x.nombre, x.formula]), [['avance', 'REDONDEAR(te.horas / 8 * 100, 1)']]);
+    assert.equal(compilarVisual(final, { zonaHoraria: ZONA }).sql, sql);
 });

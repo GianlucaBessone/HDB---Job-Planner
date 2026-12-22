@@ -55,7 +55,8 @@ test('resultado mayor que el máximo del dataset', () => {
 });
 
 test('cifras redondeadas', () => {
-    assert.equal(filasAproximadas(950), '950');
-    assert.equal(filasAproximadas(20_604), '21.000');
-    assert.equal(filasAproximadas(1_234_567), '1,2 millones');
+    assert.equal(filasAproximadas(1), '1 fila');
+    assert.equal(filasAproximadas(950), '950 filas');
+    assert.equal(filasAproximadas(20_604), '21.000 filas');
+    assert.equal(filasAproximadas(1_234_567), '1,2 millones de filas');
 });

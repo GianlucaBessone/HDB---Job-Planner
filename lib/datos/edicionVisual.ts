@@ -11,6 +11,7 @@ import {
     esFecha,
     grupoVacio,
     nombreCalculadoLibre,
+    nombresDeSalida,
     nuevoId,
     unionesSugeridas,
     type CampoCalculado,
@@ -29,7 +30,7 @@ import {
     type TipoCampo,
     type UnionVisual,
 } from './compilador';
-import { columnasDeFormula, reemplazarAlias } from './formulas';
+import { columnasDeFormula, compilarFormula, reemplazarAlias } from './formulas';
 
 type Def = DefinicionVisualV2;
 
@@ -194,6 +195,46 @@ export function actualizarCalculado(def: Def, id: string, cambios: Partial<Pick<
             }),
         },
     };
+}
+
+/**
+ * Al pasar de SQL a visual, los campos calculados que ya existían (la misma fórmula, aunque escrita de otra manera)
+ * recuperan su nombre y su fórmula como la escribió la persona. Las columnas del resultado conservan el nombre que
+ * tenían en el SQL.
+ */
+export function conservarCalculados(nueva: Def, anterior: Def, zona: string): Def {
+    const sqlDe = (c: CampoCalculado) => compilarFormula(c.formula, {
+        zona,
+        tipoColumna: (alias, campo) => c.columnas.find(x => x.alias === alias && x.campo === campo)?.tipo,
+    }).resultado?.sql ?? null;
+    const previos = anterior.calculados.map(c => ({ c, sql: sqlDe(c) })).filter(x => x.sql);
+    const tomados = new Set<string>();
+    let def = nueva;
+    for (const c of nueva.calculados) {
+        const sql = sqlDe(c);
+        const previo = sql ? previos.find(x => x.sql === sql && !tomados.has(x.c.id)) : undefined;
+        if (!previo) continue;
+        tomados.add(previo.c.id);
+        const libre = !def.calculados.some(o => o.id !== c.id && o.nombre.trim().toLowerCase() === previo.c.nombre.trim().toLowerCase());
+        if (!libre) continue;
+        const antes = new Map(nombresDeSalida(def).map(x => [x.id, x.nombre]));
+        def = actualizarCalculado(def, c.id, { nombre: previo.c.nombre, formula: previo.c.formula, columnas: previo.c.columnas });
+        // Lo que cambió de nombre en el resultado vuelve a llamarse como en el SQL.
+        for (const x of nombresDeSalida(def)) {
+            const nombre = antes.get(x.id);
+            if (!nombre || nombre === x.nombre) continue;
+            def = {
+                ...def,
+                columnas: def.columnas.map(k => (k.id === x.id ? { ...k, nombre } : k)),
+                resumen: {
+                    ...def.resumen,
+                    medidas: def.resumen.medidas.map(k => (k.id === x.id ? { ...k, nombre } : k)),
+                    dimensiones: def.resumen.dimensiones.map(k => (k.id === x.id ? { ...k, nombre } : k)),
+                },
+            };
+        }
+    }
+    return def;
 }
 
 /** Quita un campo calculado y lo que lo usa. */

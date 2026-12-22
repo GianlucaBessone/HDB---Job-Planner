@@ -32,11 +32,11 @@ export const FILAS_TABLA_GRANDE = 100_000;
 const FILAS_PRODUCTO = 1_000;
 
 const formato = new Intl.NumberFormat('es-AR', { maximumFractionDigits: 0 });
-/** Número redondeado para leer de un vistazo: 1.234.567 → "1,2 millones". */
+/** Filas redondeadas para leer de un vistazo: 20.604 → "21.000 filas"; 1.234.567 → "1,2 millones de filas". */
 export function filasAproximadas(n: number): string {
-    if (n >= 1_000_000) return `${new Intl.NumberFormat('es-AR', { maximumFractionDigits: 1 }).format(n / 1_000_000)} millones`;
-    if (n >= 10_000) return formato.format(Math.round(n / 1_000) * 1_000);
-    return formato.format(Math.round(n));
+    if (n >= 1_000_000) return `${new Intl.NumberFormat('es-AR', { maximumFractionDigits: 1 }).format(n / 1_000_000)} millones de filas`;
+    if (n >= 10_000) return `${formato.format(Math.round(n / 1_000) * 1_000)} filas`;
+    return `${formato.format(Math.round(n))} ${Math.round(n) === 1 ? 'fila' : 'filas'}`;
 }
 
 function recorrer(nodo: NodoPlan, visitar: (n: NodoPlan) => void) {
@@ -80,7 +80,7 @@ export function avisosDelPlan(plan: NodoPlan, opciones: { filasPorTabla: Record<
             if (filas > FILAS_TABLA_GRANDE) {
                 leidas.add(tabla);
                 avisos.push(
-                    `Lee entera la tabla "${tabla}" (unas ${filasAproximadas(filas)} filas)` +
+                    `Lee entera la tabla "${tabla}" (unas ${filasAproximadas(filas)})` +
                     (n.Filter ? ': el filtro no usa un índice. Filtrá por una columna con índice, como una fecha o un código.' : ': agregá un filtro, por ejemplo por fecha.')
                 );
             }
@@ -95,7 +95,7 @@ export function avisosDelPlan(plan: NodoPlan, opciones: { filasPorTabla: Record<
             const sinCondicion = !n['Join Filter'] && !contieneCondicionDeUnion(b);
             if (sinCondicion && filasA > 1 && filasB > 1 && filas >= FILAS_PRODUCTO && filas >= 0.9 * filasA * filasB) {
                 avisos.push(
-                    `Combina cada fila de ${nombreLado(a)} con cada fila de ${nombreLado(b)} (unas ${filasAproximadas(filas)} filas): revisá la condición de la unión.`
+                    `Combina cada fila de ${nombreLado(a)} con cada fila de ${nombreLado(b)} (unas ${filasAproximadas(filas)}): revisá la condición de la unión.`
                 );
             }
         }
@@ -105,7 +105,7 @@ export function avisosDelPlan(plan: NodoPlan, opciones: { filasPorTabla: Record<
     const total = sinLimite(plan)['Plan Rows'] ?? 0;
     if (opciones.limite > 0 && total > opciones.limite) {
         avisos.push(
-            `La consulta devolvería unas ${filasAproximadas(total)} filas y el dataset guarda hasta ${formato.format(opciones.limite)}: el resultado se va a cortar. Filtrá más, resumí o subí el máximo de filas.`
+            `La consulta devolvería unas ${filasAproximadas(total)} y el dataset guarda hasta ${formato.format(opciones.limite)}: el resultado se va a cortar. Filtrá más, resumí o subí el máximo de filas.`
         );
     }
     return avisos;

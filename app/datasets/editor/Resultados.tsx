@@ -2,10 +2,11 @@
 
 /**
  * Resultado de probar la consulta en el editor: filas (hasta 100), un perfil por columna (completitud, distintos,
- * mínimo y máximo) y el SQL tal como se ejecutó (con las variables resueltas y el límite).
+ * mínimo y máximo), el SQL tal como se ejecutó (con las variables resueltas y el límite) y los avisos de costo que
+ * anticipa el plan de la consulta completa (tablas grandes enteras, productos cruzados, resultados que se cortan).
  */
 import { useMemo, useState } from 'react';
-import { AlertCircle, Copy } from 'lucide-react';
+import { AlertCircle, AlertTriangle, Copy } from 'lucide-react';
 import { DataTable, EmptyState, Select, Tabs, type ColumnaTabla } from '@/components/ui';
 import { showToast } from '@/components/Toast';
 import { duracionLegible } from '@/lib/datos/listadoDatasets';
@@ -16,6 +17,8 @@ export interface ResultadoPrueba {
     cantidadRegistros: number;
     duracionMs: number;
     consultaEjecutada: string;
+    /** Lo que costaría la consulta completa, según el plan de PostgreSQL. */
+    avisosCosto?: string[];
     /** "Muestra de Tabla" o la consulta del editor. */
     origen: string;
 }
@@ -178,9 +181,20 @@ export default function Resultados({ resultado, error, cargando, limite, onLimit
         );
     }
 
+    const avisosCosto = !error && resultado?.avisosCosto?.length ? resultado.avisosCosto : null;
     return (
         <div className="flex h-full min-h-0 flex-col">
             {barra}
+            {avisosCosto && (
+                <ul aria-label="Avisos de costo de la consulta" className="max-h-24 shrink-0 overflow-y-auto border-b border-warning-200 bg-warning-50 px-3 py-1.5 text-[12.5px] text-warning-900 dark:border-warning-900 dark:bg-warning-950/30 dark:text-warning-200">
+                    {avisosCosto.map((a, i) => (
+                        <li key={i} className="flex items-start gap-1.5 py-0.5">
+                            <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                            <span>{a}</span>
+                        </li>
+                    ))}
+                </ul>
+            )}
             <div className="min-h-0 flex-1 overflow-auto">{contenido}</div>
         </div>
     );

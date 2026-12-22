@@ -45,8 +45,8 @@ export interface TablaConocida {
 }
 
 export type ResultadoDesdeSQL =
-    | { representable: true; definicion: DefinicionVisualV2; avisos: string[] }
-    | { representable: false; motivo: string };
+    | { representable: true; definicion: DefinicionVisualV2; avisos: string[]; motivo?: undefined }
+    | { representable: false; motivo: string; definicion?: undefined; avisos?: undefined };
 
 type Nodo = Record<string, any>;
 

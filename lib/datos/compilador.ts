@@ -814,11 +814,17 @@ export function aVersion2(definicion: unknown): DefinicionVisualV2 {
 
 // ─── Textos para el editor ───────────────────────────────────────────────────
 
-const mostrarValor = (v: string | undefined) => (v === undefined || v === '' ? '…' : VARIABLE.test(v.trim()) ? v.trim() : `'${v}'`);
+/** Un valor en palabras: los textos y fechas entre comillas; los números y las variables, tal cual. */
+const valorEnPalabras = (v: string | undefined, tipo?: TipoCampo) => {
+    if (v === undefined || v === '') return '…';
+    if (VARIABLE.test(v.trim())) return v.trim();
+    return tipo === 'numero' && NUMERO.test(v.trim()) ? v.trim() : `'${v}'`;
+};
 
-/** Una regla en palabras, para el editor: `p.estado no es 'finalizado'`. */
+/** Una regla en palabras, para el editor: `p.estado no es 'finalizado'`, `p.horas mayor que 8`. */
 export function describirRegla(r: ReglaFiltro): string {
     const campo = r.ref ? textoRef(r.ref) : '(columna)';
+    const mostrarValor = (v: string | undefined) => valorEnPalabras(v, r.ref?.tipo);
     const op = ETIQUETA_OPERADOR[r.operador] ?? r.operador;
     switch (r.operador) {
         case 'vacio': case 'no_vacio': case 'verdadero': case 'falso': return `${campo} ${op}`;
