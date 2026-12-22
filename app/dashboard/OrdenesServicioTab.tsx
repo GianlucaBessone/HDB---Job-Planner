@@ -1,277 +1,96 @@
+'use client';
+
 import React, { useMemo } from 'react';
-import { Target, TrendingUp, TrendingDown, Clock, Activity, CreditCard, CheckCircle2, AlertTriangle, Calendar, Info } from 'lucide-react';
-import ReactECharts from 'echarts-for-react';
-import { COMMON_GRID } from './EChartsComponents'; // Let's check if COMMON_GRID is exported
-import CodeBadge from '@/components/CodeBadge';
+import dynamic from 'next/dynamic';
+import { IndicadorCabecera, Skeleton, Tooltip } from '@/components/ui';
+import type { ResumenOrdenes } from '@/lib/dashboard/agregacion';
+import { etiquetaMes } from '@/lib/dashboard/periodo';
+import { PALETA_SERIES } from '@/lib/graficos/tema';
+import { opcionApiladas, opcionBarrasHorizontales, opcionTendencia } from './graficos';
 
-export function KpiCard({ title, value, icon, trend, color, tooltip }: any) {
+const PanelGrafico = dynamic(() => import('@/components/ui/PanelGrafico').then(m => m.PanelGrafico), {
+    ssr: false,
+    loading: () => <Skeleton className="h-[220px] w-full rounded-2xl" />,
+});
+
+const num = (v: number, d = 0) => v.toLocaleString('es-AR', { maximumFractionDigits: d });
+const pesos = (v: number) => `$ ${num(Math.round(v))}`;
+/** Los dos tramos de `processTimes`, en ese orden. */
+const TRAMO = ['Firma a cobro', 'Cobro a pago'];
+
+/** Órdenes de servicio del Tablero general: cantidad, facturación, horas de mano de obra y tiempos de cobro. */
+export default function OrdenesServicioTab({ data }: { data: ResumenOrdenes }) {
+    const { kpis, trends } = data;
+    const [firmaOc, ocPago] = trends.processTimes;
+
+    const opcionFacturacion = useMemo(() => opcionApiladas(
+        trends.revenue.map(r => etiquetaMes(r.label)),
+        [
+            { nombre: 'Mano de obra', valores: trends.revenue.map(r => Math.round(r.mo)), color: PALETA_SERIES[0] },
+            { nombre: 'Materiales', valores: trends.revenue.map(r => Math.round(r.materiales)), color: PALETA_SERIES[5] },
+        ],
+        { formato: pesos }
+    ), [trends.revenue]);
+
+    const opcionHoras = useMemo(() => opcionTendencia(
+        trends.laborHours.map(h => ({ etiqueta: etiquetaMes(h.label), clave: h.label, valor: h.avgHours })),
+        { sufijo: ' h', decimales: 1, nombre: 'Horas por orden' }
+    ), [trends.laborHours]);
+
+    const opcionTiempos = useMemo(() => opcionBarrasHorizontales(
+        trends.processTimes.map((t, i) => ({ etiqueta: TRAMO[i] ?? t.name, valor: t.days, detalle: `${TRAMO[i] ?? t.name} · ${t.count} ${t.count === 1 ? 'orden' : 'órdenes'}` })),
+        { sufijo: ' días', decimales: 1 }
+    ), [trends.processTimes]);
+
     return (
-        <div className="bg-card text-card-foreground p-4 md:p-5 rounded-3xl border border-slate-200 dark:border-slate-700 shadow-sm flex flex-col justify-between relative group hover:shadow-md transition-shadow">
-            <div className="flex justify-between items-start mb-2 md:mb-4">
-                <div className={`p-2.5 md:p-3 rounded-2xl ${color} text-white shadow-lg`}>
-                    {icon}
-                </div>
-                {tooltip && (
-                    <div className="relative z-50">
-                        <Info className="w-4 h-4 text-slate-300 dark:text-slate-600 hover:text-slate-400 cursor-help transition-colors" />
-                        <div className="absolute right-0 w-64 p-3 bg-slate-900 text-slate-100 text-[11px] rounded-xl shadow-xl opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none top-6 leading-relaxed font-medium z-50 border border-slate-700">
-                            <p className="mb-1.5"><strong className="text-white">Qué es:</strong> {tooltip.def}</p>
-                            <p className="mb-1.5"><strong className="text-white">Para qué sirve:</strong> {tooltip.purpose}</p>
-                            <p className="text-slate-400 text-[11px] border-t border-slate-700 pt-1.5 mt-1.5"><strong className="text-slate-300">Cálculo:</strong> {tooltip.calc}</p>
-                        </div>
-                    </div>
-                )}
+        <div className="space-y-3">
+            <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
+                <IndicadorCabecera rotulo="Órdenes" valor={num(kpis.totalOrdenes)} detalle="sin anuladas" />
+                <Tooltip content="Cobro total final de las órdenes con cobro generado.">
+                    <IndicadorCabecera rotulo="Facturado" valor={pesos(kpis.facturadoTotal)} />
+                </Tooltip>
+                <Tooltip content="Cobro total final / cantidad de órdenes del período.">
+                    <IndicadorCabecera rotulo="Cobro promedio" valor={pesos(kpis.globalAvgBillingTicket)} detalle="por orden" />
+                </Tooltip>
+                <Tooltip content="Horas de mano de obra cargadas / cantidad de órdenes del período.">
+                    <IndicadorCabecera rotulo="Mano de obra promedio" valor={num(kpis.globalAvgTimeTicket, 1)} unidad="h" detalle="por orden" />
+                </Tooltip>
+                <Tooltip content="Órdenes con cobro generado que todavía no tienen fecha de pago.">
+                    <IndicadorCabecera rotulo="Cobros sin pagar" valor={num(kpis.ocSinPago)} estado={kpis.ocSinPago > 0 ? 'En Riesgo' : null} detalle={kpis.ocSinPago === 1 ? 'orden' : 'órdenes'} />
+                </Tooltip>
             </div>
-            <div>
-                <p className="text-[11px] md:text-xs font-semibold text-slate-400 dark:text-slate-500 uppercase tracking-wider mb-1">{title}</p>
-                <div className="flex items-baseline gap-2">
-                    <h3 className="text-2xl md:text-3xl font-bold text-slate-800 dark:text-slate-100 tracking-tight">{value}</h3>
-                </div>
-                <p className="text-[11px] font-bold text-slate-400 dark:text-slate-500 mt-1 uppercase tracking-wider flex items-center gap-1">
-                    <span className="w-1.5 h-1.5 rounded-full bg-slate-300 dark:bg-slate-600"></span>
-                    {trend}
-                </p>
-            </div>
-        </div>
-    );
-}
 
-export function RevenueLineChart({ data, height = 300 }: { data: any[], height?: number }) {
-    const option = useMemo(() => ({
-        tooltip: {
-            trigger: 'axis',
-            backgroundColor: 'rgba(22, 27, 36, 0.96)',
-            borderColor: 'rgba(255,255,255,0.1)',
-            textStyle: { color: '#f6f7f9', fontSize: 12 },
-            formatter: (params: any) => {
-                const label = params[0].name;
-                let html = `<div style="font-weight:bold;margin-bottom:4px;color:#8b93a1;font-size:10px;text-transform:uppercase;letter-spacing:1px">${label}</div>`;
-                params.forEach((p: any) => {
-                    const formattedValue = Math.round(p.value).toLocaleString('es-AR');
-                    html += `<div style="display:flex;align-items:center;gap:8px;margin-top:2px;">
-                                <span style="display:inline-block;width:8px;height:8px;border-radius:50%;background-color:${p.color}"></span>
-                                <span style="color:#c9ced6;font-size:12px">${p.seriesName}:</span>
-                                <span style="color:${p.color};font-weight:bold">$${formattedValue}</span>
-                             </div>`;
-                });
-                return html;
-            }
-        },
-        legend: {
-            data: ['Total', 'Materiales', 'Mano de Obra'],
-            bottom: 0,
-            icon: 'circle',
-            textStyle: { color: '#5a6372', fontSize: 12, fontWeight: 'bold' }
-        },
-        grid: { top: 20, right: 20, bottom: 40, left: 60, containLabel: false },
-        xAxis: {
-            type: 'category',
-            data: data.map(d => d.label),
-            axisLine: { lineStyle: { color: '#e1e4e9' } },
-            axisLabel: { color: '#5a6372', fontWeight: 'bold', fontSize: 11 }
-        },
-        yAxis: {
-            type: 'value',
-            splitLine: { lineStyle: { type: 'dashed', color: '#eef0f3' } },
-            axisLabel: { color: '#5a6372', fontWeight: 'bold', fontSize: 11, formatter: (val: number) => '$' + Math.round(val).toLocaleString('es-AR') }
-        },
-        series: [
-            {
-                name: 'Total',
-                type: 'line',
-                data: data.map(d => d.total),
-                smooth: true,
-                symbol: 'circle',
-                symbolSize: 8,
-                itemStyle: { color: '#2f74da' }, // Blue
-                lineStyle: { width: 3 },
-                areaStyle: {
-                    color: {
-                        type: 'linear', x: 0, y: 0, x2: 0, y2: 1,
-                        colorStops: [{ offset: 0, color: 'rgba(59, 130, 246, 0.2)' }, { offset: 1, color: 'rgba(59, 130, 246, 0)' }]
-                    }
-                }
-            },
-            {
-                name: 'Materiales',
-                type: 'line',
-                data: data.map(d => d.materiales),
-                smooth: true,
-                symbol: 'circle',
-                symbolSize: 6,
-                itemStyle: { color: '#8b5cf6' }, // Violet
-                lineStyle: { width: 2, type: 'dashed' }
-            },
-            {
-                name: 'Mano de Obra',
-                type: 'line',
-                data: data.map(d => d.mo),
-                smooth: true,
-                symbol: 'circle',
-                symbolSize: 6,
-                itemStyle: { color: '#f59e0b' }, // Amber
-                lineStyle: { width: 2, type: 'dashed' }
-            }
-        ]
-    }), [data]);
-
-    return <ReactECharts option={option} style={{ height }} opts={{ renderer: 'svg' }} />;
-}
-
-export function AvgLaborLineChart({ data, height = 300 }: { data: any[], height?: number }) {
-    const option = useMemo(() => ({
-        tooltip: {
-            trigger: 'axis',
-            backgroundColor: 'rgba(22, 27, 36, 0.96)',
-            borderColor: 'rgba(255,255,255,0.1)',
-            formatter: (params: any) => {
-                const val = params[0];
-                return `<div style="font-weight:bold;margin-bottom:4px;color:#8b93a1;font-size:10px;text-transform:uppercase;letter-spacing:1px">${val.name}</div>
-                        <div style="font-size:14px;font-weight:bold;color:${val.color}">${val.value} hs</div>`;
-            }
-        },
-        grid: { top: 20, right: 20, bottom: 20, left: 40, containLabel: false },
-        xAxis: {
-            type: 'category',
-            data: data.map(d => d.label),
-            axisLine: { lineStyle: { color: '#e1e4e9' } },
-            axisLabel: { color: '#5a6372', fontWeight: 'bold', fontSize: 11 }
-        },
-        yAxis: {
-            type: 'value',
-            splitLine: { lineStyle: { type: 'dashed', color: '#eef0f3' } },
-            axisLabel: { color: '#5a6372', fontWeight: 'bold', fontSize: 11 }
-        },
-        series: [{
-            data: data.map(d => d.avgHours),
-            type: 'line',
-            smooth: true,
-            symbol: 'circle',
-            symbolSize: 8,
-            itemStyle: { color: '#10b981' },
-            lineStyle: { width: 3 },
-            areaStyle: {
-                color: {
-                    type: 'linear', x: 0, y: 0, x2: 0, y2: 1,
-                    colorStops: [{ offset: 0, color: 'rgba(16, 185, 129, 0.2)' }, { offset: 1, color: 'rgba(16, 185, 129, 0)' }]
-                }
-            }
-        }]
-    }), [data]);
-
-    return <ReactECharts option={option} style={{ height }} opts={{ renderer: 'svg' }} />;
-}
-
-export function ProcessTimeBarChart({ data, height = 300 }: { data: any[], height?: number }) {
-    const option = useMemo(() => ({
-        tooltip: {
-            trigger: 'axis',
-            axisPointer: { type: 'shadow' },
-            backgroundColor: 'rgba(22, 27, 36, 0.96)',
-            borderColor: 'rgba(255,255,255,0.1)',
-            formatter: (params: any) => {
-                const val = params[0];
-                return `<div style="font-weight:bold;margin-bottom:4px;color:#8b93a1;font-size:10px;text-transform:uppercase;letter-spacing:1px">${val.name}</div>
-                        <div style="font-size:14px;font-weight:bold;color:${val.color}">${val.value} días</div>`;
-            }
-        },
-        grid: { top: 20, right: 20, bottom: 20, left: 40, containLabel: false },
-        xAxis: {
-            type: 'category',
-            data: data.map(d => d.name),
-            axisLine: { lineStyle: { color: '#e1e4e9' } },
-            axisLabel: { color: '#5a6372', fontWeight: 'bold', fontSize: 11 }
-        },
-        yAxis: {
-            type: 'value',
-            splitLine: { lineStyle: { type: 'dashed', color: '#eef0f3' } },
-            axisLabel: { color: '#5a6372', fontWeight: 'bold', fontSize: 11 }
-        },
-        series: [{
-            data: data.map((d, idx) => ({
-                value: d.days,
-                itemStyle: { color: idx === 0 ? '#2f74da' : '#ef4444', borderRadius: [4, 4, 0, 0] }
-            })),
-            type: 'bar',
-            barMaxWidth: 60
-        }]
-    }), [data]);
-
-    return <ReactECharts option={option} style={{ height }} opts={{ renderer: 'svg' }} />;
-}
-
-export default function OrdenesServicioTab({ data }: { data: any }) {
-    return (
-        <div className="space-y-6">
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                <KpiCard
-                    title="Total Órdenes"
-                    value={data.kpis.totalOrdenes}
-                    icon={<CheckCircle2 className="w-6 h-6" />}
-                    color="bg-primary"
-                    trend="En el período seleccionado"
+            <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
+                <PanelGrafico
+                    className="lg:col-span-7"
+                    titulo="Facturación por mes"
+                    subtitulo="Últimos 6 meses con cobros · por fecha de alta de la orden"
+                    ayuda="Cobro generado de cada mes, separado en mano de obra y materiales."
+                    alto="M"
+                    opcion={opcionFacturacion}
+                    vacio={trends.revenue.length === 0}
+                    mensajeVacio="Ninguna orden del período tiene cobro generado."
                 />
-                <KpiCard
-                    title="Ticket Promedio (Horas MO)"
-                    value={`${data.kpis.globalAvgTimeTicket} hs`}
-                    icon={<Clock className="w-6 h-6" />}
-                    color="bg-indigo-500"
-                    trend="Promedio Global"
-                    tooltip={{
-                        def: "Cantidad promedio de horas de mano de obra reportadas por Orden de Servicio.",
-                        purpose: "Entender el esfuerzo operativo típico por trabajo.",
-                        calc: "Suma(Horas MO) / Total de OS"
-                    }}
-                />
-                <KpiCard
-                    title="Ticket Promedio (Cobro)"
-                    value={`$${Math.round(data.kpis.globalAvgBillingTicket).toLocaleString('es-AR')}`}
-                    icon={<CreditCard className="w-6 h-6" />}
-                    color="bg-emerald-500"
-                    trend="Promedio Global"
-                    tooltip={{
-                        def: "Monto promedio cobrado por Orden de Servicio.",
-                        purpose: "Evaluar la rentabilidad y tamaño típico de los trabajos.",
-                        calc: "Suma(Cobro Total Final) / Total de OS"
-                    }}
+                <PanelGrafico
+                    className="lg:col-span-5"
+                    titulo="Mano de obra por orden"
+                    subtitulo="Promedio mensual de horas"
+                    alto="M"
+                    opcion={opcionHoras}
+                    vacio={trends.laborHours.length === 0}
+                    mensajeVacio="Sin horas de mano de obra cargadas."
                 />
             </div>
 
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                <div className="bg-card text-card-foreground p-4 md:p-5 rounded-3xl border border-slate-200 dark:border-slate-700 shadow-sm flex flex-col">
-                    <h3 className="text-lg font-bold text-slate-800 dark:text-slate-100 flex items-center gap-3 mb-4">
-                        <TrendingUp className="w-5 h-5 text-blue-500" />
-                        Seguimiento de Ingresos
-                    </h3>
-                    <div className="flex-1 min-h-[300px]">
-                        <RevenueLineChart data={data.trends.revenue} height={300} />
-                    </div>
-                </div>
-
-                <div className="bg-card text-card-foreground p-4 md:p-5 rounded-3xl border border-slate-200 dark:border-slate-700 shadow-sm flex flex-col">
-                    <h3 className="text-lg font-bold text-slate-800 dark:text-slate-100 flex items-center gap-3 mb-4">
-                        <Activity className="w-5 h-5 text-emerald-500" />
-                        Tiempo Promedio MO
-                    </h3>
-                    <div className="flex-1 min-h-[300px]">
-                        <AvgLaborLineChart data={data.trends.laborHours} height={300} />
-                    </div>
-                </div>
-            </div>
-
-            <div className="grid grid-cols-1 gap-6">
-                <div className="bg-card text-card-foreground p-4 md:p-5 rounded-3xl border border-slate-200 dark:border-slate-700 shadow-sm flex flex-col">
-                    <div className="flex items-center gap-3 mb-4">
-                        <h3 className="text-lg font-bold text-slate-800 dark:text-slate-100 flex items-center gap-3">
-                            <Clock className="w-5 h-5 text-indigo-500" />
-                            Tiempos de Proceso Promedio
-                        </h3>
-                    </div>
-                    <div className="flex-1 min-h-[300px]">
-                        <ProcessTimeBarChart data={data.trends.processTimes} height={300} />
-                    </div>
-                </div>
-            </div>
+            <PanelGrafico
+                titulo="Tiempos de cobro"
+                subtitulo={`Promedio en días · ${firmaOc.count} ${firmaOc.count === 1 ? 'orden firmada' : 'órdenes firmadas'} con cobro, ${ocPago.count} ${ocPago.count === 1 ? 'pagada' : 'pagadas'}`}
+                ayuda="De la firma del cliente a la generación del cobro, y de la generación al pago. Solo cuentan las órdenes que ya tienen las dos fechas."
+                alto="S"
+                opcion={opcionTiempos}
+                vacio={firmaOc.count === 0 && ocPago.count === 0}
+                mensajeVacio="Todavía no hay órdenes con firma y cobro."
+            />
         </div>
     );
 }

@@ -208,7 +208,7 @@ siembran con `scripts/seed-etiquetas-base.ts`, que solo crea las que faltan.
 | `gastos.gestionar` | admin, supervisor, qa | Escrituras de `/api/administracion/**` (facturas, importación, proveedores, códigos de gasto) y `POST /api/ia/ocr-factura` |
 | `herramientas.gestionar` | admin, supervisor | Altas, ediciones y bajas de `/api/herramientas/**` y `/api/carros/**`, armado de carros (`asignar`, `replicar`) y `GET /api/carros/movements/history` |
 | `planificacion.gestionar` | admin, supervisor, qa | `POST /api/planning`, `POST /api/planning/notify` (el `GET` sigue con solo sesión: lo usa Fichado) |
-| `formacion.gestionar` | admin, supervisor, qa | Ver la formación de otros en `/api/qms/capacitaciones`, `/certificados`, `/competencias` y `/compliance`; validar o borrar certificados ajenos; `POST /api/qms/competencias`; `/api/dashboard/operator-scoreboard/competencies` |
+| `formacion.gestionar` | admin, supervisor, qa | Ver la formación de otros en `/api/qms/capacitaciones`, `/certificados`, `/competencias` y `/compliance`; validar o borrar certificados ajenos; `POST /api/qms/competencias`; `/api/dashboard/operator-scoreboard/competencies`. En el Tablero general (Personas), la matriz de competencias y los certificados externos se muestran solo con esta función |
 | `ventas.cotizaciones_ver` | admin, supervisor, qa, vendedor | `GET /api/ventas/cotizaciones`, `/[id]` y `/[id]/pdf` |
 | `ventas.cotizaciones_gestionar` | admin, supervisor, vendedor | `POST/PUT/PATCH` de cotizaciones (crear, editar, aprobar, anular, convertir en venta) |
 | `ventas.cc_ver` | admin, supervisor, qa, vendedor | `GET` de `/api/ventas/cuentas-corrientes`, `/[clienteId]` y la vista previa de actualización de precios |
@@ -226,7 +226,7 @@ siembran con `scripts/seed-etiquetas-base.ts`, que solo crea las que faltan.
 | `proyectos.finalizar` | admin, supervisor, qa | `POST /api/projects/[id]/finalize` (el responsable la pide por aviso) |
 | `provision.gestionar` | admin, supervisor, qa, vendedor | Altas, ediciones y bajas de `/api/materiales-proyecto`, `provision-materiales/importar` y `notificar-faltantes`, `POST /api/provision-proyectos/reparar` |
 | `demoras.gestionar` | admin, supervisor, qa | `PATCH/DELETE /api/delays`. Cargar está abierto a cualquier sesión, a nombre propio; con esta función se carga a nombre de otra persona |
-| `dashboard.ver` | admin, supervisor, qa | `/api/dashboard`, `dashboard/raw`, `dashboard/operator-scoreboard`, `metricas-servicio`, `operators/scores`, `riesgos` |
+| `dashboard.ver` | admin, supervisor, qa | `/api/dashboard/resumen`, `dashboard/operator-scoreboard`, `metricas-servicio`, `operators/scores`, `riesgos` |
 | `fichadas.monitorear` | admin, supervisor, qa | Fichadas de otros en `GET /api/fichadas` (sin la función, las propias); `GET /api/verificar-cruce` |
 | `ia.consumo_ver` | admin, supervisor, qa | `GET /api/ai/audit` |
 | `sistema.mantenimiento` | admin | `POST /api/sync-checklists`, `POST /api/sync-finalized` |
@@ -298,7 +298,7 @@ que alcanza con una de las dos.
 | `/api/sgi/{nc,capa,riesgos,oportunidades,objetivos}` y sus `[id]` | GET | `calidad.ver` ∨ `calidad.gestionar` |
 | Las mismas, `nc/[id]/causa`, `verificacion-eficacia` | POST, PATCH, DELETE | `calidad.gestionar` |
 | `/api/sgi/capa/stats` | GET | `calidad.indicadores_capa` ∨ `calidad.ver` ∨ `calidad.gestionar` |
-| `/api/okr-kpi/{okr,kpi,graficos,planes-accion,areas,categorias}` y sus `[id]`, `kpi/[id]/medicion`, `registros`, `dashboard` | GET | `okr.ver` ∨ `okr.gestionar` |
+| `/api/okr-kpi/{okr,kpi,graficos,planes-accion,areas,categorias}` y sus `[id]`, `kpi/[id]/medicion`, `registros`, `resumen` | GET | `okr.ver` ∨ `okr.gestionar` |
 | Las mismas, `kpi/[id]/medicion` (registrar o corregir un valor), `kpi/[id]/sincronizar` (actualizar un automático o recalcular un período) | POST, PUT | `okr.gestionar` |
 | `/api/okr-kpi/fuentes` (datasets, sus columnas y su programación, para el formulario del indicador), `fuentes/vista-previa` (valor con el último resultado) | GET | `okr.gestionar` |
 | `/api/okr-kpi/registros/planilla` (planilla de carga del mes), `registros/lote` (guardar la planilla) | GET, POST | `okr.gestionar` |

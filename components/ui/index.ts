@@ -25,6 +25,7 @@ export type { ColumnaTabla, AgrupacionTabla, DataTableProps, ValorCelda } from '
 export { FilterBar, FilterSelect, useFiltros } from './FilterBar';
 export type { DefinicionFiltro, OpcionFiltro, ValoresFiltro } from './FilterBar';
 export { EstadoCumplimiento, Sparkline, BarraAvance, IndicadorCabecera } from './Indicadores';
+export { Actualizado } from './Actualizado';
 export type { Cumplimiento, SentidoVariacion, TonoEstado } from './Indicadores';
 // PanelGrafico se importa directo ('@/components/ui/PanelGrafico'): arrastra ECharts y no debe
 // entrar en cada pantalla que use el índice.
