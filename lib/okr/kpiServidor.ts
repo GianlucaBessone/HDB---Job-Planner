@@ -113,8 +113,6 @@ const SELECCION_DATASET_AUTOMATICO = {
     estado: true,
     eliminadoEn: true,
     programacion: true,
-    frecuencia: true,
-    horaEjecucion: true,
     proximaEjecucion: true,
     modoConsulta: true,
     consultaSQL: true,

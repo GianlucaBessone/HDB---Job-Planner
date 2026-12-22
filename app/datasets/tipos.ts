@@ -44,7 +44,7 @@ export interface DatasetFila {
     fallasConsecutivas: number;
     categoria: { id: string; nombre: string; orden: number } | null;
     responsable: { id: string; nombreCompleto: string } | null;
-    _count: { kpisAsociados: number; historico: number; graficosAsociados: number; suscripciones: number };
+    _count: { kpisAsociados: number; historico: number; suscripciones: number };
     ultima: UltimaEjecucion | null;
     siguiendo: boolean;
     siguiendoPorCategoria: boolean;

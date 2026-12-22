@@ -53,8 +53,6 @@ const CAMPOS = {
     codigoDataset: true,
     tipoEjecucion: true,
     programacion: true,
-    frecuencia: true,
-    horaEjecucion: true,
     zonaHoraria: true,
     proximaEjecucion: true,
     timeoutSegundos: true,
@@ -65,8 +63,6 @@ type Programado = {
     codigoDataset: string;
     tipoEjecucion: string;
     programacion: unknown;
-    frecuencia: string | null;
-    horaEjecucion: string | null;
     zonaHoraria: string | null;
     proximaEjecucion: Date | null;
     timeoutSegundos: number;

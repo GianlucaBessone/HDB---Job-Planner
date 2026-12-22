@@ -21,7 +21,6 @@
 import { z } from 'zod';
 import {
     type FechaCalendario,
-    horaValida,
     instanteLocal,
     partesLocales,
     sumarDias,
@@ -136,41 +135,9 @@ export function leerProgramacion(valor: unknown): Programacion | null {
     return r.success ? r.data : null;
 }
 
-/**
- * Programación de un dataset: la nueva (`programacion`) o, si no hay, la convertida de las columnas viejas
- * (`tipoEjecucion` + `frecuencia` + `horaEjecucion`). Un dataset sin migrar se sigue ejecutando igual.
- */
-export function programacionDeDataset(ds: {
-    programacion?: unknown;
-    tipoEjecucion?: string | null;
-    frecuencia?: string | null;
-    horaEjecucion?: string | null;
-}): Programacion | null {
-    return leerProgramacion(ds.programacion) ?? programacionDesdeLegado(ds);
-}
-
-/**
- * Convierte la programación vieja a la nueva con el mismo resultado: "Cada hora" al comienzo de cada hora,
- * "Diario" todos los días, "Semanal" los domingos, "Mensual" el día 1. Sin hora válida, 06:00.
- */
-export function programacionDesdeLegado(ds: {
-    tipoEjecucion?: string | null;
-    frecuencia?: string | null;
-    horaEjecucion?: string | null;
-}): Programacion | null {
-    if (ds.tipoEjecucion !== 'Programada' || !ds.frecuencia) return null;
-    const h = horaValida(ds.horaEjecucion) ? normalizarHora(ds.horaEjecucion!) : '06:00';
-    switch (ds.frecuencia) {
-        case 'Cada hora': return { tipo: 'cada_horas', cadaHoras: 1, desde: '00:00', hasta: null, dias: [...DIAS_SEMANA] };
-        case 'Semanal': return { tipo: 'semanal', dias: ['dom'], horas: [h] };
-        case 'Mensual': return { tipo: 'mensual', regla: { modo: 'dia', dia: 1 }, horas: [h] };
-        default: return { tipo: 'diaria', horas: [h], soloHabiles: false };
-    }
-}
-
-function normalizarHora(h: string): string {
-    const [hh, mm] = h.trim().split(':');
-    return `${hh.padStart(2, '0')}:${mm.padStart(2, '0')}`;
+/** Programación de un dataset (`programacion`); null = manual. */
+export function programacionDeDataset(ds: { programacion?: unknown }): Programacion | null {
+    return leerProgramacion(ds.programacion);
 }
 
 // ── Cálculo ────────────────────────────────────────────────────────────────

@@ -31,7 +31,6 @@ export async function GET(req: NextRequest, { params: paramsPromise }: Params) {
                 categoria: { select: { id: true, nombre: true } },
                 responsable: { select: { id: true, nombreCompleto: true } },
                 kpisAsociados: { where: { eliminadoEn: null }, select: { id: true, codigoKpi: true, nombre: true, estadoCumplimiento: true } },
-                graficosAsociados: { select: { id: true, codigoGrafico: true, nombre: true } },
             },
         });
 
@@ -157,8 +156,8 @@ const bajaEsquema = z.object({
 });
 
 /**
- * Baja lógica: el dataset deja de verse y de ejecutarse, y su historial queda. Si lo usa un KPI o un
- * gráfico no se elimina (respuesta 409 con la lista), para no dejar indicadores sin datos.
+ * Baja lógica: el dataset deja de verse y de ejecutarse, y su historial queda. Si lo usa un indicador no se
+ * elimina (respuesta 409 con la lista), para no dejarlo sin datos.
  */
 export async function DELETE(req: NextRequest, { params: paramsPromise }: Params) {
     const params = await paramsPromise;
@@ -174,7 +173,6 @@ export async function DELETE(req: NextRequest, { params: paramsPromise }: Params
             select: {
                 ...CAMPOS_DATASET,
                 kpisAsociados: { where: { eliminadoEn: null }, select: { id: true, codigoKpi: true, nombre: true } },
-                graficosAsociados: { select: { id: true, codigoGrafico: true, nombre: true } },
             },
         });
         if (!existing) {
@@ -183,12 +181,11 @@ export async function DELETE(req: NextRequest, { params: paramsPromise }: Params
 
         const usos = [
             ...existing.kpisAsociados.map((k) => ({ tipo: 'kpi' as const, id: k.id, codigo: k.codigoKpi, nombre: k.nombre })),
-            ...existing.graficosAsociados.map((g) => ({ tipo: 'grafico' as const, id: g.id, codigo: g.codigoGrafico, nombre: g.nombre })),
         ];
         if (usos.length > 0) {
             return NextResponse.json(
                 {
-                    error: `No se puede eliminar: lo usan ${usos.length === 1 ? 'un indicador o gráfico' : `${usos.length} indicadores o gráficos`}. Quitalo de ahí o desactivá el dataset.`,
+                    error: `No se puede eliminar: lo usan ${usos.length === 1 ? 'un indicador' : `${usos.length} indicadores`}. Quitalo de ahí o desactivá el dataset.`,
                     usos,
                 },
                 { status: 409 }

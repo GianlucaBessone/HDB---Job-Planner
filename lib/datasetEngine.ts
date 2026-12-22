@@ -252,6 +252,7 @@ export async function valoresDistintos(
 
 // ── Ejecutar Dataset ──────────────────────────────────────────────────────
 
+/** `grafico` queda por las ejecuciones viejas que pedían los gráficos del tablero (la sección se quitó en la fase 12). */
 export type OrigenEjecucion = 'manual' | 'programada' | 'kpi' | 'grafico';
 
 export const ORIGENES_EJECUCION: readonly OrigenEjecucion[] = ['manual', 'programada', 'kpi', 'grafico'];

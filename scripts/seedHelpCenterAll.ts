@@ -1,4 +1,5 @@
 import { PrismaClient } from '@prisma/client';
+import { ARTICULOS_BI } from './ayuda/articulosBI';
 
 const prisma = new PrismaClient();
 
@@ -174,26 +175,7 @@ Si el operador superó las horas estándar de la jornada laboral planificada y c
     },
 
     // --- CATEGORY: GESTIÓN ---
-    {
-      slug: 'panel-analisis',
-      categoryId: catGestion.id,
-      title: 'Panel de Análisis',
-      description: 'Visualización de métricas de rendimiento operativo, horas hombre y control de costos.',
-      content: `El **Panel de Análisis** proporciona a los administradores y directores una visión holística del estado operativo y financiero de todos los proyectos activos.
-
-### Principales Indicadores
-- **Horas Totales Trabajadas**: Comparativa mensual de horas cargadas por proyecto y rol.
-- **Desvío de Tiempos**: Horas planificadas vs. ejecutadas por frente de obra.
-- **Índice de Demoras**: Impacto de los retrasos del cliente en el tiempo total del proyecto.
-- **Eficiencia del Personal**: Gráficos de presentismo, ausentismo y distribución de tareas por operador.`,
-      objetivo: 'Facilitar la toma de decisiones estratégicas a través de datos analíticos confiables y en tiempo real.',
-      comoAcceder: 'Menú lateral -> Gestión y Seguimiento -> Panel de Análisis.',
-      buenasPracticas: '- Utilice los filtros de fecha para analizar periodos específicos.\n- Exporte los gráficos para sus informes ejecutivos mensuales.',
-      roles: ['supervisor', 'admin', 'qa'],
-      relatedModules: ['/dashboard'],
-      order: 1,
-      faqs: []
-    },
+    // Tablero general: ver ARTICULOS_BI (scripts/ayuda/articulosBI.ts), que se agregan al final.
     {
       slug: 'planificacion',
       categoryId: catGestion.id,
@@ -676,6 +658,12 @@ Cada usuario puede gestionar desde su perfil qué canales (Web, Móvil, Email) d
       faqs: []
     }
   ];
+
+  // Datos e indicadores (scripts/ayuda/articulosBI.ts): los mismos que actualiza scripts/ayudaBI.ts.
+  const idCategoria: Record<string, string> = { gestion: catGestion.id, calidad: catCalidad.id, administracion: catAdmin.id };
+  for (const { categoria, ...art } of ARTICULOS_BI) {
+    articles.push({ ...art, categoryId: idCategoria[categoria] });
+  }
 
   // 4. Insert Articles and associated FAQs
   for (const art of articles) {

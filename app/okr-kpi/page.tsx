@@ -8,16 +8,18 @@ import { Target } from 'lucide-react';
 import ResumenTab from './components/ResumenTab';
 import OkrTab from './components/OkrTab';
 import KpiTab from './components/KpiTab';
-import GraficosTab from './components/GraficosTab';
 import PlanesAccionTab from './components/PlanesAccionTab';
 import HistoricoTab from './components/HistoricoTab';
 import ModuleHeader from '@/components/ModuleHeader';
 import { useAcceso } from '@/lib/store/useAccessStore';
 import type { FuncionId } from '@/lib/permisos';
 
-type TabId = 'resumen' | 'okr' | 'kpi' | 'objetivos' | 'graficos' | 'planes' | 'historico';
-const PESTANIAS: TabId[] = ['resumen', 'okr', 'kpi', 'objetivos', 'graficos', 'planes', 'historico'];
-/** "dashboard" era el Tablero estratégico: los enlaces y las vistas guardadas con ese nombre abren el Resumen. */
+type TabId = 'resumen' | 'okr' | 'kpi' | 'objetivos' | 'planes' | 'historico';
+const PESTANIAS: TabId[] = ['resumen', 'okr', 'kpi', 'objetivos', 'planes', 'historico'];
+/**
+ * "dashboard" era el Tablero estratégico y "graficos" la pestaña Gráficos (se quitó en la fase 12): los enlaces y las
+ * vistas guardadas con esos nombres abren el Resumen.
+ */
 const pestaniaValida = (t: string | null | undefined): TabId | null => (t === 'dashboard' ? 'resumen' : PESTANIAS.includes(t as TabId) ? (t as TabId) : null);
 
 export default function OkrKpiPageWrapper() {
@@ -83,7 +85,6 @@ function OkrKpiPage() {
         { id: 'okr', label: 'Objetivos', funcion: 'okr.ver' },
         { id: 'kpi', label: 'Indicadores', funcion: 'okr.ver' },
         { id: 'objetivos', label: 'Objetivos de calidad', funcion: 'okr.ver' },
-        { id: 'graficos', label: 'Gráficos', funcion: 'okr.ver' },
         { id: 'planes', label: 'Planes de Acción', funcion: 'okr.ver' },
         { id: 'historico', label: 'Registros', funcion: 'okr.ver' },
     ];
@@ -107,6 +108,7 @@ function OkrKpiPage() {
         <div className="w-full space-y-6 animate-in fade-in slide-in-from-bottom-2 duration-200 pb-12">
             <ModuleHeader
                 title="Objetivos e indicadores"
+                helpSlug="objetivos-indicadores"
                 description="Objetivos Estratégicos, Indicadores y Seguimiento de Cumplimiento — ISO 9001:2015"
                 icon={<Target className="w-5 h-5" />}
                 tabs={allowedTabs}
@@ -135,11 +137,6 @@ function OkrKpiPage() {
                 {visitedTabs['kpi'] && (
                     <div className={activeTab === 'kpi' ? '' : 'hidden'}>
                         <KpiTab user={currentUser} isActive={activeTab === 'kpi'} okrFiltro={kpiDeOkr} filtroExterno={kpiFiltrados} onIrAPlanes={irAPlanes} />
-                    </div>
-                )}
-                {visitedTabs['graficos'] && (
-                    <div className={activeTab === 'graficos' ? '' : 'hidden'}>
-                        <GraficosTab user={currentUser} isActive={activeTab === 'graficos'} />
                     </div>
                 )}
                 {visitedTabs['objetivos'] && (

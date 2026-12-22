@@ -173,8 +173,8 @@ export const FUNCIONES = [
     { id: 'tickets.delegar_agente', label: 'Delegar tickets a un agente', description: 'Generar y revocar el acceso de un agente externo a un ticket', grupo: 'Tickets de soporte', roles: ['admin', 'supervisor', 'qa'] },
 
     // ─ OKR y KPI ─
-    { id: 'okr.ver', label: 'Ver OKR y KPI', description: 'Consultar OKR, KPI, mediciones, gráficos, planes de acción y tablero', grupo: 'OKR y KPI', roles: ['admin', 'supervisor', 'qa'] },
-    { id: 'okr.gestionar', label: 'Gestionar OKR y KPI', description: 'Crear y editar OKR, KPI, gráficos y planes de acción; cargar y sincronizar mediciones', grupo: 'OKR y KPI', roles: ['admin', 'supervisor', 'qa'] },
+    { id: 'okr.ver', label: 'Ver OKR y KPI', description: 'Consultar OKR, KPI, registros, planes de acción y el resumen', grupo: 'OKR y KPI', roles: ['admin', 'supervisor', 'qa'] },
+    { id: 'okr.gestionar', label: 'Gestionar OKR y KPI', description: 'Crear y editar OKR, KPI y planes de acción; registrar valores y actualizar indicadores automáticos', grupo: 'OKR y KPI', roles: ['admin', 'supervisor', 'qa'] },
     { id: 'okr.eliminar', label: 'Eliminar objetivos e indicadores', description: 'Dar de baja objetivos (OKR) e indicadores (KPI) y restaurarlos; sus registros, planes y auditoría se conservan', grupo: 'OKR y KPI', roles: ['admin'] },
 
     // ─ Informes operativos ─

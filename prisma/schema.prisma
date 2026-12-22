@@ -2132,26 +2132,6 @@ model KpiHistorico {
   @@index([kpiId, periodoInicio])
 }
 
-model GraficoConfig {
-  id            String  @id @default(uuid())
-  codigoGrafico String  @unique // GRF-001
-  nombre        String
-  descripcion   String? @db.Text
-  tipoGrafico   String // Linea | Barra | Gauge | Indicador | Torta
-  vistaOrigen   String? // Identificador de la fuente de datos (legacy)
-  configuracion Json? // Configuración personalizada del gráfico (colores, ejes, etc.)
-  estado        String  @default("Activo") // Activo | Inactivo
-
-  // Fuente de datos desde Dataset
-  datasetId String?
-  dataset   Dataset? @relation("GraficoDataset", fields: [datasetId], references: [id], onDelete: SetNull)
-
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-
-  @@index([datasetId])
-}
-
 // ═══════════════════════════════════════════════════════════════════════════════
 // MOTOR DE DATASETS Y DICCIONARIO DE DATOS
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -2222,15 +2202,11 @@ model Dataset {
   // Variables dinámicas
   variables Json? @default("[]")
 
-  // Ejecución programada. `programacion` (lib/datos/programacion.ts) manda; null = manual.
-  // `tipoEjecucion` acompaña ('Programada' si hay programación). `cronExpresion`, `frecuencia` y
-  // `horaEjecucion` son la programación vieja: se leen solo si `programacion` es null y se retiran en la fase 12.
+  // Ejecución programada: `programacion` (lib/datos/programacion.ts); null = manual.
+  // `tipoEjecucion` acompaña ('Programada' si hay programación).
   tipoEjecucion      String    @default("Manual") // Manual | Programada
   programacion       Json?
   programacionActiva Boolean   @default(true)
-  cronExpresion      String?
-  frecuencia         String? // Cada hora | Diario | Semanal | Mensual | Personalizada
-  horaEjecucion      String?
   zonaHoraria        String?   @default("America/Argentina/Buenos_Aires")
   proximaEjecucion   DateTime?
   ultimaEjecucion    DateTime?
@@ -2258,7 +2234,6 @@ model Dataset {
   historico         DatasetEjecucion[]
   suscripciones     DatasetSuscripcion[]
   kpisAsociados     Kpi[]                @relation("KpiDataset")
-  graficosAsociados GraficoConfig[]      @relation("GraficoDataset")
 
   @@index([estado])
   @@index([responsableId])

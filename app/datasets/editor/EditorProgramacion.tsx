@@ -180,7 +180,7 @@ export default function EditorProgramacion({ valor, onChange, soloLectura }: Pro
                     onChange={v => !soloLectura && onChange({ ...valor, programacion: v === 'manual' ? null : programacionInicial(), activa: true })}
                     options={[{ value: 'manual', label: 'Manual' }, { value: 'programada', label: 'Programada' }]}
                 />
-                {!p && <p className="mt-1.5 text-[13px] text-muted-foreground">Se ejecuta solo cuando alguien lo pide, o cuando lo usa un KPI o un gráfico.</p>}
+                {!p && <p className="mt-1.5 text-[13px] text-muted-foreground">Se ejecuta solo cuando alguien lo pide, o cuando se actualiza un indicador que lo usa.</p>}
             </Fila>
 
             {p && (

@@ -719,6 +719,7 @@ export default function DiccionarioCliente() {
         <div className="flex flex-col">
             <ModuleHeader
                 title="Diccionario de datos"
+                helpSlug="diccionario-datos"
                 description="Tablas y campos de la base, con sus tipos y relaciones. Marcá campos para generar el SELECT de un dataset."
                 icon={<Database className="w-5 h-5" />}
                 actions={
