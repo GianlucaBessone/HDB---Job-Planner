@@ -4,7 +4,7 @@ import { celdaCSV, generarCSV, nombreArchivoCSV } from '@/lib/tablas/csv';
 import { agruparFilas } from '@/lib/tablas/agrupar';
 import { compararValores, textoValor } from '@/lib/tablas/valores';
 import { chipsDeFiltros, coincideBusqueda, coincideFiltro, opcionesDesde, cantidadFiltrosActivos } from '@/lib/tablas/filtrar';
-import { normalizarCumplimiento, tonoVariacion, tonoAvance } from '@/lib/indicadores/estados';
+import { normalizarCumplimiento, porcentajeEntero, tonoVariacion, tonoAvance } from '@/lib/indicadores/estados';
 import { geometriaSparkline } from '@/lib/graficos/sparkline';
 import { validarEliminacion } from '@/lib/confirmacion';
 import { formatoEje } from '@/lib/graficos/tema';
@@ -129,4 +129,13 @@ test('selección por rango en el orden visible', async () => {
     assert.deepEqual(rangoEntre(orden, 'k2', 'nada'), []);
     assert.deepEqual(aplicarSeleccion(new Set(['a', 'b']), ['b', 'c'], false), ['a']);
     assert.deepEqual(aplicarSeleccion(new Set(['a']), ['b', 'c'], true), ['a', 'b', 'c']);
+});
+
+test('porcentaje para mostrar: no llega a 100 sin cumplir ni queda en 0 si empezó', () => {
+    assert.equal(porcentajeEntero(99.71), 99);
+    assert.equal(porcentajeEntero(100), 100);
+    assert.equal(porcentajeEntero(150), 150);
+    assert.equal(porcentajeEntero(0.3), 1);
+    assert.equal(porcentajeEntero(0), 0);
+    assert.equal(porcentajeEntero(66.67), 67);
 });

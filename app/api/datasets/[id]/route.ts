@@ -30,7 +30,7 @@ export async function GET(req: NextRequest, { params: paramsPromise }: Params) {
                 fallasConsecutivas: true,
                 categoria: { select: { id: true, nombre: true } },
                 responsable: { select: { id: true, nombreCompleto: true } },
-                kpisAsociados: { select: { id: true, codigoKpi: true, nombre: true, estadoCumplimiento: true } },
+                kpisAsociados: { where: { eliminadoEn: null }, select: { id: true, codigoKpi: true, nombre: true, estadoCumplimiento: true } },
                 graficosAsociados: { select: { id: true, codigoGrafico: true, nombre: true } },
             },
         });
@@ -173,7 +173,7 @@ export async function DELETE(req: NextRequest, { params: paramsPromise }: Params
             where: { id: params.id, eliminadoEn: null },
             select: {
                 ...CAMPOS_DATASET,
-                kpisAsociados: { select: { id: true, codigoKpi: true, nombre: true } },
+                kpisAsociados: { where: { eliminadoEn: null }, select: { id: true, codigoKpi: true, nombre: true } },
                 graficosAsociados: { select: { id: true, codigoGrafico: true, nombre: true } },
             },
         });

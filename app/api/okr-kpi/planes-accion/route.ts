@@ -18,7 +18,8 @@ export async function GET(req: NextRequest) {
         const kpiId = searchParams.get('kpiId');
         const estado = searchParams.get('estado');
 
-        const where: any = { ...WHERE_PLAN_KPI };
+        // Los planes de indicadores dados de baja no se listan (se conservan).
+        const where: any = { ...WHERE_PLAN_KPI, kpi: { eliminadoEn: null } };
         if (kpiId) where.kpiId = kpiId;
         if (estado) where.estado = estado === 'Cerrado' ? { in: ['cerrada', 'completada', 'cancelada', 'anulada'] } : estadoTareaDesdeKpi(estado);
 
@@ -43,7 +44,7 @@ export async function POST(req: NextRequest) {
         if (!body.kpiId || !body.descripcion) {
             return NextResponse.json({ error: 'kpiId y descripcion son obligatorios' }, { status: 400 });
         }
-        const kpi = await prisma.kpi.findUnique({ where: { id: body.kpiId } });
+        const kpi = await prisma.kpi.findFirst({ where: { id: body.kpiId, eliminadoEn: null } });
         if (!kpi) return NextResponse.json({ error: 'KPI no encontrado' }, { status: 404 });
 
         const descripcion = String(body.descripcion).trim();

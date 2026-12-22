@@ -43,7 +43,7 @@ export async function GET(req: NextRequest) {
                     ...CAMPOS_DATASET_LISTADO,
                     categoria: { select: { id: true, nombre: true, orden: true } },
                     responsable: { select: { id: true, nombreCompleto: true } },
-                    _count: { select: { kpisAsociados: true, historico: true, graficosAsociados: true, suscripciones: true } },
+                    _count: { select: { kpisAsociados: { where: { eliminadoEn: null } }, historico: true, graficosAsociados: true, suscripciones: true } },
                 },
                 orderBy: { codigoDataset: 'asc' },
             }),

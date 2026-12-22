@@ -1,88 +1,9 @@
 import { prisma } from './prisma';
+import { calcularAvanceOkr, calcularCumplimientoKpi } from './okr/objetivos';
 
-// ── Tipos ─────────────────────────────────────────────────────────────
-
-export type EstadoCumplimientoKpi = 'Cumple' | 'En Riesgo' | 'No Cumple';
-export type EstadoCumplimientoOkr = 'Verde' | 'Amarillo' | 'Rojo' | 'Sin datos';
-
-interface ResultadoKpi {
-    estado: EstadoCumplimientoKpi;
-    porcentaje: number;
-}
-
-interface ResultadoOkr {
-    porcentajeAvance: number;
-    estadoCumplimiento: EstadoCumplimientoOkr;
-}
-
-// ── Cálculo de cumplimiento KPI ───────────────────────────────────────
-
-/**
- * Calcula el estado de cumplimiento de un KPI dado un valor obtenido y su objetivo.
- * 
- * Reglas:
- *  - valorObtenido >= valorObjetivo      → Cumple
- *  - valorObtenido >= valorObjetivo * 0.9 → En Riesgo
- *  - valorObtenido <  valorObjetivo * 0.9 → No Cumple
- */
-export function calcularCumplimientoKpi(valorObtenido: number, valorObjetivo: number, valorMaximoEsperado?: number | null): ResultadoKpi {
-    if (valorObjetivo === 0) {
-        return { estado: 'Cumple', porcentaje: 100 };
-    }
-
-    const divisor = valorMaximoEsperado ?? valorObjetivo;
-    const divisorFinal = divisor === 0 ? 1 : divisor; // Evitar división por cero
-
-    const porcentaje = Math.min((valorObtenido / divisorFinal) * 100, 200); // cap at 200%
-
-    if (valorObtenido >= valorObjetivo) {
-        return { estado: 'Cumple', porcentaje };
-    }
-
-    if (valorObtenido >= valorObjetivo * 0.9) {
-        return { estado: 'En Riesgo', porcentaje };
-    }
-
-    return { estado: 'No Cumple', porcentaje };
-}
-
-// ── Cálculo de avance OKR ─────────────────────────────────────────────
-
-/**
- * Calcula el avance global del OKR basado en el promedio porcentual
- * de cumplimiento de todos los KPI activos asociados.
- */
-export function calcularAvanceOkr(kpis: { valorObjetivo: number; ultimoValor: number | null; estado: string; valorMaximoEsperado?: number | null }[]): ResultadoOkr {
-    const kpisActivos = kpis.filter(k => k.estado === 'Activo');
-
-    if (kpisActivos.length === 0) {
-        return { porcentajeAvance: 0, estadoCumplimiento: 'Sin datos' };
-    }
-
-    const kpisConMedicion = kpisActivos.filter(k => k.ultimoValor !== null);
-
-    if (kpisConMedicion.length === 0) {
-        return { porcentajeAvance: 0, estadoCumplimiento: 'Sin datos' };
-    }
-
-    const sumaPercentajes = kpisConMedicion.reduce((acc, kpi) => {
-        const { porcentaje } = calcularCumplimientoKpi(kpi.ultimoValor!, kpi.valorObjetivo, kpi.valorMaximoEsperado);
-        return acc + Math.min(porcentaje, 100); // Cap at 100% for averaging
-    }, 0);
-
-    const porcentajeAvance = Math.round((sumaPercentajes / kpisActivos.length) * 100) / 100;
-
-    let estadoCumplimiento: EstadoCumplimientoOkr;
-    if (porcentajeAvance >= 100) {
-        estadoCumplimiento = 'Verde';
-    } else if (porcentajeAvance >= 70) {
-        estadoCumplimiento = 'Amarillo';
-    } else {
-        estadoCumplimiento = 'Rojo';
-    }
-
-    return { porcentajeAvance, estadoCumplimiento };
-}
+// El cálculo puro (cumplimiento de un KPI y avance de un OKR) está en lib/okr/objetivos.ts.
+export { calcularAvanceOkr, calcularCumplimientoKpi } from './okr/objetivos';
+export type { EstadoCumplimientoKpi, EstadoCumplimientoOkr } from './okr/objetivos';
 
 // ── Recalcular tras nueva medición ────────────────────────────────────
 
@@ -139,7 +60,7 @@ export async function recalcularTrasNuevaMedicion(kpiId: string): Promise<void> 
  */
 export async function recalcularAvanceOkr(okrId: string): Promise<void> {
     const kpis = await prisma.kpi.findMany({
-        where: { okrId },
+        where: { okrId, eliminadoEn: null },
         select: {
             valorObjetivo: true,
             valorMaximoEsperado: true,

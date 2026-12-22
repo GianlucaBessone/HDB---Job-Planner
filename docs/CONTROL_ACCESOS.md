@@ -298,8 +298,10 @@ que alcanza con una de las dos.
 | `/api/sgi/{nc,capa,riesgos,oportunidades,objetivos}` y sus `[id]` | GET | `calidad.ver` ∨ `calidad.gestionar` |
 | Las mismas, `nc/[id]/causa`, `verificacion-eficacia` | POST, PATCH, DELETE | `calidad.gestionar` |
 | `/api/sgi/capa/stats` | GET | `calidad.indicadores_capa` ∨ `calidad.ver` ∨ `calidad.gestionar` |
-| `/api/okr-kpi/{okr,kpi,graficos,planes-accion}` y sus `[id]`, `kpi/[id]/medicion`, `dashboard` | GET | `okr.ver` ∨ `okr.gestionar` |
+| `/api/okr-kpi/{okr,kpi,graficos,planes-accion,areas}` y sus `[id]`, `kpi/[id]/medicion`, `dashboard` | GET | `okr.ver` ∨ `okr.gestionar` |
 | Las mismas, `kpi/[id]/sincronizar` | POST, PUT | `okr.gestionar` |
+| `/api/okr-kpi/areas`, `areas/[id]` | POST, PUT, DELETE | `okr.gestionar` (un área en uso no se borra: se desactiva) |
+| `/api/okr-kpi/okr/[id]`, `kpi/[id]` (baja lógica), `…/impacto`, `…/restaurar`, `kpi/eliminados`, `okr?eliminados=1` | DELETE, GET, POST | `okr.eliminar` |
 | `/api/datasets`, `[id]`, `[id]/historial`, `[id]/preview`, `[id]/ejecutar`, `test` | GET; POST de preview, ejecutar y test | `datasets.usar` ∨ `datasets.gestionar` |
 | `/api/datasets`, `[id]` | POST, PUT, DELETE | `datasets.gestionar` |
 | `/api/diccionario-datos`, `[tablaId]` | GET | `diccionario.ver` ∨ `diccionario.editar` |

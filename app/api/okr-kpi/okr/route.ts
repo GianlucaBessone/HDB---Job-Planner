@@ -3,40 +3,28 @@ import { prisma } from '@/lib/prisma';
 import { exigirAcceso } from '@/lib/permisosServer';
 import { logAudit } from '@/lib/audit';
 import { generateCodigoOkr } from '@/lib/codeGenerator';
+import { mensajeZod, okrEsquema } from '@/lib/okr/esquemas';
+import { CAMPOS_AUDITORIA_OKR, listarOkrs, validarAreaSector } from '@/lib/okr/servidor';
 
 export const dynamic = 'force-dynamic';
 
+/**
+ * Objetivos con sus indicadores, avance y motivos de atención (filas livianas: sin históricos completos).
+ * `?eliminados=1` lista los dados de baja (requiere `okr.eliminar`).
+ */
 export async function GET(req: NextRequest) {
     const auth = await exigirAcceso(req, ['okr.ver', 'okr.gestionar']);
     if (auth instanceof NextResponse) return auth;
 
     try {
-        const { searchParams } = new URL(req.url);
-        const estado = searchParams.get('estado');
-
-        const where: any = {};
-        if (estado) where.estado = estado;
-
-        const okrs = await prisma.okr.findMany({
-            where,
-            include: {
-                responsable: { select: { id: true, nombreCompleto: true } },
-                kpis: {
-                    include: {
-                        responsableCarga: { select: { id: true, nombreCompleto: true } },
-
-                        _count: { select: { historico: true, planesAccion: true } },
-                    },
-                    orderBy: { codigoKpi: 'asc' },
-                },
-            },
-            orderBy: { codigoOkr: 'asc' },
-        });
-
-        return NextResponse.json(okrs);
+        const eliminados = new URL(req.url).searchParams.get('eliminados') === '1';
+        if (eliminados && !auth.puede('okr.eliminar')) {
+            return NextResponse.json({ error: 'No tenés permiso para ver los objetivos dados de baja' }, { status: 403 });
+        }
+        return NextResponse.json(await listarOkrs({ eliminados }));
     } catch (error) {
         console.error('Error fetching OKRs:', error);
-        return NextResponse.json({ error: 'Error del servidor' }, { status: 500 });
+        return NextResponse.json({ error: 'No se pudieron leer los objetivos' }, { status: 500 });
     }
 }
 
@@ -45,47 +33,41 @@ export async function POST(req: NextRequest) {
     if (auth instanceof NextResponse) return auth;
 
     try {
-        const body = await req.json();
+        const parsed = okrEsquema.safeParse(await req.json().catch(() => null));
+        if (!parsed.success) return NextResponse.json(mensajeZod(parsed.error), { status: 400 });
+        const d = parsed.data;
 
-        if (!body.nombre) {
-            return NextResponse.json({ error: 'El nombre es obligatorio' }, { status: 400 });
-        }
+        const area = await validarAreaSector(d.areaId ?? null, d.sectorId ?? null);
+        if (area.error) return NextResponse.json({ error: area.error }, { status: 400 });
 
         const codigoOkr = await generateCodigoOkr();
-
         const okr = await prisma.okr.create({
             data: {
                 codigoOkr,
-                nombre: body.nombre,
-                descripcion: body.descripcion || null,
-                areaResponsable: body.areaResponsable || null,
-                responsableId: body.responsableId || null,
-                fechaInicio: body.fechaInicio ? new Date(body.fechaInicio) : null,
-                fechaFin: body.fechaFin ? new Date(body.fechaFin) : null,
-                frecuenciaRevision: body.frecuenciaRevision || null,
-                metaGlobal: body.metaGlobal || null,
-                estado: body.estado || 'Activo',
-                observaciones: body.observaciones || null,
+                nombre: d.nombre,
+                descripcion: d.descripcion ?? null,
+                tipo: d.tipo,
+                areaId: d.areaId ?? null,
+                sectorId: d.sectorId ?? null,
+                areaResponsable: area.nombreArea,
+                responsableId: d.responsableId ?? null,
+                fechaInicio: d.fechaInicio ? new Date(d.fechaInicio) : null,
+                fechaFin: d.fechaFin ? new Date(d.fechaFin) : null,
+                frecuenciaRevision: d.frecuenciaRevision ?? null,
+                metaGlobal: d.metaGlobal ?? null,
+                estado: d.estado ?? 'Activo',
+                observaciones: d.observaciones ?? null,
                 usuarioCreacionId: auth.userId,
                 usuarioModificacionId: auth.userId,
             },
-            include: {
-                responsable: { select: { id: true, nombreCompleto: true } },
-                kpis: true,
-            },
+            select: CAMPOS_AUDITORIA_OKR,
         });
 
-        await logAudit({
-            userId: auth.userId,
-            action: 'CREATE',
-            entity: 'OKR',
-            entityId: okr.id,
-            newValue: okr,
-        });
+        await logAudit({ userId: auth.userId, userName: auth.nombre, action: 'CREATE', entity: 'OKR', entityId: okr.id, newValue: okr });
 
         return NextResponse.json(okr, { status: 201 });
     } catch (error) {
         console.error('Error creating OKR:', error);
-        return NextResponse.json({ error: 'Error del servidor al crear OKR' }, { status: 500 });
+        return NextResponse.json({ error: 'No se pudo crear el objetivo' }, { status: 500 });
     }
 }

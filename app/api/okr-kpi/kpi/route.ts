@@ -17,7 +17,8 @@ export async function GET(req: NextRequest) {
         const okrId = searchParams.get('okrId');
         const estado = searchParams.get('estado');
 
-        const where: any = {};
+        // Los dados de baja (y los de objetivos dados de baja) no se listan.
+        const where: any = { eliminadoEn: null, okr: { eliminadoEn: null } };
         if (okrId) where.okrId = okrId;
         if (estado) where.estado = estado;
 
@@ -55,7 +56,7 @@ export async function POST(req: NextRequest) {
         }
 
         // Verify OKR exists
-        const okr = await prisma.okr.findUnique({ where: { id: body.okrId } });
+        const okr = await prisma.okr.findFirst({ where: { id: body.okrId, eliminadoEn: null } });
         if (!okr) {
             return NextResponse.json({ error: 'OKR no encontrado' }, { status: 404 });
         }
