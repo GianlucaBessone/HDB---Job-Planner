@@ -5,7 +5,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { useViewState } from '@/lib/hooks/useViewState';
 import { Target } from 'lucide-react';
 
-import DashboardEstrategicoTab from './components/DashboardEstrategicoTab';
+import ResumenTab from './components/ResumenTab';
 import OkrTab from './components/OkrTab';
 import KpiTab from './components/KpiTab';
 import GraficosTab from './components/GraficosTab';
@@ -15,7 +15,10 @@ import ModuleHeader from '@/components/ModuleHeader';
 import { useAcceso } from '@/lib/store/useAccessStore';
 import type { FuncionId } from '@/lib/permisos';
 
-type TabId = 'dashboard' | 'okr' | 'kpi' | 'objetivos' | 'graficos' | 'planes' | 'historico';
+type TabId = 'resumen' | 'okr' | 'kpi' | 'objetivos' | 'graficos' | 'planes' | 'historico';
+const PESTANIAS: TabId[] = ['resumen', 'okr', 'kpi', 'objetivos', 'graficos', 'planes', 'historico'];
+/** "dashboard" era el Tablero estratégico: los enlaces y las vistas guardadas con ese nombre abren el Resumen. */
+const pestaniaValida = (t: string | null | undefined): TabId | null => (t === 'dashboard' ? 'resumen' : PESTANIAS.includes(t as TabId) ? (t as TabId) : null);
 
 export default function OkrKpiPageWrapper() {
     return (
@@ -28,18 +31,25 @@ export default function OkrKpiPageWrapper() {
 function OkrKpiPage() {
     const router = useRouter();
     const [currentUser, setCurrentUser] = useState<any>(null);
-    const [filters, setFilters] = useViewState('okr-kpi-filters', { activeTab: 'dashboard' as TabId });
-    const { activeTab } = filters;
+    const [filters, setFilters] = useViewState('okr-kpi-filters', { activeTab: 'resumen' as TabId });
+    const activeTab: TabId = pestaniaValida(filters.activeTab) ?? 'resumen';
     const setActiveTab = (val: TabId) => setFilters({ activeTab: val });
-    const [visitedTabs, setVisitedTabs] = useState<Record<TabId, boolean>>({ dashboard: true } as Record<TabId, boolean>);
+    const [visitedTabs, setVisitedTabs] = useState<Record<TabId, boolean>>({ [activeTab]: true } as Record<TabId, boolean>);
     // "Ir a Indicadores" de un objetivo: la pestaña se abre filtrada por él.
     const [kpiDeOkr, setKpiDeOkr] = useState<{ id: string; n: number } | null>(null);
+    // Desde el Resumen: Indicadores con filtros.
+    const [kpiFiltrados, setKpiFiltrados] = useState<{ valores: Record<string, string[]>; n: number } | null>(null);
+    const irAIndicadores = (valores: Record<string, string[]>) => {
+        setKpiFiltrados(prev => ({ valores, n: (prev?.n ?? 0) + 1 }));
+        setActiveTab('kpi');
+    };
 
     // ?tab=planes (desde "Mis tareas" de Inicio) abre esa pestaña
     const searchParams = useSearchParams();
     const tabParam = searchParams.get('tab') as TabId | null;
     useEffect(() => {
-        if (tabParam && ['dashboard', 'okr', 'kpi', 'objetivos', 'graficos', 'planes', 'historico'].includes(tabParam)) setActiveTab(tabParam);
+        const t = pestaniaValida(tabParam);
+        if (t) setActiveTab(t);
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [tabParam]);
 
@@ -69,7 +79,7 @@ function OkrKpiPage() {
     // P17: pestañas por función del catálogo (antes, lista de roles)
     const { puede } = useAcceso();
     const tabs: { id: TabId; label: string; funcion: FuncionId }[] = [
-        { id: 'dashboard', label: 'Tablero Estratégico', funcion: 'okr.ver' },
+        { id: 'resumen', label: 'Resumen', funcion: 'okr.ver' },
         { id: 'okr', label: 'Objetivos', funcion: 'okr.ver' },
         { id: 'kpi', label: 'Indicadores', funcion: 'okr.ver' },
         { id: 'objetivos', label: 'Objetivos de calidad', funcion: 'okr.ver' },
@@ -105,9 +115,9 @@ function OkrKpiPage() {
             />
 
             <div className="animate-in fade-in duration-200">
-                {visitedTabs['dashboard'] && (
-                    <div className={activeTab === 'dashboard' ? '' : 'hidden'}>
-                        <DashboardEstrategicoTab user={currentUser} isActive={activeTab === 'dashboard'} />
+                {visitedTabs['resumen'] && (
+                    <div className={activeTab === 'resumen' ? '' : 'hidden'}>
+                        <ResumenTab isActive={activeTab === 'resumen'} onIrA={setActiveTab} onIrAIndicadores={irAIndicadores} onIrAPlanes={irAPlanes} />
                     </div>
                 )}
                 {visitedTabs['okr'] && (
@@ -124,7 +134,7 @@ function OkrKpiPage() {
                 )}
                 {visitedTabs['kpi'] && (
                     <div className={activeTab === 'kpi' ? '' : 'hidden'}>
-                        <KpiTab user={currentUser} isActive={activeTab === 'kpi'} okrFiltro={kpiDeOkr} onIrAPlanes={irAPlanes} />
+                        <KpiTab user={currentUser} isActive={activeTab === 'kpi'} okrFiltro={kpiDeOkr} filtroExterno={kpiFiltrados} onIrAPlanes={irAPlanes} />
                     </div>
                 )}
                 {visitedTabs['graficos'] && (

@@ -5,13 +5,12 @@
  *   DATABASE_URL=<base de PRUEBA> npx tsx scripts/test-regresion-proyectos-sin-presupuesto.ts
  *
  * Toma una foto de las respuestas reales de las APIs existentes (listado y detalle de proyectos,
- * costos, dashboard y dashboard crudo), usa todo el módulo nuevo y compara.
+ * costos y tablero general), usa todo el módulo nuevo y compara.
  */
 import assert from 'node:assert/strict';
 import { prisma } from '../lib/prisma';
 import { dataLayer } from '../lib/dataLayer';
-import { GET as dashboardGET } from '../app/api/dashboard/route';
-import { GET as dashboardRawGET } from '../app/api/dashboard/raw/route';
+import { GET as tableroGET } from '../app/api/dashboard/resumen/route';
 import { GET as costoGET } from '../app/api/projects/[id]/cost/route';
 import { crearPresupuesto, enviarPresupuesto, aceptarPresupuesto, crearRevision, rechazarPresupuesto, duplicarPresupuesto } from '../lib/presupuestosServicio/servicio';
 import { actualizarCategoria, listarCategorias } from '../lib/presupuestosServicio/manoObra';
@@ -25,20 +24,20 @@ const creados = { presupuestos: [] as string[], proyectos: [] as string[], clien
 
 /** Saca los campos que cambian solos con el reloj (no los produce el módulo). */
 function estable(x: any): any {
-    return JSON.parse(JSON.stringify(x, (k, v) => (k === 'updatedAt' ? undefined : v)));
+    return JSON.parse(JSON.stringify(x, (k, v) => (k === 'updatedAt' || k === 'actualizado' ? undefined : v)));
 }
 
 /** Las APIs exigen sesión: los pedidos van como el supervisor de prueba (lo que deja el middleware). */
 async function foto(legadoId: string, userId: string) {
     const headers = { 'x-user-id': userId };
-    const [dash, raw, costo, lista, detalle] = await Promise.all([
-        dashboardGET(new Request('http://localhost/api/dashboard', { headers })).then((r) => r.json()),
-        dashboardRawGET(new Request('http://localhost/api/dashboard/raw', { headers })).then((r) => r.json()),
+    const [tablero, costo, lista, detalle] = await Promise.all([
+        // Todos los proyectos (no solo los no finalizados), como el tablero viejo.
+        tableroGET(new Request('http://localhost/api/dashboard/resumen?estado=all', { headers })).then((r) => r.json()),
         costoGET(new Request(`http://localhost/api/projects/${legadoId}/cost`, { headers }) as any, { params: Promise.resolve({ id: legadoId }) }).then((r) => r.json()),
         dataLayer.getProjects(),
         dataLayer.getProjectById(legadoId),
     ]);
-    return { dash: estable(dash), raw: estable(raw), costo: estable(costo), listado: estable(lista.find((p) => p.id === legadoId)), detalle: estable(detalle) };
+    return { dash: estable(tablero.proyectos), ordenes: estable(tablero.ordenes), costo: estable(costo), listado: estable(lista.find((p) => p.id === legadoId)), detalle: estable(detalle) };
 }
 
 async function main() {
@@ -94,7 +93,7 @@ async function main() {
 
     const faseA = await foto(legado.id, op.id);
     assert.deepEqual(faseA.dash, antes.dash, 'dashboard idéntico');
-    assert.deepEqual(faseA.raw, antes.raw, 'dashboard crudo idéntico');
+    assert.deepEqual(faseA.ordenes, antes.ordenes, 'órdenes del tablero idénticas');
     assert.deepEqual(faseA.costo, antes.costo, 'costo del proyecto idéntico');
     assert.deepEqual(faseA.listado, antes.listado, 'listado idéntico');
     assert.deepEqual(faseA.detalle, antes.detalle, 'detalle idéntico');
@@ -114,12 +113,10 @@ async function main() {
     // Los indicadores por proyecto del viejo no cambian; los totales suman exactamente el proyecto nuevo.
     const delLegado = (d: any) => JSON.stringify([
         (d.criticalProjects || []).find((x: any) => x.nombre === legado.nombre) || null,
-        (d.projectPerformance || []).find((x: any) => x.id === legado.id) || null,
+        (d.performance?.porProyecto || []).find((x: any) => x.id === legado.id) || null,
     ]);
     assert.equal(delLegado(faseB.dash), delLegado(antes.dash), 'indicadores del proyecto viejo idénticos');
-    if (typeof antes.dash?.health?.totalProjects === 'number') {
-        assert.equal(faseB.dash.health.totalProjects, antes.dash.health.totalProjects + 1, 'el total suma solo el proyecto nuevo');
-    }
+    assert.equal(faseB.dash.kpis.totalProjects, antes.dash.kpis.totalProjects + 1, 'el total suma solo el proyecto nuevo');
     console.log('✓ B. Al convertir, el proyecto viejo y sus indicadores quedan iguales');
 
     // ── Edición del proyecto viejo (como el PATCH de /api/projects) ──

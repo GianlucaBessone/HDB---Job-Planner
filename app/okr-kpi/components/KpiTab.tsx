@@ -29,11 +29,13 @@ import { textoDesvioKpi } from './planes/formatoPlan';
 
 type Agrupar = 'ninguno' | 'area' | 'categoria' | 'okr';
 
-const PENDIENTES = 'carga';
+/** Filtros propios de la pestaña (además de los de cada columna); el Resumen los usa para abrirla filtrada. */
+export const FILTROS_KPI = { pendientes: 'carga', fallas: 'actualizacion', desvio: 'desvio' } as const;
+const PENDIENTES = FILTROS_KPI.pendientes;
 const MIOS = 'mios';
-const FALLAS = 'actualizacion';
+const FALLAS = FILTROS_KPI.fallas;
 const FICHA = 'ficha';
-const DESVIO = 'desvio';
+const DESVIO = FILTROS_KPI.desvio;
 
 const ETIQUETA_CUMPLIMIENTO: Record<string, string> = { Cumple: 'Cumple', 'En Riesgo': 'En riesgo', 'No Cumple': 'No cumple', '': 'Sin datos' };
 
@@ -111,6 +113,7 @@ export default function KpiTab({
     isActive = true,
     soloSgi = false,
     okrFiltro,
+    filtroExterno,
     onIrAPlanes,
 }: {
     user?: { id?: string; nombreCompleto?: string } | null;
@@ -118,6 +121,8 @@ export default function KpiTab({
     soloSgi?: boolean;
     /** Abre la pestaña filtrada por un objetivo (desde Objetivos). `n` cambia en cada pedido. */
     okrFiltro?: { id: string; n: number } | null;
+    /** Abre la pestaña con estos filtros (desde el Resumen). `n` cambia en cada pedido. */
+    filtroExterno?: { valores: Record<string, string[]>; n: number } | null;
     /** Abre Planes de acción (con un plan, su detalle). */
     onIrAPlanes?: (planId?: string) => void;
 }) {
@@ -200,6 +205,14 @@ export default function KpiTab({
         filtros.setValor('okr', [okrFiltro.id]);
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [okrFiltro?.n]);
+
+    // Desde el Resumen: una celda de la matriz o un total.
+    useEffect(() => {
+        if (!filtroExterno) return;
+        filtros.limpiar();
+        for (const [id, valores] of Object.entries(filtroExterno.valores)) filtros.setValor(id, valores);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [filtroExterno?.n]);
 
     const propios = useMemo(() => (soloSgi ? kpis.filter(k => k.esSgi) : kpis), [kpis, soloSgi]);
     /** En Objetivos de calidad, el responsable es quien responde por el objetivo; en Indicadores, quien carga. */

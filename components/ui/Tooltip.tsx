@@ -25,7 +25,8 @@ export function Tooltip({
                 className={cn(
                     'pointer-events-none absolute left-1/2 -translate-x-1/2 z-[300] w-max max-w-[240px] px-2.5 py-1.5 rounded-md',
                     'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 text-xs leading-snug shadow-lg',
-                    'opacity-0 group-hover/tip:opacity-100 group-focus-within/tip:opacity-100 transition-opacity duration-100 delay-200',
+                    // Oculto con display (no con opacidad): un globo invisible igual ensanchaba la página en pantallas chicas.
+                    'hidden group-hover/tip:block group-focus-within/tip:block',
                     side === 'top' ? 'bottom-[calc(100%+6px)]' : 'top-[calc(100%+6px)]'
                 )}
             >

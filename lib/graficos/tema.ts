@@ -93,7 +93,8 @@ export function construirTema(t: Tonos) {
         valueAxis: ejeValores,
         logAxis: ejeValores,
         line: { symbol: 'circle', symbolSize: 5, showSymbol: false, smooth: false, lineStyle: { width: 2 } },
-        bar: { barMaxWidth: 28, itemStyle: { borderRadius: [3, 3, 0, 0] } },
+        // Etiquetas de valor con el color de texto del tema y sin contorno (ECharts le pone uno claro en modo oscuro).
+        bar: { barMaxWidth: 28, itemStyle: { borderRadius: [3, 3, 0, 0] }, label: { color: t.texto, textBorderWidth: 0 } },
         pie: { itemStyle: { borderColor: t.fondoTooltip, borderWidth: 1 }, label: { color: t.textoSecundario, fontSize: 11 } },
         gauge: { axisLine: { lineStyle: { color: [[1, t.grilla]] } } },
         markLine: { symbol: 'none', lineStyle: { color: t.textoSecundario, type: 'dashed', width: 1 }, label: { position: 'insideEndTop', color: t.textoSecundario, fontSize: 11 } },

@@ -2,7 +2,7 @@
 
 Base: el diagnóstico de [01-AUDITORIA.md](01-AUDITORIA.md). Los códigos entre corchetes (S1, D3, F8…) remiten a sus
 hallazgos. Lo ya implementado se indica al final de cada sección ("Implementado (fase N)"), con lo que cambió
-respecto del boceto. Hechas: fases 0 a 10.
+respecto del boceto. Hechas: fases 0 a 11.
 
 ---
 
@@ -878,7 +878,7 @@ empezar, vigente, por vencer a 30 días o menos, vencido) y lo que le falta a la
 | ¿Valor propio? | No: no se asocia a OKR ni KPI, no tiene filtros, no se puede poner en ningún tablero salvo esos tres códigos, y ejecuta el dataset en cada vista |
 | ¿Se integra en otra sección? | Lo útil (ver un dataset como gráfico) pasa a la vista previa del dataset: pestaña "Gráfico" en el resultado de "Probar", sin guardar nada |
 
-Pasos: (1) el tablero dibuja esos tres gráficos con `useDashboardAggregation`, que ya calcula TPI por proyecto,
+Pasos (el 1 se hizo en la fase 11; el 2 y el 3 quedan para la fase 12): (1) el tablero dibuja esos tres gráficos con `useDashboardAggregation`, que ya calcula TPI por proyecto,
 clasificación y balance de horas, y que además respeta los filtros; (2) se quitan pestaña, API, `DynamicChart` y el
 prefijo `GRF`, y se actualizan permisos y documentación; (3) migración destructiva de `GraficoConfig` en dos partes,
 como P30/P31: primero el código, después la base, verificando antes cuántos registros hay.
@@ -997,6 +997,55 @@ una sola (`lib/okr/planTarea.ts`), la usan el alta directa y el registro de un v
 - Listas cortas con acción: "Desvíos sin tratar" (→ Crear plan), "Pendientes de registrar" (→ Registrar valores),
   "Planes vencidos" (→ Actualizar avance), "Automáticos con error" (→ ver error).
 - Sin gauges de 160 px ni árbol de OKR autoexpandido.
+
+**Implementado (fase 11).** Sin cambios de base.
+
+- **Datos del tablero:** `GET /api/dashboard/resumen` (permiso `dashboard.ver`) agrega en el servidor con
+  `lib/dashboard/agregacion.ts`, que tiene las fórmulas de los dos hooks que había en el navegador. Recibe estado,
+  cliente, desde, hasta, proyecto, clasificación, persona y área de demora; un valor inválido se ignora. Devuelve solo
+  números y listas cortas, más la hora del cálculo. Se borraron `/api/dashboard/raw`, `/api/dashboard`,
+  `useDashboardAggregation` y `useOrdenesServicioAggregation`. Se compararon los resultados viejos y nuevos con 15
+  combinaciones de filtros y coinciden, salvo estos cambios a propósito:
+  - "Hasta" incluye todo ese día (antes dejaba afuera lo creado ese día).
+  - Los clientes van con su id, para filtrar sin buscarlos por nombre.
+  - El TPI por proyecto se calcula con todos los proyectos filtrados, no solo los 10 primeros: el gráfico muestra los 12
+    de menor TPI y la tabla, todos.
+  - Tiempos de cobro: antes una orden sin pago contaba como pagada a los 5 días, un dato inventado. Ahora el promedio
+    es solo de las pagadas, y las que esperan pago se cuentan aparte ("Cobros sin pagar").
+- **Tablero general** (`/dashboard`), con las cuatro pestañas conservadas:
+  - Barra de filtros con un selector de período (todo, este mes, mes anterior, 3, 6 o 12 meses, este año o
+    personalizado) y "Actualizado hh:mm · Actualizar". Ya no se refresca solo cada 60 s.
+  - **Proyectos:** seis indicadores de 64 px (TPI con variación y sparkline, balance y desvío de horas, proyectos, en
+    riesgo o atrasados, indicadores que no cumplen, que enlaza al Resumen). Gráficos de TPI por proyecto, tendencia
+    con banda 0,95–1,05 y clasificación. Estado de los proyectos y consumo crítico como listas con barra. Tabla
+    "Balance de horas por proyecto" con barra divergente en la celda, que se puede exportar. Clientes y personas con
+    más actividad, y la sección "Demoras del cliente". Los clics en barras, meses, estados, filas y listas agregan el
+    filtro correspondiente, como antes.
+  - **Órdenes de servicio:** cinco indicadores (órdenes, facturado, cobro promedio, mano de obra promedio, cobros sin
+    pagar), facturación mensual apilada, mano de obra por orden y tiempos de cobro.
+  - **Servicio al cliente:** antes eran tarjetas dentro de Personas. Tiene su propio período y filtros, NPS, los tres
+    promedios contra el objetivo 8, distribución y evolución del NPS, evolución de la satisfacción y una tabla por
+    persona.
+  - **Personas:** ranking en tabla y detalle de la persona con indicadores compactos. Se quitó el "Diagnóstico IA",
+    que simulaba un análisis con una espera fija: ahora es "Lectura del puntaje", armada con reglas fijas, y lo dice.
+    Un factor desactivado muestra su valor real con "no cuenta en el puntaje", en lugar de un 100 % o 10/10 ficticio.
+    Sin encuestas en el mes, la opinión del cliente muestra "—" y aclara que el puntaje toma 9/10 como base. La matriz
+    de competencias y los certificados se ven con `formacion.gestionar`, el mismo permiso que ya pedía su API, y no
+    comparando roles.
+  - **Gráficos:** el tablero ya no busca los gráficos `GRF-DASH-001..003`; los dibuja con sus propios datos
+    filtrados. El tema de ECharts quita el contorno claro de las etiquetas de barras en modo oscuro.
+  - **Acceso:** el layout bloquea la vista por rol. Quien la ve sin la función `dashboard.ver` recibe un aviso en
+    lugar de la redirección a Registro de horas que se decidía comparando el rol.
+- **Resumen de Objetivos e indicadores:** reemplaza al Tablero estratégico (`/okr-kpi?tab=dashboard` abre el
+  Resumen). `GET /api/okr-kpi/resumen` (`okr.ver` ∨ `okr.gestionar`) se calcula con `lib/okr/resumen.ts`, que reusa
+  las filas de los listados de objetivos, indicadores y planes. Se borró `/api/okr-kpi/dashboard` y `DashboardEstrategicoTab`.
+  - Seis indicadores de cabecera, cada uno abre la lista filtrada.
+  - Matriz "Indicadores por área": cada número abre Indicadores filtrado por área y estado; se puede exportar.
+  - Cuatro listas de hasta 8 filas con su acción: Crear plan, Registrar valores, Actualizar avance y Ver error.
+- **Componentes:** `Actualizado` en `@/components/ui`. El `Tooltip` se oculta con `display` en lugar de opacidad,
+  porque un globo invisible ensanchaba la página en pantallas chicas.
+- **Pruebas:** `tests-unit/tablero.test.ts` cubre la agregación, los períodos rápidos y el resumen. El script
+  `scripts/test-regresion-proyectos-sin-presupuesto.ts` usa la ruta nueva.
 
 ---
 
