@@ -180,6 +180,7 @@ model Operator {
   // OKR / KPI
   okrsResponsable      Okr[]                @relation("OkrResponsable")
   kpisResponsable      Kpi[]                @relation("KpiResponsableCarga")
+  kpisObjetivoCalidad  Kpi[]                @relation("KpiResponsableObjetivo")
   datasetsResponsable  Dataset[]            @relation("DatasetResponsable")
   suscripcionesDataset DatasetSuscripcion[] @relation("DatasetSuscriptor")
   technicalReports     TechnicalReport[]    @relation("ReportResponsable")
@@ -2028,6 +2029,14 @@ model Kpi {
   estado               String    @default("Activo") // Activo | Inactivo
   // Objetivo de calidad del SGI (ISO 9001): reemplaza a ObjetivoCalidad (P30)
   esSgi                Boolean   @default(false)
+  // ISO 9001 §6.2.2 (fase 9): quién responde, cuándo rige y se finaliza, qué se hará y con qué recursos.
+  // Para un objetivo de calidad, responsable y vigencia son obligatorios (lib/okr/esquemas.ts).
+  responsableId        String?
+  responsable          Operator? @relation("KpiResponsableObjetivo", fields: [responsableId], references: [id], onDelete: SetNull)
+  vigenciaDesde        DateTime? @db.Date
+  vigenciaHasta        DateTime? @db.Date
+  accionesPrevistas    String?   @db.Text
+  recursos             String?   @db.Text
 
   // Tipo de registro y fuente de datos
   tipoRegistro      String   @default("Manual") // Manual | Dataset
@@ -2067,6 +2076,7 @@ model Kpi {
   @@index([estado])
   @@index([eliminadoEn])
   @@index([responsableCargaId])
+  @@index([responsableId])
   @@index([datasetId])
   @@index([areaId])
   @@index([sectorId])

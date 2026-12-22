@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { AlertTriangle, BarChart3, ClipboardList, Database, Eye, FolderTree, Pencil, PencilLine, PenLine, Plus, Power, RefreshCw, Trash2 } from 'lucide-react';
+import { AlertTriangle, BarChart3, ClipboardList, Database, Download, Eye, FolderTree, Pencil, PencilLine, PenLine, Plus, Power, RefreshCw, Trash2 } from 'lucide-react';
 import { showToast } from '@/components/Toast';
 import { useCommandStore } from '@/lib/store/useCommandStore';
 import {
@@ -14,6 +14,9 @@ import { CUMPLIMIENTO, normalizarCumplimiento } from '@/lib/indicadores/estados'
 import { useAcceso } from '@/lib/store/useAccessStore';
 import { coincideBusqueda, coincideFiltro, opcionesDesde } from '@/lib/tablas/filtrar';
 import { formatearValor, textoObjetivo } from '@/lib/okr/indicadores';
+import { ETIQUETA_VIGENCIA, textoFaltantes, textoVigencia, type EstadoVigencia } from '@/lib/okr/calidad';
+import { descargarArchivo, generarCSV, nombreArchivoCSV, type ValorCSV } from '@/lib/tablas/csv';
+import { cn } from '@/lib/cn';
 import type { AreaFila, CategoriaFila, KpiFila } from '@/lib/okr/tipos';
 import KpiFormulario from './kpi/KpiFormulario';
 import RegistrarValor from './kpi/RegistrarValor';
@@ -27,6 +30,7 @@ type Agrupar = 'ninguno' | 'area' | 'categoria' | 'okr';
 const PENDIENTES = 'carga';
 const MIOS = 'mios';
 const FALLAS = 'actualizacion';
+const FICHA = 'ficha';
 
 const ETIQUETA_CUMPLIMIENTO: Record<string, string> = { Cumple: 'Cumple', 'En Riesgo': 'En riesgo', 'No Cumple': 'No cumple', '': 'Sin datos' };
 
@@ -36,6 +40,64 @@ const tonoDe = (k: KpiFila): TonoEstado => (k.estadoCumplimiento ? CUMPLIMIENTO[
 const faltaCargar = (k: KpiFila) => k.estado === 'Activo' && (!!k.pendiente || !!k.desactualizado);
 /** Automático cuya última actualización falló. */
 const conFalla = (k: KpiFila) => k.estado === 'Activo' && k.actualizacion?.estado === 'error';
+/** Objetivo de calidad activo con la planificación de ISO 9001 §6.2.2 incompleta. */
+const fichaIncompleta = (k: KpiFila) => k.estado === 'Activo' && k.faltantesIso.length > 0;
+
+const TONO_VIGENCIA: Record<EstadoVigencia, string> = {
+    sin_plazo: 'text-muted-foreground',
+    por_empezar: 'text-info-700 dark:text-info-300',
+    vigente: 'text-muted-foreground',
+    por_vencer: 'font-medium text-warning-700 dark:text-warning-300',
+    vencido: 'font-medium text-danger-700 dark:text-danger-400',
+};
+
+const textoPlanes = (k: KpiFila) =>
+    k.planesAbiertos === 0 ? 'Sin planes abiertos' : `${k.planesAbiertos} plan${k.planesAbiertos === 1 ? '' : 'es'} abierto${k.planesAbiertos === 1 ? '' : 's'}${k.planesVencidos > 0 ? ` · ${k.planesVencidos} vencido${k.planesVencidos === 1 ? '' : 's'}` : ''}`;
+
+/**
+ * En Objetivos de calidad, lo que pide la norma va primero (meta, cumplimiento, vigencia, planificación y
+ * responsable) y la tendencia y el área quedan ocultas (la grilla ya agrupa por área). Se pueden mostrar con Columnas.
+ */
+const ORDEN_SGI = ['codigo', 'indicador', 'objetivo', 'valor', 'cumplimiento', 'vigencia', 'planificacion', 'responsable', 'periodo', 'area', 'tendencia'];
+const OCULTAS_SGI = new Set(['area', 'tendencia']);
+function ordenarParaSgi(soloSgi: boolean, columnas: ColumnaTabla<KpiFila>[]): ColumnaTabla<KpiFila>[] {
+    if (!soloSgi) return columnas;
+    const lugar = (id: string) => (ORDEN_SGI.includes(id) ? ORDEN_SGI.indexOf(id) : id === 'acciones' ? 1000 : 500);
+    return columnas
+        .map(c => (OCULTAS_SGI.has(c.id) ? { ...c, oculta: true } : c))
+        .sort((a, b) => lugar(a.id) - lugar(b.id));
+}
+
+/** Matriz de objetivos de calidad (ISO 9001 §6.2): una fila por objetivo con todo lo que pide la norma. */
+function exportarMatriz(filas: KpiFila[]) {
+    const columnas: [string, (k: KpiFila) => ValorCSV][] = [
+        ['Código', k => k.codigoKpi],
+        ['Objetivo de calidad', k => k.nombre],
+        ['Descripción', k => k.descripcion],
+        ['Objetivo estratégico', k => (k.okr ? `${k.okr.codigoOkr} ${k.okr.nombre}` : null)],
+        ['Área', k => k.area?.nombre],
+        ['Sector', k => k.sector?.nombre],
+        ['Meta', k => textoObjetivo(k, k)],
+        ['Frecuencia', k => k.frecuencia],
+        ['Cómo se mide', k => (k.automatico ? `Automático${k.dataset ? ` (${k.dataset.codigoDataset} · ${k.dataset.nombre})` : ''}` : 'Manual')],
+        ['Fórmula', k => k.formulaCalculo],
+        ['Responsable', k => k.responsable?.nombreCompleto],
+        ['Responsable de carga', k => k.responsableCarga?.nombreCompleto],
+        ['Vigencia desde', k => k.vigencia.desde],
+        ['Vigencia hasta', k => k.vigencia.hasta],
+        ['Vigencia', k => textoVigencia(k.vigencia)],
+        ['Qué se va a hacer', k => k.accionesPrevistas],
+        ['Recursos', k => k.recursos],
+        ['Último valor', k => (k.ultimoValor === null ? null : formatearValor(k.ultimoValor, k))],
+        ['Período', k => k.ultimoPeriodo?.etiqueta],
+        ['Cumplimiento', k => (k.estadoCumplimiento ? ETIQUETA_CUMPLIMIENTO[k.estadoCumplimiento] ?? k.estadoCumplimiento : 'Sin datos')],
+        ['Planes abiertos', k => k.planesAbiertos],
+        ['Planes vencidos', k => k.planesVencidos],
+        ['Planificación', k => (k.faltantesIso.length ? textoFaltantes(k.faltantesIso) : 'Completa')],
+        ['Estado', k => k.estado],
+    ];
+    descargarArchivo(nombreArchivoCSV('matriz-objetivos-de-calidad'), generarCSV(columnas.map(c => c[0]), filas.map(k => columnas.map(c => c[1](k)))));
+}
 
 /**
  * Indicadores (KPI): grilla compacta con filtros, agrupación, tendencia y estado de carga, para encontrar y
@@ -135,6 +197,9 @@ export default function KpiTab({
     }, [okrFiltro?.n]);
 
     const propios = useMemo(() => (soloSgi ? kpis.filter(k => k.esSgi) : kpis), [kpis, soloSgi]);
+    /** En Objetivos de calidad, el responsable es quien responde por el objetivo; en Indicadores, quien carga. */
+    const responsableDe = (k: KpiFila) => (soloSgi ? k.responsable : k.responsableCarga);
+    const esMio = (k: KpiFila) => !!user?.id && (k.responsableCarga?.id === user.id || (soloSgi && k.responsable?.id === user.id));
 
     // ?kpi=<id> (desde un aviso) abre el detalle. Solo la pestaña Indicadores, que tiene todos.
     const kpiParam = useSearchParams().get('kpi');
@@ -199,40 +264,46 @@ export default function KpiTab({
         const sectoresN = nombre(propios, k => k.sector);
         const categoriasN = nombre(propios, k => k.categoria);
         const okrN = new Map(propios.filter(k => k.okr).map(k => [k.okr!.id, `${k.okr!.codigoOkr} ${k.okr!.nombre}`]));
-        const personasN = new Map(propios.filter(k => k.responsableCarga).map(k => [k.responsableCarga!.id, k.responsableCarga!.nombreCompleto]));
-        const mios = user?.id ? propios.filter(k => k.responsableCarga?.id === user.id).length : 0;
+        const personasN = new Map(propios.map(responsableDe).filter(Boolean).map(p => [p!.id, p!.nombreCompleto]));
+        const mios = user?.id ? propios.filter(esMio).length : 0;
         return [
             { id: 'area', etiqueta: 'Área', opciones: opcionesDesde(propios, k => k.area?.id ?? '', id => (id ? areasN.get(id) ?? 'Área' : 'Sin área')) },
             { id: 'sector', etiqueta: 'Sector', opciones: opcionesDesde(paraSector, k => k.sector?.id ?? '', id => (id ? sectoresN.get(id) ?? 'Sector' : 'Sin sector')) },
             { id: 'categoria', etiqueta: 'Categoría', opciones: opcionesDesde(propios, k => k.categoria?.id ?? '', id => (id ? categoriasN.get(id) ?? 'Categoría' : 'Sin categoría')) },
             { id: 'okr', etiqueta: 'Objetivo', opciones: opcionesDesde(propios, k => k.okr?.id ?? '', id => (id ? okrN.get(id) ?? 'Objetivo' : 'Sin objetivo')) },
-            { id: 'responsable', etiqueta: 'Responsable', opciones: opcionesDesde(propios, k => k.responsableCarga?.id ?? '', id => (id ? personasN.get(id) ?? id : 'Sin asignar')) },
+            { id: 'responsable', etiqueta: 'Responsable', opciones: opcionesDesde(propios, k => responsableDe(k)?.id ?? '', id => (id ? personasN.get(id) ?? id : 'Sin asignar')) },
+            ...(soloSgi ? [{ id: 'vigencia', etiqueta: 'Vigencia', opciones: opcionesDesde(propios, k => k.vigencia.estado, e => ETIQUETA_VIGENCIA[e as EstadoVigencia] ?? e) }] : []),
             { id: 'tipo', etiqueta: 'Tipo', opciones: opcionesDesde(propios, k => (k.automatico ? 'auto' : 'manual'), t => (t === 'auto' ? 'Automático' : 'Manual')) },
             { id: 'cumplimiento', etiqueta: 'Cumplimiento', opciones: opcionesDesde(propios, k => k.estadoCumplimiento ?? '', c => ETIQUETA_CUMPLIMIENTO[c] ?? c) },
             { id: 'estado', etiqueta: 'Estado', opciones: opcionesDesde(propios, k => k.estado) },
             { id: PENDIENTES, etiqueta: 'Carga', multiple: false, opciones: [{ valor: 'si', etiqueta: 'Falta cargar', cantidad: propios.filter(faltaCargar).length }] },
+            ...(soloSgi && propios.some(fichaIncompleta) ? [{ id: FICHA, etiqueta: 'Planificación', multiple: false, opciones: [{ valor: 'si', etiqueta: 'Incompleta', cantidad: propios.filter(fichaIncompleta).length }] }] : []),
             ...(propios.some(conFalla) ? [{ id: FALLAS, etiqueta: 'Actualización', multiple: false, opciones: [{ valor: 'si', etiqueta: 'Con error', cantidad: propios.filter(conFalla).length }] }] : []),
-            ...(user?.id ? [{ id: MIOS, etiqueta: 'Míos', multiple: false, opciones: [{ valor: 'si', etiqueta: 'Mis indicadores', cantidad: mios }] }] : []),
+            ...(user?.id ? [{ id: MIOS, etiqueta: 'Míos', multiple: false, opciones: [{ valor: 'si', etiqueta: soloSgi ? 'Mis objetivos' : 'Mis indicadores', cantidad: mios }] }] : []),
         ];
-    }, [propios, filtros.valores.area, user?.id]);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [propios, filtros.valores.area, user?.id, soloSgi]);
 
     const filtrados = useMemo(() => {
         const v = filtros.valores;
         return propios.filter(k =>
-            coincideBusqueda(filtros.busqueda, [k.codigoKpi, k.nombre, k.area?.nombre, k.sector?.nombre, k.categoria?.nombre, k.okr?.codigoOkr, k.okr?.nombre, k.responsableCarga?.nombreCompleto, k.dataset?.codigoDataset]) &&
+            coincideBusqueda(filtros.busqueda, [k.codigoKpi, k.nombre, k.area?.nombre, k.sector?.nombre, k.categoria?.nombre, k.okr?.codigoOkr, k.okr?.nombre, k.responsableCarga?.nombreCompleto, k.responsable?.nombreCompleto, k.dataset?.codigoDataset]) &&
             coincideFiltro(v.area, k.area?.id ?? '') &&
             coincideFiltro(v.sector, k.sector?.id ?? '') &&
             coincideFiltro(v.categoria, k.categoria?.id ?? '') &&
             coincideFiltro(v.okr, k.okr?.id ?? '') &&
-            coincideFiltro(v.responsable, k.responsableCarga?.id ?? '') &&
+            coincideFiltro(v.responsable, responsableDe(k)?.id ?? '') &&
+            coincideFiltro(v.vigencia, k.vigencia.estado) &&
+            (!(v[FICHA]?.length) || fichaIncompleta(k)) &&
             coincideFiltro(v.tipo, k.automatico ? 'auto' : 'manual') &&
             coincideFiltro(v.cumplimiento, k.estadoCumplimiento ?? '') &&
             coincideFiltro(v.estado, k.estado) &&
             (!(v[PENDIENTES]?.length) || faltaCargar(k)) &&
             (!(v[FALLAS]?.length) || conFalla(k)) &&
-            (!(v[MIOS]?.length) || (!!user?.id && k.responsableCarga?.id === user.id))
+            (!(v[MIOS]?.length) || esMio(k))
         );
-    }, [propios, filtros.busqueda, filtros.valores, user?.id]);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [propios, filtros.busqueda, filtros.valores, user?.id, soloSgi]);
 
     const resumen = useMemo(() => {
         const activos = propios.filter(k => k.estado === 'Activo');
@@ -242,6 +313,9 @@ export default function KpiTab({
             desactualizados: activos.filter(k => k.desactualizado).length,
             noCumplen: activos.filter(k => k.estadoCumplimiento === 'No Cumple').length,
             fallas: activos.filter(conFalla).length,
+            porVencer: activos.filter(k => k.vigencia.estado === 'por_vencer').length,
+            vencidos: activos.filter(k => k.vigencia.estado === 'vencido').length,
+            incompletos: activos.filter(fichaIncompleta).length,
         };
     }, [propios]);
 
@@ -259,14 +333,14 @@ export default function KpiTab({
         // eslint-disable-next-line react-hooks/exhaustive-deps
     ], [puedeGestionar, puedeEliminar]);
 
-    const columnas: ColumnaTabla<KpiFila>[] = useMemo(() => [
+    const columnas: ColumnaTabla<KpiFila>[] = useMemo(() => ordenarParaSgi(soloSgi, [
         {
             id: 'codigo', encabezado: 'Código', ancho: 84, ocultable: false,
             valor: k => k.codigoKpi,
             celda: k => <span className="font-mono text-xs text-muted-foreground">{k.codigoKpi}</span>,
         },
         {
-            id: 'indicador', encabezado: 'Indicador', ocultable: false,
+            id: 'indicador', encabezado: soloSgi ? 'Objetivo de calidad' : 'Indicador', ocultable: false,
             valor: k => k.nombre,
             celda: k => (
                 <div className="min-w-[11rem] max-w-[20rem]">
@@ -359,11 +433,48 @@ export default function KpiTab({
                 </div>
             ) : null,
         },
+        ...(soloSgi ? [
+            {
+                id: 'vigencia', encabezado: 'Vigencia',
+                ayuda: 'Hasta cuándo rige el objetivo: al final se evalúa si se logró. Amarillo: vence en 30 días o menos; rojo: venció.',
+                valor: (k: KpiFila) => k.vigencia.hasta,
+                celda: (k: KpiFila) => (
+                    <div className="whitespace-nowrap">
+                        <div className={k.vigencia.hasta ? 'tabular-nums' : 'text-xs text-muted-foreground'}>{k.vigencia.hasta ? fechaCorta(k.vigencia.hasta) : 'Sin plazo'}</div>
+                        {k.vigencia.hasta && k.estado === 'Activo' && <div className={cn('text-xs', TONO_VIGENCIA[k.vigencia.estado])}>{textoVigencia(k.vigencia)}</div>}
+                    </div>
+                ),
+            },
+            {
+                id: 'planificacion', encabezado: 'Planificación',
+                ayuda: 'ISO 9001 6.2.2: qué se va a hacer, con qué recursos, quién responde y cuándo se finaliza. Debajo, los planes de acción abiertos.',
+                valor: (k: KpiFila) => (k.faltantesIso.length ? textoFaltantes(k.faltantesIso) : 'Completa'),
+                celda: (k: KpiFila) => (
+                    <div className="max-w-[12rem]">
+                        {k.faltantesIso.length > 0 ? (
+                            <div className="truncate text-xs font-medium text-warning-700 dark:text-warning-300" title={textoFaltantes(k.faltantesIso)}>{textoFaltantes(k.faltantesIso)}</div>
+                        ) : (
+                            <div className="text-xs text-success-700 dark:text-success-400">Completa</div>
+                        )}
+                        <div className={cn('text-xs', k.planesVencidos > 0 ? 'font-medium text-danger-700 dark:text-danger-400' : 'text-muted-foreground')}>{textoPlanes(k)}</div>
+                    </div>
+                ),
+            },
+        ] as ColumnaTabla<KpiFila>[] : []),
         {
             id: 'responsable', encabezado: 'Responsable',
-            valor: k => k.responsableCarga?.nombreCompleto ?? null,
-            celda: k => k.responsableCarga ? <span className="block max-w-[9rem] truncate" title={k.responsableCarga.nombreCompleto}>{k.responsableCarga.nombreCompleto}</span> : null,
+            ...(soloSgi && { ayuda: 'Quién responde por el objetivo. La columna oculta "Responsable de carga" muestra quién registra los valores.' }),
+            valor: k => responsableDe(k)?.nombreCompleto ?? null,
+            celda: k => {
+                const p = responsableDe(k);
+                return p ? <span className="block max-w-[9rem] truncate" title={p.nombreCompleto}>{p.nombreCompleto}</span> : soloSgi ? <span className="text-xs text-warning-700 dark:text-warning-300">Sin responsable</span> : null;
+            },
         },
+        ...(soloSgi ? [
+            { id: 'responsableCarga', encabezado: 'Responsable de carga', oculta: true, valor: (k: KpiFila) => k.responsableCarga?.nombreCompleto ?? null },
+            { id: 'accionesPrevistas', encabezado: 'Qué se va a hacer', oculta: true, valor: (k: KpiFila) => k.accionesPrevistas },
+            { id: 'recursos', encabezado: 'Recursos', oculta: true, valor: (k: KpiFila) => k.recursos },
+        ] as ColumnaTabla<KpiFila>[] : []),
         {
             id: 'tipo', encabezado: 'Tipo', oculta: true,
             valor: k => (k.automatico ? `Automático${k.dataset ? ` (${k.dataset.codigoDataset})` : ''}` : 'Manual'),
@@ -394,7 +505,7 @@ export default function KpiTab({
             },
         },
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    ], [accionesFila, puedeGestionar, actualizando, soloSgi]);
+    ]), [accionesFila, puedeGestionar, actualizando, soloSgi]);
 
     const agrupacion = useMemo(() => {
         if (vista.agrupar === 'ninguno') return null;
@@ -440,6 +551,21 @@ export default function KpiTab({
                                     {resumen.fallas} {resumen.fallas === 1 ? 'automático no se pudo actualizar' : 'automáticos no se pudieron actualizar'}
                                 </button></>
                             )}
+                            {soloSgi && resumen.vencidos > 0 && (
+                                <> · <button type="button" className="btn-icon-inline text-danger-700 dark:text-danger-400 hover:underline" onClick={() => filtros.setValor('vigencia', ['vencido'])}>
+                                    {resumen.vencidos} {resumen.vencidos === 1 ? 'venció' : 'vencieron'}
+                                </button></>
+                            )}
+                            {soloSgi && resumen.porVencer > 0 && (
+                                <> · <button type="button" className="btn-icon-inline text-warning-700 dark:text-warning-300 hover:underline" onClick={() => filtros.setValor('vigencia', ['por_vencer'])}>
+                                    {resumen.porVencer} {resumen.porVencer === 1 ? 'vence' : 'vencen'} en 30 días
+                                </button></>
+                            )}
+                            {soloSgi && resumen.incompletos > 0 && (
+                                <> · <button type="button" className="btn-icon-inline text-warning-700 dark:text-warning-300 hover:underline" onClick={() => filtros.setValor(FICHA, ['si'])}>
+                                    {resumen.incompletos} con la planificación incompleta
+                                </button></>
+                            )}
                             {resumen.noCumplen > 0 && (
                                 <> · <button type="button" className="btn-icon-inline text-danger-700 dark:text-danger-400 hover:underline" onClick={() => filtros.setValor('cumplimiento', ['No Cumple'])}>
                                     {resumen.noCumplen} no {resumen.noCumplen === 1 ? 'cumple' : 'cumplen'}
@@ -448,6 +574,12 @@ export default function KpiTab({
                         </>
                     )}
                 </p>
+                {soloSgi && filtrados.length > 0 && (
+                    <Button variant="secondary" size="sm" icon={<Download />} onClick={() => exportarMatriz(filtrados)}
+                        title="CSV con lo que pide ISO 9001 6.2 de cada objetivo (los que muestran los filtros)">
+                        Exportar matriz
+                    </Button>
+                )}
                 {puedeGestionar && (
                     <>
                         <Button variant="secondary" size="sm" icon={<FolderTree />} onClick={() => setVerCategorias(true)}>Categorías</Button>
@@ -515,7 +647,7 @@ export default function KpiTab({
                         action={puedeGestionar ? <Button icon={<Plus />} onClick={() => setFormulario({ kpi: null })}>{nombreNuevo}</Button> : undefined}
                     />
                 ) : (
-                    <EmptyState title="Ningún indicador coincide con los filtros" action={<Button variant="secondary" onClick={filtros.limpiar}>Limpiar filtros</Button>} />
+                    <EmptyState title={soloSgi ? 'Ningún objetivo de calidad coincide con los filtros' : 'Ningún indicador coincide con los filtros'} action={<Button variant="secondary" onClick={filtros.limpiar}>Limpiar filtros</Button>} />
                 )}
             />
 
@@ -530,7 +662,8 @@ export default function KpiTab({
                 onCerrar={() => setFormulario(null)}
                 onGuardado={k => {
                     setFormulario(null);
-                    showToast(formulario?.kpi ? `Indicador ${k.codigoKpi} guardado` : `Indicador ${k.codigoKpi} creado`);
+                    const que = k.esSgi ? 'Objetivo de calidad' : 'Indicador';
+                    showToast(formulario?.kpi ? `${que} ${k.codigoKpi} guardado` : `${que} ${k.codigoKpi} creado`);
                     ponerFila(k);
                 }}
                 onGestionarCategorias={() => setVerCategorias(true)}

@@ -18,6 +18,8 @@ import {
     type TipoValor,
 } from '@/lib/okr/indicadores';
 import { FRECUENCIAS, type Frecuencia } from '@/lib/okr/periodos';
+import { hoyEn, vigenciaPredeterminada } from '@/lib/okr/calidad';
+import { ZONA_HORARIA_PREDETERMINADA } from '@/lib/datos/zonaHoraria';
 import type { AreaFila, CategoriaFila, KpiFila, OkrFila } from '@/lib/okr/tipos';
 import SelectorFuenteDatos, { type ValorFuente } from './SelectorFuenteDatos';
 
@@ -46,13 +48,23 @@ interface Datos {
     formulaCalculo: string;
     fuenteDatos: string;
     estado: 'Activo' | 'Inactivo';
+    // Objetivo de calidad (ISO 9001 §6.2.2)
+    responsableId: string;
+    vigenciaDesde: string;
+    vigenciaHasta: string;
+    accionesPrevistas: string;
+    recursos: string;
 }
+
+/** Un objetivo de calidad nuevo rige, si no se dice otra cosa, el año en curso. */
+const vigenciaNueva = () => vigenciaPredeterminada(hoyEn(ZONA_HORARIA_PREDETERMINADA));
 
 const vacio = (esSgi: boolean, okrId = ''): Datos => ({
     nombre: '', descripcion: '', okrId, areaId: '', sectorId: '', categoriaId: '', responsableCargaId: '', esSgi,
     sentido: 'mayor', tipoValor: 'numero', unidadMedida: '', valorObjetivo: '', valorMinimoAceptable: '', valorMaximoEsperado: '',
     frecuenciaMedicion: 'Mensual', tipoRegistro: 'Manual', datasetId: '', campoValor: '', agregacion: 'PRIMERO', periodoCalculo: 'anterior', permiteCargaManual: false,
     formulaCalculo: '', fuenteDatos: '', estado: 'Activo',
+    responsableId: '', vigenciaDesde: esSgi ? vigenciaNueva().desde : '', vigenciaHasta: esSgi ? vigenciaNueva().hasta : '', accionesPrevistas: '', recursos: '',
 });
 
 const numeroATexto = (v: number | null | undefined) => (v === null || v === undefined ? '' : String(v).replace('.', ','));
@@ -66,7 +78,10 @@ function Seccion({ titulo, children }: { titulo: string; children: React.ReactNo
     );
 }
 
-/** Alta y edición de un indicador: identificación, organización, meta según el sentido y cómo se carga. */
+/**
+ * Alta y edición de un indicador: identificación, organización, meta según el sentido y cómo se mide. Un objetivo
+ * de calidad (SGI) suma lo que pide ISO 9001 §6.2.2: responsable, vigencia, qué se va a hacer y con qué recursos.
+ */
 export default function KpiFormulario({
     abierto,
     kpi,
@@ -125,6 +140,11 @@ export default function KpiFormulario({
             formulaCalculo: kpi.formulaCalculo ?? '',
             fuenteDatos: kpi.fuenteDatos ?? '',
             estado: kpi.estado === 'Inactivo' ? 'Inactivo' : 'Activo',
+            responsableId: kpi.responsable?.id ?? '',
+            vigenciaDesde: kpi.vigencia.desde ?? '',
+            vigenciaHasta: kpi.vigencia.hasta ?? '',
+            accionesPrevistas: kpi.accionesPrevistas ?? '',
+            recursos: kpi.recursos ?? '',
         } : vacio(!!esSgiPorDefecto, okrInicial ?? ''));
         // Objetivos para elegir (se piden al abrir: no hacen falta para la tabla). Los datasets los pide el selector de origen.
         fetch('/api/okr-kpi/okr').then(r => (r.ok ? r.json() : [])).then(lista => Array.isArray(lista) && setOkrs(lista)).catch(() => undefined);
@@ -142,6 +162,8 @@ export default function KpiFormulario({
             ...prev,
             [campo]: valor,
             ...(campo === 'areaId' && valor !== prev.areaId ? { sectorId: '' } : {}),
+            // Al marcarlo como objetivo de calidad se propone el año en curso como vigencia.
+            ...(campo === 'esSgi' && valor === true && !prev.vigenciaDesde && !prev.vigenciaHasta ? { vigenciaDesde: vigenciaNueva().desde, vigenciaHasta: vigenciaNueva().hasta } : {}),
         }));
         setErrores(prev => ({ ...prev, [campo]: '' }));
     };
@@ -181,6 +203,14 @@ export default function KpiFormulario({
         formulaCalculo: d.formulaCalculo,
         fuenteDatos: d.fuenteDatos,
         ...(kpi ? { estado: d.estado } : {}),
+        // Solo para un objetivo de calidad. Si se desmarca, lo guardado se conserva (por si se vuelve a marcar).
+        ...(d.esSgi ? {
+            responsableId: d.responsableId || null,
+            vigenciaDesde: d.vigenciaDesde || null,
+            vigenciaHasta: d.vigenciaHasta || null,
+            accionesPrevistas: d.accionesPrevistas,
+            recursos: d.recursos,
+        } : {}),
     });
 
     // Vista previa del objetivo con lo cargado ("≥ 80 %", "entre 2 y 8 °C").
@@ -242,17 +272,17 @@ export default function KpiFormulario({
             onClose={onCerrar}
             dismissible={!guardando}
             size="xl"
-            title={kpi ? `Editar ${kpi.codigoKpi}` : 'Nuevo indicador'}
-            description={kpi ? kpi.nombre : 'Qué se mide, contra qué meta y quién lo carga.'}
+            title={kpi ? `Editar ${kpi.codigoKpi}` : d.esSgi ? 'Nuevo objetivo de calidad' : 'Nuevo indicador'}
+            description={kpi ? kpi.nombre : d.esSgi ? 'Qué se quiere lograr, cómo se mide, quién responde y cómo se planifica (ISO 9001, 6.2).' : 'Qué se mide, contra qué meta y quién lo carga.'}
             footer={
                 <>
                     <Button variant="ghost" onClick={onCerrar} disabled={guardando}>Cancelar</Button>
-                    <Button type="submit" form="formulario-kpi" isLoading={guardando}>{kpi ? 'Guardar cambios' : 'Crear indicador'}</Button>
+                    <Button type="submit" form="formulario-kpi" isLoading={guardando}>{kpi ? 'Guardar cambios' : d.esSgi ? 'Crear objetivo de calidad' : 'Crear indicador'}</Button>
                 </>
             }
         >
             <form id="formulario-kpi" onSubmit={guardar} noValidate className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-3">
-                <Seccion titulo="Indicador">
+                <Seccion titulo={d.esSgi ? 'Objetivo de calidad' : 'Indicador'}>
                     <div className="sm:col-span-2">
                         <Input
                             label="Nombre"
@@ -260,19 +290,23 @@ export default function KpiFormulario({
                             value={d.nombre}
                             onChange={e => poner('nombre', e.target.value)}
                             error={errores.nombre}
-                            placeholder="Ej.: Reclamos de clientes por mes"
+                            placeholder={d.esSgi ? 'Ej.: Reducir los reclamos por entregas fuera de término' : 'Ej.: Reclamos de clientes por mes'}
                             maxLength={200}
                             data-autofocus
                         />
                     </div>
                     <div className="sm:col-span-2">
                         <Textarea label="Descripción" rows={2} value={d.descripcion} onChange={e => poner('descripcion', e.target.value)} error={errores.descripcion}
-                            hint="Qué mide y cómo se obtiene el dato." />
+                            hint={d.esSgi ? 'Qué se quiere lograr y por qué (coherente con la política de calidad).' : 'Qué mide y cómo se obtiene el dato.'} />
+                    </div>
+                    <div className="sm:col-span-2">
+                        <Switch checked={d.esSgi} onChange={v => poner('esSgi', v)} label="Objetivo de calidad (SGI)"
+                            hint="Se lista en Objetivos de calidad y pide lo que planifica ISO 9001 (6.2.2): responsable, vigencia, acciones y recursos." />
                     </div>
                 </Seccion>
 
                 <Seccion titulo="Organización">
-                    <Select label="Objetivo" value={d.okrId} onChange={e => poner('okrId', e.target.value)} error={errores.okrId}
+                    <Select label={d.esSgi ? 'Objetivo estratégico' : 'Objetivo'} value={d.okrId} onChange={e => poner('okrId', e.target.value)} error={errores.okrId}
                         hint="Opcional: el avance del objetivo se calcula con sus indicadores.">
                         <option value="">Sin objetivo (indicador del área)</option>
                         {okrsElegibles.map(o => <option key={o.id} value={o.id}>{o.codigoOkr} · {o.nombre}{o.estado !== 'Activo' ? ` (${o.estado.toLowerCase()})` : ''}</option>)}
@@ -298,16 +332,18 @@ export default function KpiFormulario({
                         <option value="">Toda el área</option>
                         {sectoresElegibles.map(s => <option key={s.id} value={s.id}>{s.nombre}{s.activa ? '' : ' (desactivado)'}</option>)}
                     </Select>
-                    <PersonaSelect
-                        label="Responsable de carga"
-                        personas={personas}
-                        value={d.responsableCargaId}
-                        onChange={(id: string) => poner('responsableCargaId', id)}
-                        placeholder="Sin asignar"
-                    />
-                    <div className="self-end pb-1.5">
-                        <Switch checked={d.esSgi} onChange={v => poner('esSgi', v)} label="Objetivo de calidad (SGI)" hint="Se lista también en Objetivos de calidad (ISO 9001, 6.2)." />
-                    </div>
+                    {d.esSgi && (
+                        <PersonaSelect
+                            label="Responsable del objetivo"
+                            required
+                            personas={personas}
+                            value={d.responsableId}
+                            onChange={(id: string) => poner('responsableId', id)}
+                            placeholder="Elegí quién responde"
+                            error={errores.responsableId}
+                            hint="Quién responde por el resultado. Puede no ser quien carga los valores."
+                        />
+                    )}
                 </Seccion>
 
                 <Seccion titulo="Meta">
@@ -359,9 +395,16 @@ export default function KpiFormulario({
                     <p className="sm:col-span-2 text-sm text-muted-foreground" aria-live="polite">
                         {previa ? <>Cumple con <span className="font-medium text-foreground tabular-nums">{previa}</span>.</> : 'Completá la meta para ver cómo se evalúa.'}
                     </p>
+                    {d.esSgi && (
+                        <>
+                            <Input label="Vigencia desde" type="date" required value={d.vigenciaDesde} onChange={e => poner('vigenciaDesde', e.target.value)} error={errores.vigenciaDesde} />
+                            <Input label="Vigencia hasta" type="date" required value={d.vigenciaHasta} min={d.vigenciaDesde || undefined} onChange={e => poner('vigenciaHasta', e.target.value)} error={errores.vigenciaHasta}
+                                hint="Cuándo se evalúa si se logró. Avisa 30 días antes." />
+                        </>
+                    )}
                 </Seccion>
 
-                <Seccion titulo="Carga">
+                <Seccion titulo="Medición">
                     <Select label="Frecuencia" required value={d.frecuenciaMedicion} onChange={e => poner('frecuenciaMedicion', e.target.value as Frecuencia)} error={errores.frecuenciaMedicion}
                         hint="Cada cuánto se registra un valor (un período)." >
                         {FRECUENCIAS.map(f => <option key={f} value={f}>{f}</option>)}
@@ -377,6 +420,14 @@ export default function KpiFormulario({
                             ))}
                         </div>
                     </div>
+                    <PersonaSelect
+                        label="Responsable de carga"
+                        personas={personas}
+                        value={d.responsableCargaId}
+                        onChange={(id: string) => poner('responsableCargaId', id)}
+                        placeholder="Sin asignar"
+                        hint={d.tipoRegistro === 'Dataset' ? 'Recibe el aviso si el valor no se puede actualizar.' : 'Registra los valores y recibe el aviso cuando falta uno.'}
+                    />
                     {d.tipoRegistro === 'Dataset' && (
                         <>
                             <SelectorFuenteDatos
@@ -396,6 +447,26 @@ export default function KpiFormulario({
                         </>
                     )}
                 </Seccion>
+
+                {d.esSgi && (
+                    <Seccion titulo="Planificación (ISO 9001, 6.2.2)">
+                        <div className="sm:col-span-2">
+                            <Textarea label="Qué se va a hacer" rows={3} value={d.accionesPrevistas} onChange={e => poner('accionesPrevistas', e.target.value)} error={errores.accionesPrevistas}
+                                placeholder="Ej.: Revisar con Logística el armado de la hoja de ruta; capacitar a los choferes en el registro de entregas."
+                                hint="Las acciones previstas para lograr el objetivo. Los desvíos se tratan con planes de acción." maxLength={5000} />
+                        </div>
+                        <div className="sm:col-span-2">
+                            <Textarea label="Recursos" rows={2} value={d.recursos} onChange={e => poner('recursos', e.target.value)} error={errores.recursos}
+                                placeholder="Ej.: 4 horas mensuales del supervisor de Logística; tablero de seguimiento."
+                                hint="Personas, tiempo, presupuesto o herramientas." maxLength={2000} />
+                        </div>
+                        {kpi && (
+                            <p className="sm:col-span-2 text-sm text-muted-foreground">
+                                {kpi.planesAbiertos === 0 ? 'Sin planes de acción abiertos.' : `${kpi.planesAbiertos} ${kpi.planesAbiertos === 1 ? 'plan de acción abierto' : 'planes de acción abiertos'}${kpi.planesVencidos > 0 ? ` (${kpi.planesVencidos} vencido${kpi.planesVencidos === 1 ? '' : 's'})` : ''}.`}
+                            </p>
+                        )}
+                    </Seccion>
+                )}
 
                 <Seccion titulo="Referencia">
                     <Input label="Fórmula" value={d.formulaCalculo} onChange={e => poner('formulaCalculo', e.target.value)} error={errores.formulaCalculo}

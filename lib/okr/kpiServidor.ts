@@ -24,6 +24,7 @@ import { ErrorBaja } from './errores';
 import { MINIMO_OBSERVACION } from './planilla';
 import type { KpiFila, RegistroFila } from './tipos';
 import { actualizacionDelDataset, datasetUsaPeriodo, periodoACalcular, periodoCalculoValido } from './automaticos';
+import { estadoVigencia, faltantesIso, hoyEn } from './calidad';
 
 export const ZONA_KPI = ZONA_HORARIA_PREDETERMINADA;
 
@@ -63,6 +64,11 @@ export const SELECCION_KPI = {
     ultimaEjecucionId: true,
     formulaCalculo: true,
     fuenteDatos: true,
+    responsableId: true,
+    vigenciaDesde: true,
+    vigenciaHasta: true,
+    accionesPrevistas: true,
+    recursos: true,
     fechaCreacion: true,
     eliminadoEn: true,
     okr: { select: { id: true, codigoOkr: true, nombre: true, estado: true, fechaInicio: true } },
@@ -70,6 +76,7 @@ export const SELECCION_KPI = {
     sector: referencia,
     categoria: referencia,
     responsableCarga: persona,
+    responsable: persona,
     dataset: { select: { id: true, codigoDataset: true, nombre: true } },
     planesAccion: { where: planAbierto, select: { fechaVencimiento: true } },
     _count: { select: { historico: true } },
@@ -84,6 +91,7 @@ export const CAMPOS_AUDITORIA_KPI = {
     valorMinimoAceptable: true, valorMaximoEsperado: true, frecuenciaMedicion: true, tipoRegistro: true,
     permiteCargaManual: true, datasetId: true, campoValor: true, funcionAgregacion: true, periodoCalculo: true, formulaCalculo: true,
     fuenteDatos: true, estado: true, esSgi: true, ultimoValor: true, estadoCumplimiento: true,
+    responsableId: true, vigenciaDesde: true, vigenciaHasta: true, accionesPrevistas: true, recursos: true,
 } satisfies Prisma.KpiSelect;
 
 interface RegistroVigente {
@@ -121,6 +129,7 @@ async function registrosVigentes(kpiIds: string[], porKpi = 14, db: Db = prisma)
 }
 
 const iso = (d: Date | null) => (d ? d.toISOString() : null);
+const dia = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : null);
 const masTarde = (a: Date | null, b: Date | null) => (!a ? b : !b ? a : a > b ? a : b);
 
 /** Del dataset de un automático: su programación (el indicador se actualiza después de cada ejecución) y su consulta. */
@@ -151,6 +160,7 @@ export async function filasDeKpis(kpis: KpiSeleccionado[], opciones: { hoy?: Dat
     ]);
     // Programación y variables de período de cada dataset (una vez por dataset, no por indicador).
     const infoDataset = new Map(datasets.map(d => [d.id, { ...actualizacionDelDataset(d), usaPeriodo: datasetUsaPeriodo(d) }]));
+    const hoyLocal = hoyEn(ZONA_KPI, hoy);
     return kpis.map(k => {
         const f = frecuenciaEfectiva(k.frecuenciaMedicion);
         // Del más reciente al más viejo, sin repetir período (un registro viejo sin período lo toma de su fecha).
@@ -190,6 +200,11 @@ export async function filasDeKpis(kpis: KpiSeleccionado[], opciones: { hoy?: Dat
             sector: k.sector,
             categoria: k.categoria,
             responsableCarga: k.responsableCarga,
+            responsable: k.responsable,
+            vigencia: estadoVigencia(dia(k.vigenciaDesde), dia(k.vigenciaHasta), hoyLocal),
+            accionesPrevistas: k.accionesPrevistas,
+            recursos: k.recursos,
+            faltantesIso: faltantesIso({ esSgi: k.esSgi, accionesPrevistas: k.accionesPrevistas, recursos: k.recursos, responsableId: k.responsableId, vigenciaHasta: dia(k.vigenciaHasta) }),
             sentido: sentidoValido(k.sentido),
             tipoValor: tipoValorValido(k.tipoValor),
             unidadMedida: k.unidadMedida,

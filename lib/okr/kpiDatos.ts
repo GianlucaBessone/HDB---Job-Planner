@@ -55,7 +55,11 @@ export async function datosDeKpi(d: DatosKpi, actual: Actual): Promise<{ error: 
     }
     if (d.responsableCargaId) {
         const op = await prisma.operator.findUnique({ where: { id: d.responsableCargaId }, select: { id: true } });
-        if (!op) return rechazar('El responsable elegido no existe');
+        if (!op) return rechazar('El responsable de carga elegido no existe');
+    }
+    if (d.responsableId && d.responsableId !== d.responsableCargaId) {
+        const op = await prisma.operator.findUnique({ where: { id: d.responsableId }, select: { id: true } });
+        if (!op) return rechazar('El responsable del objetivo elegido no existe');
     }
 
     const automatico = d.tipoRegistro === 'Dataset';
@@ -113,9 +117,18 @@ export async function datosDeKpi(d: DatosKpi, actual: Actual): Promise<{ error: 
             fuenteDatos: d.fuenteDatos ?? null,
             ...(d.estado !== undefined && { estado: d.estado }),
             ...(d.esSgi !== undefined && { esSgi: d.esSgi }),
+            responsableId: d.responsableId ?? null,
+            vigenciaDesde: fechaDia(d.vigenciaDesde),
+            vigenciaHasta: fechaDia(d.vigenciaHasta),
+            accionesPrevistas: d.accionesPrevistas ?? null,
+            recursos: d.recursos ?? null,
         },
     };
 }
+
+/** AAAA-MM-DD → la fecha de una columna `date` (medianoche UTC, que Prisma guarda como ese día). */
+const fechaDia = (v: string | null | undefined) => (v ? new Date(`${v}T00:00:00Z`) : null);
+const diaDe = (v: Date | string | null | undefined) => (v ? new Date(v).toISOString().slice(0, 10) : null);
 
 /** Un indicador guardado como entrada de `kpiEsquema` (para combinarlo con los cambios de una edición). */
 export function entradaDeKpi(k: Record<string, any>) {
@@ -144,5 +157,10 @@ export function entradaDeKpi(k: Record<string, any>) {
         fuenteDatos: k.fuenteDatos,
         estado: k.estado === 'Inactivo' ? 'Inactivo' : 'Activo',
         esSgi: k.esSgi,
+        responsableId: k.responsableId,
+        vigenciaDesde: diaDe(k.vigenciaDesde),
+        vigenciaHasta: diaDe(k.vigenciaHasta),
+        accionesPrevistas: k.accionesPrevistas,
+        recursos: k.recursos,
     };
 }

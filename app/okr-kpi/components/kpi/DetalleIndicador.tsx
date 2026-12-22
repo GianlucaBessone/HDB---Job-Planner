@@ -14,6 +14,7 @@ import { ETIQUETA_SENTIDO, ETIQUETA_TIPO_VALOR, calcularCumplimiento, formatearV
 import { etiquetaCorta, periodoDeClave, periodosParaRegistrar } from '@/lib/okr/periodos';
 import type { DetalleKpi, KpiFila, RegistroFila } from '@/lib/okr/tipos';
 import { fechaCorta, fechaHora } from '../okr/formato';
+import { textoFaltantes, textoVigencia } from '@/lib/okr/calidad';
 
 // ECharts se carga recién al abrir un detalle.
 const PanelGrafico = dynamic(() => import('@/components/ui/PanelGrafico').then(m => m.PanelGrafico), {
@@ -225,13 +226,15 @@ export default function DetalleIndicador({
 
                         <PanelGrafico
                             titulo="Evolución"
-                            subtitulo={`Últimos ${vigentes.length} ${vigentes.length === 1 ? 'período registrado' : 'períodos registrados'}`}
+                            subtitulo={vigentes.length === 0 ? 'Sin períodos registrados' : `${vigentes.length === 1 ? 'Último período registrado' : `Últimos ${vigentes.length} períodos registrados`}`}
                             ayuda="Valor vigente de cada período. El color de cada punto es su cumplimiento; las líneas, el objetivo y el umbral de riesgo (o el rango aceptable)."
                             alto="M"
                             opcion={opcion}
                             vacio={vigentes.length === 0}
                             mensajeVacio="Todavía no hay registros."
                         />
+
+                        {k.esSgi && <PlanificacionIso k={k} puedeGestionar={puedeGestionar} onEditar={() => onEditar(k)} />}
 
                         <section aria-labelledby="ficha-kpi">
                             <h3 id="ficha-kpi" className="mb-2 text-sm font-semibold text-foreground">Ficha</h3>
@@ -241,7 +244,6 @@ export default function DetalleIndicador({
                                 <Dato termino="Frecuencia">{k.frecuencia}</Dato>
                                 <Dato termino="Tipo de valor">{ETIQUETA_TIPO_VALOR[k.tipoValor]}{k.unidadMedida && k.tipoValor !== 'porcentaje' ? ` (${k.unidadMedida})` : ''}</Dato>
                                 <Dato termino="Origen">{k.automatico ? 'Automático, desde un dataset' : 'Carga manual'}</Dato>
-                                {k.esSgi && <Dato termino="SGI">Objetivo de calidad</Dato>}
                                 {k.formulaCalculo && <Dato termino="Fórmula">{k.formulaCalculo}</Dato>}
                                 {k.fuenteDatos && <Dato termino="Fuente del dato">{k.fuenteDatos}</Dato>}
                                 {k.descripcion && <div className="sm:col-span-2"><Dato termino="Descripción">{k.descripcion}</Dato></div>}
@@ -394,6 +396,48 @@ function ActualizacionAutomatica({ k, puedeGestionar, actualizando, onRecalcular
                     </p>
                 )
             )}
+        </section>
+    );
+}
+
+/** Objetivo de calidad: lo que planifica ISO 9001 §6.2.2 (qué, con qué, quién, cuándo y cómo se evalúa). */
+function PlanificacionIso({ k, puedeGestionar, onEditar }: { k: KpiFila; puedeGestionar: boolean; onEditar: () => void }) {
+    const v = k.vigencia;
+    const tonoVigencia = v.estado === 'vencido' ? 'danger' : v.estado === 'por_vencer' ? 'warning' : v.estado === 'por_empezar' ? 'info' : 'neutral';
+    return (
+        <section aria-labelledby="iso-kpi" className="rounded-lg border border-border bg-card px-4 py-3">
+            <div className="mb-2 flex flex-wrap items-center gap-2">
+                <h3 id="iso-kpi" className="mr-auto text-sm font-semibold text-foreground">Objetivo de calidad <span className="font-normal text-muted-foreground">· ISO 9001, 6.2.2</span></h3>
+                {v.hasta && k.estado === 'Activo' && <Badge tone={tonoVigencia}>{textoVigencia(v)}</Badge>}
+            </div>
+            {k.faltantesIso.length > 0 && (
+                <div className="mb-3 flex flex-wrap items-center gap-2 rounded-md border border-warning-200 bg-warning-50 px-3 py-2 text-sm text-warning-800 dark:border-warning-900 dark:bg-warning-950/40 dark:text-warning-200">
+                    <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    <span className="mr-auto">Planificación incompleta. {textoFaltantes(k.faltantesIso)}</span>
+                    {puedeGestionar && <Button size="sm" variant="secondary" icon={<Pencil />} onClick={onEditar}>Completar</Button>}
+                </div>
+            )}
+            <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2 text-sm">
+                <Dato termino="Responsable">{k.responsable?.nombreCompleto ?? <span className="text-muted-foreground">Sin asignar</span>}</Dato>
+                <Dato termino="Vigencia">
+                    {v.desde || v.hasta ? <span className="tabular-nums">{v.desde ? fechaCorta(v.desde) : '…'} al {v.hasta ? fechaCorta(v.hasta) : 'sin fin'}</span> : <span className="text-muted-foreground">Sin plazo</span>}
+                </Dato>
+                <Dato termino="Cómo se evalúa">{`${ETIQUETA_SENTIDO[k.sentido]}: ${textoObjetivo(k, k)}, ${k.frecuencia.toLowerCase()}`}{k.automatico ? ', desde un dataset' : ''}</Dato>
+                <Dato termino="Planes de acción">
+                    {k.planesAbiertos === 0 ? 'Sin planes abiertos' : (
+                        <>
+                            {k.planesAbiertos} abierto{k.planesAbiertos === 1 ? '' : 's'}
+                            {k.planesVencidos > 0 && <span className="font-medium text-danger-700 dark:text-danger-400"> · {k.planesVencidos} vencido{k.planesVencidos === 1 ? '' : 's'}</span>}
+                        </>
+                    )}
+                </Dato>
+                <div className="sm:col-span-2">
+                    <Dato termino="Qué se va a hacer">{k.accionesPrevistas ? <span className="whitespace-pre-line">{k.accionesPrevistas}</span> : <span className="text-muted-foreground">Sin cargar</span>}</Dato>
+                </div>
+                <div className="sm:col-span-2">
+                    <Dato termino="Recursos">{k.recursos ? <span className="whitespace-pre-line">{k.recursos}</span> : <span className="text-muted-foreground">Sin cargar</span>}</Dato>
+                </div>
+            </dl>
         </section>
     );
 }

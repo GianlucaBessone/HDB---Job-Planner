@@ -106,6 +106,12 @@ const camposKpi = {
     fuenteDatos: textoOpcional(500, 'La fuente admite hasta 500 caracteres'),
     estado: z.enum(['Activo', 'Inactivo'], { error: 'Estado no válido' }).optional(),
     esSgi: z.boolean().optional(),
+    // ISO 9001 §6.2.2 (objetivos de calidad): quién responde, cuándo rige, qué se hará y con qué recursos.
+    responsableId: idOpcional,
+    vigenciaDesde: fecha,
+    vigenciaHasta: fecha,
+    accionesPrevistas: textoOpcional(5000, 'Las acciones previstas admiten hasta 5.000 caracteres'),
+    recursos: textoOpcional(2000, 'Los recursos admiten hasta 2.000 caracteres'),
 };
 
 type EntradaKpi = { [K in keyof typeof camposKpi]?: z.output<(typeof camposKpi)[K]> };
@@ -135,13 +141,32 @@ function revisarKpi(d: EntradaKpi, ctx: z.RefinementCtx) {
         else if (d.sentido === 'menor' && max != null && max < o) problema('El umbral de riesgo no puede ser menor que el objetivo', 'valorMaximoEsperado');
     }
     if (d.sectorId && !d.areaId) problema('Para elegir un sector, elegí primero el área', 'sectorId');
+    if (d.vigenciaDesde && d.vigenciaHasta && d.vigenciaHasta < d.vigenciaDesde) problema('El fin de la vigencia no puede ser anterior al inicio', 'vigenciaHasta');
     if (d.tipoRegistro === 'Dataset') {
         if (!d.datasetId) problema('Elegí el dataset del que sale el valor', 'datasetId');
         if (!d.campoValor && d.funcionAgregacion !== 'COUNT') problema('Elegí el campo del dataset', 'campoValor');
     }
 }
 
-export const kpiEsquema = z.object(camposKpi).superRefine(revisarKpi);
+/** Un objetivo de calidad necesita responsable y vigencia (ISO 9001 §6.2.2: quién es responsable y cuándo se finaliza). */
+function revisarSgi(d: EntradaKpi, ctx: z.RefinementCtx) {
+    if (!d.esSgi) return;
+    const problema = (message: string, campo: string) => ctx.addIssue({ code: 'custom', message, path: [campo] });
+    if (!d.responsableId) problema('Elegí quién responde por el objetivo de calidad', 'responsableId');
+    if (!d.vigenciaDesde) problema('Indicá desde cuándo rige', 'vigenciaDesde');
+    if (!d.vigenciaHasta) problema('Indicá hasta cuándo rige (cuándo se evalúa si se cumplió)', 'vigenciaHasta');
+}
+
+export const kpiEsquema = z.object(camposKpi).superRefine((d, ctx) => {
+    revisarKpi(d, ctx);
+    revisarSgi(d, ctx);
+});
+
+/** Sin los requisitos de un objetivo de calidad: para cambios que no los tocan (activar o desactivar desde la grilla). */
+const kpiBaseEsquema = z.object(camposKpi).superRefine(revisarKpi);
+
+/** Los cambios que obligan a revisar los requisitos de un objetivo de calidad. */
+const CAMPOS_SGI = ['esSgi', 'responsableId', 'vigenciaDesde', 'vigenciaHasta'] as const;
 
 /** Edición: lo que llega se combina con lo guardado y se valida completo (`kpiEsquema`). */
 export const kpiEdicionEsquema = z.object(camposKpi).partial();
@@ -150,7 +175,8 @@ export type DatosKpi = z.infer<typeof kpiEsquema>;
 
 /** Las reglas de `kpiEsquema` sobre un indicador guardado más los cambios (para la edición). */
 export function validarKpiCombinado(guardado: Record<string, unknown>, cambios: Record<string, unknown>) {
-    return kpiEsquema.safeParse({ ...guardado, ...cambios });
+    const tocaSgi = CAMPOS_SGI.some(c => cambios[c] !== undefined);
+    return (tocaSgi ? kpiEsquema : kpiBaseEsquema).safeParse({ ...guardado, ...cambios });
 }
 
 export const clavePeriodo = z.string({ error: 'Elegí el período' }).trim().regex(/^\d{4}(-(\d{2}(-\d{2})?|W\d{2}|T[1-4]|S[12]))?$/, 'El período no es válido');
