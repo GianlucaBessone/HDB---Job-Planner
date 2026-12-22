@@ -2,7 +2,8 @@
 
 Base: el diagnóstico de [01-AUDITORIA.md](01-AUDITORIA.md). Los códigos entre corchetes (S1, D3, F8…) remiten a sus
 hallazgos. Lo ya implementado se indica al final de cada sección ("Implementado (fase N)"), con lo que cambió
-respecto del boceto. Hechas: fases 0 a 11.
+respecto del boceto. Hechas: fases 0 a 12 (las dos migraciones destructivas de la fase 12 se aplican en producción
+después de publicar el código; ver §12).
 
 ---
 
@@ -878,10 +879,39 @@ empezar, vigente, por vencer a 30 días o menos, vencido) y lo que le falta a la
 | ¿Valor propio? | No: no se asocia a OKR ni KPI, no tiene filtros, no se puede poner en ningún tablero salvo esos tres códigos, y ejecuta el dataset en cada vista |
 | ¿Se integra en otra sección? | Lo útil (ver un dataset como gráfico) pasa a la vista previa del dataset: pestaña "Gráfico" en el resultado de "Probar", sin guardar nada |
 
-Pasos (el 1 se hizo en la fase 11; el 2 y el 3 quedan para la fase 12): (1) el tablero dibuja esos tres gráficos con `useDashboardAggregation`, que ya calcula TPI por proyecto,
+Pasos (el 1 se hizo en la fase 11; el 2 y el 3, en la fase 12): (1) el tablero dibuja esos tres gráficos con `useDashboardAggregation`, que ya calcula TPI por proyecto,
 clasificación y balance de horas, y que además respeta los filtros; (2) se quitan pestaña, API, `DynamicChart` y el
 prefijo `GRF`, y se actualizan permisos y documentación; (3) migración destructiva de `GraficoConfig` en dos partes,
 como P30/P31: primero el código, después la base, verificando antes cuántos registros hay.
+
+**Implementado (fase 12).**
+
+- **Se quitó Gráficos:** la pestaña, `/api/okr-kpi/graficos` y `[id]`, `DynamicChart`, el prefijo `GRF`,
+  `scripts/seedDynamicDashboard.ts` (creaba `GRF-DASH-*` y `DS-DASH-*`), el modelo `GraficoConfig` y
+  `Dataset.graficosAsociados`. `?tab=graficos` (enlaces o vistas guardadas) abre el Resumen. "Ejecutar" en Datasets ya
+  no acepta `?origen=grafico`: siempre registra una ejecución manual. El origen `grafico` queda solo para leer las
+  ejecuciones viejas. Eliminar un dataset revisa solo los indicadores que lo usan.
+- **Gráfico en la prueba del dataset:** pestaña **Gráfico** junto a Filas y Perfil. Tipo (barras, barras
+  horizontales, líneas, torta), columna de categorías y hasta 4 columnas numéricas (también las `numeric` que llegan
+  como texto); la torta agrupa desde la novena porción en "Otros". Usa solo las filas de la prueba y no guarda nada.
+  Lógica pura en `lib/datos/graficoPrueba.ts`, con pruebas. Debajo de 1.024 px el resultado de la prueba toma el
+  alto de su contenido (antes la columna lo limitaba y quedaba cortado); en escritorio sigue con alto fijo.
+- **Migración `prisma/sql/20261227_bi_quitar_graficos`** (destructiva): borra `GraficoConfig`. `up.sql` se detiene si
+  aparece un gráfico que no esté en el respaldo; `down.sql` recrea la tabla con los 4 registros que tenía producción
+  (GRF-001 y GRF-DASH-001..003). Los datasets `DS-DASH-001..003` quedan sin uso y no se borran.
+- **Programación vieja:** `programacionDeDataset` lee solo `Dataset.programacion`; se quitaron
+  `programacionDesdeLegado`, las columnas `frecuencia`, `horaEjecucion` y `cronExpresion` del esquema y de las
+  consultas, y sus pruebas se reescribieron con programaciones nuevas. Migración
+  `prisma/sql/20261227_bi_quitar_programacion_vieja` (destructiva): `up.sql` se detiene si queda un dataset programado
+  sin `programacion`; `down.sql` repone las columnas con los valores que tenían DS-001 y DS-004.
+- **Ayuda:** artículos del Centro de ayuda para Tablero general, Objetivos e indicadores, Registrar valores, Motor de
+  datasets y Diccionario de datos (`scripts/ayuda/articulosBI.ts`). `scripts/ayudaBI.ts` los crea o actualiza sin
+  tocar el resto; `seedHelpCenterAll.ts` los incluye. Cada pantalla abre el suyo desde el ícono de ayuda del
+  encabezado.
+- **Documentación:** `docs/CONTROL_ACCESOS.md` (sin `graficos`), `docs/DESIGN_SYSTEM.md` (`Actualizado`, ayuda de la
+  pantalla, tooltip que no ocupa lugar).
+- Orden en producción: publicar el código, después `bi_quitar_graficos` y `bi_quitar_programacion_vieja` (en
+  cualquier orden), y cargar la ayuda.
 
 ---
 
@@ -1062,7 +1092,7 @@ local, aplicados por una persona.
 | `bi_kpi_v2` (fase 6, aplicada) | Aditiva | Tabla `KpiCategoria`; `Kpi`: `okrId` opcional, `areaId`, `sectorId`, `categoriaId`, `sentido`, `tipoValor`, `permiteCargaManual`; `KpiHistorico`: `periodo`, `periodoInicio`, `periodoFin`, `origen`, `estado`, `reemplazadoPorId`, `ejecucionId`, índice único parcial `(kpiId, periodo) WHERE estado = 'vigente'`. Relleno de área y sector (los del objetivo), `tipoValor`, `periodo` y vigencia; recalcula el cumplimiento (D1) y el avance (D2). `relleno.sql` después del merge |
 | `bi_kpi_auto` (fase 8) | Aditiva | `Kpi`: `periodoCalculo`, `ultimaActualizacion`, `estadoActualizacion`, `errorActualizacion`, `recursos`; `Tarea.kpiRegistroId` |
 | `bi_numeradores` | Datos | Series `OKR`, `KPI`, `DS` en `Numerador` para usar `siguienteNumero` [R5] |
-| `bi_quitar_graficos` (fase 12) | Destructiva | `DROP TABLE "GraficoConfig"` después del código; `down.sql` la recrea vacía |
+| `bi_quitar_graficos` (fase 12) | Destructiva | `DROP TABLE "GraficoConfig"` después del código; `down.sql` la recrea con sus 4 registros |
 | `bi_quitar_programacion_vieja` (fase 12) | Destructiva | `frecuencia`, `horaEjecucion`, `cronExpresion` de `Dataset` |
 
 `ultimoResultado` se mantiene (es el caché que usan KPI y vista previa) pero se limita a las filas necesarias y

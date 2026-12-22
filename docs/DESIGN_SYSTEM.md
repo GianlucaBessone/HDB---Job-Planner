@@ -185,7 +185,7 @@ La acción `primary` se ubica siempre última. Un `h1` por vista: el del encabez
 
 ### 2.10 Tooltip
 
-`<Tooltip content="…">` aparece con hover y con foco (200 ms de demora). Solo información complementaria.
+`<Tooltip content="…">` aparece con hover y con foco (200 ms de demora). Solo información complementaria. Oculto no ocupa lugar (`hidden`, no `opacity-0`): un tooltip cerca del borde no ensancha la página en el celular.
 
 ### 2.11 Paginación
 
@@ -295,6 +295,18 @@ Para un estado que se aplica al guardar el formulario (Activo / Desactivado, Pro
 ### 2.20 Editor de código: CodeMirror
 
 El SQL de los datasets se edita con CodeMirror 6 (`@uiw/react-codemirror`, `app/datasets/editor/EditorSQL.tsx`): dialecto PostgreSQL, autocompletado de tablas y columnas del diccionario, marcas en línea de los errores y colores tomados de los tokens (claro y oscuro con `useModoOscuro`). Si otra pantalla necesita editar código, reusá ese componente en lugar de un `textarea` con resaltado.
+
+### 2.21 Hora de los datos: `Actualizado`
+
+En pantallas de consulta que calculan en el servidor (Tablero general, Resumen de objetivos): "Actualizado 14:32" y el botón **Actualizar**, que vuelve a pedir los datos. Va en `extra` de la barra de filtros (`FilterBar`). No hace falta en listados que se recargan solos al guardar.
+
+```tsx
+<FilterBar … extra={<Actualizado actualizado={data?.actualizado ?? null} actualizando={isValidating} onActualizar={() => mutate()} />} />
+```
+
+### 2.22 Ayuda de la pantalla
+
+`helpSlug` en `ModuleHeader` muestra el ícono de ayuda, que abre el artículo del Centro de ayuda con ese slug. El artículo tiene que existir: los de datos e indicadores están en `scripts/ayuda/articulosBI.ts` y se cargan con `scripts/ayudaBI.ts`.
 
 ---
 

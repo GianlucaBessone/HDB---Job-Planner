@@ -72,14 +72,10 @@ export function haceCuanto(fecha: string | Date | null | undefined, ahora: Date 
     return formatDateTimeInline(f);
 }
 
-/** "3 KPI · 1 gráfico", vacío si no lo usa nadie. */
-export function textoUsos(conteo: { kpisAsociados?: number; graficosAsociados?: number } | null | undefined): string {
+/** "3 KPI", vacío si no lo usa nadie. */
+export function textoUsos(conteo: { kpisAsociados?: number } | null | undefined): string {
     const kpis = conteo?.kpisAsociados ?? 0;
-    const graficos = conteo?.graficosAsociados ?? 0;
-    const partes: string[] = [];
-    if (kpis > 0) partes.push(`${kpis} KPI`);
-    if (graficos > 0) partes.push(`${graficos} ${graficos === 1 ? 'gráfico' : 'gráficos'}`);
-    return partes.join(' · ');
+    return kpis > 0 ? `${kpis} KPI` : '';
 }
 
 export interface DatasetParaResumen extends DatasetParaEstado {

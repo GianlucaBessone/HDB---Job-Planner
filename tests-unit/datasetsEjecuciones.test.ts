@@ -161,8 +161,7 @@ test('duraciones, hace cuánto y usos', () => {
     assert.equal(haceCuanto(new Date('2026-12-22T09:00:00Z'), ahora), 'mañana 06:00');
     assert.equal(haceCuanto(null, ahora), '—');
 
-    assert.equal(textoUsos({ kpisAsociados: 3, graficosAsociados: 1 }), '3 KPI · 1 gráfico');
-    assert.equal(textoUsos({ kpisAsociados: 0, graficosAsociados: 2 }), '2 gráficos');
+    assert.equal(textoUsos({ kpisAsociados: 3 }), '3 KPI');
     assert.equal(textoUsos(null), '');
 });
 
@@ -192,9 +191,9 @@ test('filtros del historial: grupos de estado, fechas en hora de Argentina y pag
 });
 
 test('programación en palabras', () => {
-    const texto = (ds: Parameters<typeof programacionDeDataset>[0]) => describirProgramacion(programacionDeDataset(ds));
-    assert.equal(texto({ tipoEjecucion: 'Manual', frecuencia: 'Diario' }), 'Manual');
-    assert.equal(texto({ tipoEjecucion: 'Programada', frecuencia: 'Diario', horaEjecucion: '23:00' }), 'Todos los días 23:00');
-    assert.equal(texto({ tipoEjecucion: 'Programada', frecuencia: 'Semanal', horaEjecucion: '06:00' }), 'Domingos 06:00');
-    assert.equal(texto({ tipoEjecucion: 'Programada', frecuencia: 'Cada hora' }), 'Cada hora');
+    const texto = (programacion: unknown) => describirProgramacion(programacionDeDataset({ programacion }));
+    assert.equal(texto(null), 'Manual');
+    assert.equal(texto({ tipo: 'diaria', horas: ['23:00'], soloHabiles: false }), 'Todos los días 23:00');
+    assert.equal(texto({ tipo: 'semanal', dias: ['dom'], horas: ['06:00'] }), 'Domingos 06:00');
+    assert.equal(texto({ tipo: 'cada_horas', cadaHoras: 1, desde: '00:00', hasta: null, dias: ['lun', 'mar', 'mie', 'jue', 'vie', 'sab', 'dom'] }), 'Cada hora');
 });

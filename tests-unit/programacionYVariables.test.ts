@@ -6,7 +6,6 @@ import {
     errorProgramacion,
     leerProgramacion,
     programacionDeDataset,
-    programacionDesdeLegado,
     proximaEjecucion,
     proximasEjecuciones,
     type Programacion,
@@ -45,45 +44,42 @@ test('resuelve variables con y sin comillas, numéricas y personalizadas', () =>
     assert.equal(sql, `SELECT * FROM t WHERE f >= '2026-12-01' AND g <= '2026-12-18' AND m = 12 AND a = 2026 AND s = 'Taller'`);
 });
 
-/** La programación vieja convertida a la nueva da los mismos horarios que antes. */
-function legado(frecuencia: string, hora: string | null, desde: Date): Date {
-    const p = programacionDesdeLegado({ tipoEjecucion: 'Programada', frecuencia, horaEjecucion: hora });
-    assert.ok(p, `sin programación para ${frecuencia}`);
+/** Próxima ejecución de una programación, en hora de Argentina. */
+function proxima(p: Programacion, desde: Date): Date {
     const t = proximaEjecucion(p, AR, desde);
     assert.ok(t);
     return t;
 }
 
 const iso = (fechas: Date[]) => fechas.map(f => f.toISOString());
+const DIARIA = (hora: string): Programacion => ({ tipo: 'diaria', horas: [hora], soloHabiles: false });
 
-test('legado diario: hoy si la hora no pasó, mañana si ya pasó (en hora de Argentina)', () => {
+test('diaria: hoy si la hora no pasó, mañana si ya pasó (en hora de Argentina)', () => {
     // 05:00 AR = 08:00 UTC
-    assert.equal(legado('Diario', '06:00', new Date('2026-12-18T08:00:00Z')).toISOString(), '2026-12-18T09:00:00.000Z');
+    assert.equal(proxima(DIARIA('06:00'), new Date('2026-12-18T08:00:00Z')).toISOString(), '2026-12-18T09:00:00.000Z');
     // 06:00 AR exacto: ya no cuenta, pasa a mañana
-    assert.equal(legado('Diario', '06:00', new Date('2026-12-18T09:00:00Z')).toISOString(), '2026-12-19T09:00:00.000Z');
+    assert.equal(proxima(DIARIA('06:00'), new Date('2026-12-18T09:00:00Z')).toISOString(), '2026-12-19T09:00:00.000Z');
     // 23:00 AR del 18 = 02:00 UTC del 19
-    assert.equal(legado('Diario', '23:00', new Date('2026-12-18T20:00:00Z')).toISOString(), '2026-12-19T02:00:00.000Z');
+    assert.equal(proxima(DIARIA('23:00'), new Date('2026-12-18T20:00:00Z')).toISOString(), '2026-12-19T02:00:00.000Z');
 });
 
-test('legado semanal: domingo siguiente y nunca una fecha pasada', () => {
-    assert.equal(legado('Semanal', '09:00', new Date('2026-12-18T13:00:00Z')).toISOString(), '2026-12-20T12:00:00.000Z');
-    assert.equal(legado('Semanal', '09:00', new Date('2026-12-20T11:00:00Z')).toISOString(), '2026-12-20T12:00:00.000Z');
-    assert.equal(legado('Semanal', '09:00', new Date('2026-12-20T13:00:00Z')).toISOString(), '2026-12-27T12:00:00.000Z');
+test('semanal de un día: domingo siguiente y nunca una fecha pasada', () => {
+    const dom: Programacion = { tipo: 'semanal', dias: ['dom'], horas: ['09:00'] };
+    assert.equal(proxima(dom, new Date('2026-12-18T13:00:00Z')).toISOString(), '2026-12-20T12:00:00.000Z');
+    assert.equal(proxima(dom, new Date('2026-12-20T11:00:00Z')).toISOString(), '2026-12-20T12:00:00.000Z');
+    assert.equal(proxima(dom, new Date('2026-12-20T13:00:00Z')).toISOString(), '2026-12-27T12:00:00.000Z');
 });
 
-test('legado mensual y cada hora', () => {
-    assert.equal(legado('Mensual', '07:30', new Date('2026-12-18T13:00:00Z')).toISOString(), '2027-01-01T10:30:00.000Z');
-    assert.equal(legado('Mensual', '07:30', new Date('2027-01-01T09:00:00Z')).toISOString(), '2027-01-01T10:30:00.000Z');
-    assert.equal(legado('Cada hora', null, new Date('2026-12-18T13:20:00Z')).toISOString(), '2026-12-18T14:00:00.000Z');
-    // Hora inválida: 06:00. Manual: sin programación.
-    assert.equal(legado('Diario', '25:00', new Date('2026-12-18T08:00:00Z')).toISOString(), '2026-12-18T09:00:00.000Z');
-    assert.equal(programacionDesdeLegado({ tipoEjecucion: 'Manual', frecuencia: 'Diario', horaEjecucion: '06:00' }), null);
-    // La nueva tiene prioridad sobre las columnas viejas.
-    const nueva = programacionDeDataset({
-        programacion: { tipo: 'semanal', dias: ['lun'], horas: ['08:00'] },
-        tipoEjecucion: 'Programada', frecuencia: 'Diario', horaEjecucion: '06:00',
-    });
-    assert.equal(nueva?.tipo, 'semanal');
+test('mensual el día 1, cada hora y programación guardada', () => {
+    const mensual: Programacion = { tipo: 'mensual', regla: { modo: 'dia', dia: 1 }, horas: ['07:30'] };
+    assert.equal(proxima(mensual, new Date('2026-12-18T13:00:00Z')).toISOString(), '2027-01-01T10:30:00.000Z');
+    assert.equal(proxima(mensual, new Date('2027-01-01T09:00:00Z')).toISOString(), '2027-01-01T10:30:00.000Z');
+    const cadaHora: Programacion = { tipo: 'cada_horas', cadaHoras: 1, desde: '00:00', hasta: null, dias: ['lun', 'mar', 'mie', 'jue', 'vie', 'sab', 'dom'] };
+    assert.equal(proxima(cadaHora, new Date('2026-12-18T13:20:00Z')).toISOString(), '2026-12-18T14:00:00.000Z');
+    // Sin programación (o una guardada inválida) el dataset es manual.
+    assert.equal(programacionDeDataset({ programacion: null }), null);
+    assert.equal(programacionDeDataset({ programacion: { tipo: 'diaria', horas: ['25:00'], soloHabiles: false } }), null);
+    assert.equal(programacionDeDataset({ programacion: { tipo: 'semanal', dias: ['lun'], horas: ['08:00'] } })?.tipo, 'semanal');
 });
 
 test('semanal con varios días: lunes, miércoles y viernes 06:00', () => {

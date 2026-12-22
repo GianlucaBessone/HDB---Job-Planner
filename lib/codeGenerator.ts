@@ -49,15 +49,15 @@ export async function generateToolIds(count: number): Promise<string[]> {
     return ids;
 }
 
-// ── OKR / KPI / Gráfico Code Generators ───────────────────────────────
+// ── OKR / KPI / Dataset Code Generators ───────────────────────────────
 
 /**
- * Generates a sequential code like OKR-001, KPI-001, GRF-001, DS-001.
+ * Generates a sequential code like OKR-001, KPI-001, DS-001.
  * Global sequence (no year reset). Padding = 3 digits.
  * Guaranteed unique and safely parses non-standard prefixed codes.
  */
 async function generateSimpleCode(
-    prefix: 'OKR' | 'KPI' | 'GRF' | 'DS',
+    prefix: 'OKR' | 'KPI' | 'DS',
 ): Promise<string> {
     let allCodes: (string | null)[] = [];
 
@@ -67,9 +67,6 @@ async function generateSimpleCode(
     } else if (prefix === 'KPI') {
         const records = await prisma.kpi.findMany({ select: { codigoKpi: true } });
         allCodes = records.map(r => r.codigoKpi);
-    } else if (prefix === 'GRF') {
-        const records = await prisma.graficoConfig.findMany({ select: { codigoGrafico: true } });
-        allCodes = records.map(r => r.codigoGrafico);
     } else if (prefix === 'DS') {
         const records = await prisma.dataset.findMany({ select: { codigoDataset: true } });
         allCodes = records.map(r => r.codigoDataset);
@@ -107,10 +104,6 @@ export async function generateCodigoOkr(): Promise<string> {
 
 export async function generateCodigoKpi(): Promise<string> {
     return generateSimpleCode('KPI');
-}
-
-export async function generateCodigoGrafico(): Promise<string> {
-    return generateSimpleCode('GRF');
 }
 
 export async function generateCodigoDataset(): Promise<string> {

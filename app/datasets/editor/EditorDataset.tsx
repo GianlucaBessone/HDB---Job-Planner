@@ -70,7 +70,6 @@ interface Meta {
     codigoDataset: string;
     estado: string;
     kpis: number;
-    graficos: number;
 }
 
 // Una sola definición vacía: así un dataset nuevo sin tocar no cuenta como cambio sin guardar.
@@ -195,7 +194,6 @@ export default function EditorDataset({ datasetId }: Props) {
                         codigoDataset: datos.codigoDataset,
                         estado: datos.estado,
                         kpis: datos.kpisAsociados?.length ?? 0,
-                        graficos: datos.graficosAsociados?.length ?? 0,
                     });
                 }
                 let inicial = formularioDesde(datos);
@@ -581,7 +579,7 @@ export default function EditorDataset({ datasetId }: Props) {
 
     const titulo = form.nombre.trim() || (meta ? meta.codigoDataset : 'Nuevo dataset');
     const descripcionEncabezado = meta
-        ? `${meta.codigoDataset}${meta.kpis + meta.graficos > 0 ? ` · lo usan ${[meta.kpis && `${meta.kpis} KPI`, meta.graficos && `${meta.graficos} ${meta.graficos === 1 ? 'gráfico' : 'gráficos'}`].filter(Boolean).join(' y ')}` : ''}${soloLectura ? ' · solo lectura' : ''}`
+        ? `${meta.codigoDataset}${meta.kpis > 0 ? ` · lo usan ${meta.kpis} KPI` : ''}${soloLectura ? ' · solo lectura' : ''}`
         : 'Nuevo dataset: se guarda con el botón Guardar.';
 
     const errores = problemas.filter(p => p.severidad === 'error');
@@ -760,7 +758,7 @@ export default function EditorDataset({ datasetId }: Props) {
                             )}
                         </section>
 
-                        <section aria-label="Resultado de la prueba" className="flex min-h-[260px] flex-[1_1_45%] flex-col overflow-hidden rounded-lg border border-border bg-card">
+                        <section aria-label="Resultado de la prueba" className="flex min-h-[260px] shrink-0 flex-col overflow-hidden rounded-lg border border-border bg-card lg:flex-[1_1_45%]">
                             <Resultados
                                 resultado={resultado}
                                 error={errorPrueba}
@@ -887,7 +885,7 @@ function Propiedades({ form, cambiar, categorias, operadores, soloLectura, onPro
                 disabled={soloLectura}
                 onChange={v => cambiar('habilitado', v)}
                 label={form.habilitado ? 'Activo' : 'Desactivado'}
-                hint={form.habilitado ? 'Se puede ejecutar y lo usan los KPI y gráficos.' : 'No se ejecuta (ni a mano ni programado).'}
+                hint={form.habilitado ? 'Se puede ejecutar y lo usan los indicadores.' : 'No se ejecuta (ni a mano ni programado).'}
             />
             <div className="border-t border-border pt-3 text-[13px]">
                 <p className="text-muted-foreground">Programación</p>

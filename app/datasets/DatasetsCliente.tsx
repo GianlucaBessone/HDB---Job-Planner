@@ -42,7 +42,7 @@ type Pestana = 'datasets' | 'ejecuciones';
 
 interface Bloqueo {
     dataset: DatasetFila;
-    usos: { tipo: 'kpi' | 'grafico'; codigo: string; nombre: string }[];
+    usos: { codigo: string; nombre: string }[];
 }
 
 /**
@@ -204,15 +204,12 @@ export default function DatasetsCliente({ usuarioId }: { usuarioId: string }) {
     };
 
     const pedirEliminar = async (ds: DatasetFila) => {
-        if (ds._count.kpisAsociados + ds._count.graficosAsociados > 0) {
+        if (ds._count.kpisAsociados > 0) {
             const completo = await traerCompleto(ds);
             if (!completo) return;
             setBloqueo({
                 dataset: ds,
-                usos: [
-                    ...(completo.kpisAsociados ?? []).map((k: any) => ({ tipo: 'kpi' as const, codigo: k.codigoKpi, nombre: k.nombre })),
-                    ...(completo.graficosAsociados ?? []).map((g: any) => ({ tipo: 'grafico' as const, codigo: g.codigoGrafico, nombre: g.nombre })),
-                ],
+                usos: (completo.kpisAsociados ?? []).map((k: any) => ({ codigo: k.codigoKpi, nombre: k.nombre })),
             });
             return;
         }
@@ -346,7 +343,7 @@ export default function DatasetsCliente({ usuarioId }: { usuarioId: string }) {
             celda: d => <span className="tabular-nums">{d.ultima && d.ultima.estado !== 'EnCurso' ? duracionLegible(d.ultima.duracionMs) : '—'}</span>,
         },
         { id: 'filas', encabezado: 'Filas', alinear: 'fin', ancho: 68, valor: d => (d.ultima?.estado === 'Exitosa' ? d.ultima.cantidadRegistros : null) },
-        { id: 'usos', encabezado: 'Usos', ancho: 96, valor: d => textoUsos(d._count), ayuda: 'KPI y gráficos que usan este dataset', clase: 'text-muted-foreground whitespace-nowrap' },
+        { id: 'usos', encabezado: 'Usos', ancho: 96, valor: d => textoUsos(d._count), ayuda: 'Indicadores que usan este dataset', clase: 'text-muted-foreground whitespace-nowrap' },
         { id: 'responsable', encabezado: 'Responsable', ancho: 140, valor: d => d.responsable?.nombreCompleto ?? '' },
         {
             id: 'proxima', encabezado: 'Próxima', ancho: 120, oculta: true,
@@ -401,7 +398,8 @@ export default function DatasetsCliente({ usuarioId }: { usuarioId: string }) {
         <div className="flex flex-col gap-4">
             <ModuleHeader
                 title="Datasets"
-                description="Consultas que alimentan indicadores, gráficos y tableros."
+                helpSlug="motor-datasets"
+                description="Consultas que alimentan indicadores y objetivos de calidad."
                 icon={<Database className="w-5 h-5" />}
                 tabs={[
                     { id: 'datasets', label: 'Datasets', count: datasets.length || undefined },
@@ -477,7 +475,7 @@ export default function DatasetsCliente({ usuarioId }: { usuarioId: string }) {
                             <EmptyState
                                 icon={<Database className="w-6 h-6" />}
                                 title="Todavía no hay datasets"
-                                description="Un dataset es una consulta guardada que alimenta indicadores y gráficos."
+                                description="Un dataset es una consulta guardada que alimenta indicadores."
                                 action={puedeGestionar ? <Button icon={<Plus />} onClick={nuevo}>Nuevo dataset</Button> : undefined}
                             />
                         ) : (
@@ -547,7 +545,7 @@ export default function DatasetsCliente({ usuarioId }: { usuarioId: string }) {
                 open={!!bloqueo}
                 onClose={() => setBloqueo(null)}
                 title={bloqueo ? `No se puede eliminar ${bloqueo.dataset.codigoDataset}` : ''}
-                description="Lo usan estos indicadores o gráficos. Quitalo de ahí antes de eliminarlo, o desactivalo para que no se ejecute."
+                description="Lo usan estos indicadores. Quitalo de ahí antes de eliminarlo, o desactivalo para que no se ejecute."
                 size="md"
                 footer={bloqueo && (
                     <>
@@ -562,8 +560,7 @@ export default function DatasetsCliente({ usuarioId }: { usuarioId: string }) {
             >
                 <ul className="divide-y divide-border rounded-lg border border-border">
                     {bloqueo?.usos.map(u => (
-                        <li key={`${u.tipo}-${u.codigo}`} className="flex items-center gap-2 px-3 py-2 text-[13px]">
-                            <span className="text-muted-foreground w-14 shrink-0">{u.tipo === 'kpi' ? 'KPI' : 'Gráfico'}</span>
+                        <li key={u.codigo} className="flex items-center gap-2 px-3 py-2 text-[13px]">
                             <span className="tabular-nums text-muted-foreground">{u.codigo}</span>
                             <span className="truncate text-foreground">{u.nombre}</span>
                         </li>

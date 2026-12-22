@@ -21,7 +21,7 @@ export async function GET(req: NextRequest) {
             select: {
                 id: true, codigoDataset: true, nombre: true, estado: true, habilitado: true, ultimaEjecucion: true, ultimoSchema: true,
                 fallasConsecutivas: true, categoria: { select: { nombre: true } },
-                tipoEjecucion: true, programacionActiva: true, eliminadoEn: true, programacion: true, frecuencia: true, horaEjecucion: true,
+                tipoEjecucion: true, programacionActiva: true, eliminadoEn: true, programacion: true,
                 proximaEjecucion: true, modoConsulta: true, consultaSQL: true, definicionVisual: true,
             },
             orderBy: { codigoDataset: 'asc' },

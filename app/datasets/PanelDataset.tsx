@@ -79,7 +79,7 @@ export function PanelDataset({
                                     ? `${dataset.programacionTexto} · pausada`
                                     : 'Sin programación'}
                         </span>
-                        <span>{usos ? `Lo usan ${usos}` : 'Ningún KPI ni gráfico lo usa'}</span>
+                        <span>{usos ? `Lo usan ${usos}` : 'Ningún indicador lo usa'}</span>
                     </div>
                     {dataset.descripcion && <p className="text-[13px] text-foreground">{dataset.descripcion}</p>}
 

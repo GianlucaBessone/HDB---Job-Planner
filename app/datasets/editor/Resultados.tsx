@@ -2,14 +2,30 @@
 
 /**
  * Resultado de probar la consulta en el editor: filas (hasta 100), un perfil por columna (completitud, distintos,
- * mínimo y máximo), el SQL tal como se ejecutó (con las variables resueltas y el límite) y los avisos de costo que
- * anticipa el plan de la consulta completa (tablas grandes enteras, productos cruzados, resultados que se cortan).
+ * mínimo y máximo), las filas como gráfico (sin guardar nada), el SQL tal como se ejecutó (con las variables
+ * resueltas y el límite) y los avisos de costo que anticipa el plan de la consulta completa (tablas grandes enteras,
+ * productos cruzados, resultados que se cortan).
  */
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import dynamic from 'next/dynamic';
 import { AlertCircle, AlertTriangle, Copy } from 'lucide-react';
-import { DataTable, EmptyState, Select, Tabs, type ColumnaTabla } from '@/components/ui';
+import { DataTable, EmptyState, Select, Skeleton, Tabs, type ColumnaTabla } from '@/components/ui';
 import { showToast } from '@/components/Toast';
 import { duracionLegible } from '@/lib/datos/listadoDatasets';
+import {
+    MAXIMO_SERIES,
+    TIPOS_GRAFICO_PRUEBA,
+    columnasNumericas,
+    configInicial,
+    opcionGraficoPrueba,
+    type ConfigGraficoPrueba,
+    type TipoGraficoPrueba,
+} from '@/lib/datos/graficoPrueba';
+
+const PanelGrafico = dynamic(() => import('@/components/ui/PanelGrafico').then(m => m.PanelGrafico), {
+    ssr: false,
+    loading: () => <Skeleton className="h-[290px] w-full rounded-2xl" />,
+});
 
 export interface ResultadoPrueba {
     datos: Record<string, any>[];
@@ -29,7 +45,7 @@ export interface ErrorPrueba {
 }
 
 type Fila = Record<string, any> & { __i: number };
-type Pestana = 'filas' | 'perfil' | 'sql';
+type Pestana = 'filas' | 'perfil' | 'grafico' | 'sql';
 
 const LIMITES = [10, 50, 100];
 
@@ -120,6 +136,7 @@ export default function Resultados({ resultado, error, cargando, limite, onLimit
                 tabs={[
                     { id: 'filas', label: 'Filas', count: resultado?.cantidadRegistros },
                     { id: 'perfil', label: 'Perfil' },
+                    { id: 'grafico', label: 'Gráfico' },
                     { id: 'sql', label: 'SQL ejecutado' },
                 ]}
             />
@@ -161,6 +178,8 @@ export default function Resultados({ resultado, error, cargando, limite, onLimit
                 <pre className="max-h-[320px] overflow-auto rounded-md border border-border bg-surface-sunken p-3 pr-20 font-mono text-[12px] text-foreground">{resultado.consultaEjecutada}</pre>
             </div>
         );
+    } else if (pestana === 'grafico' && resultado) {
+        contenido = <GraficoResultado resultado={resultado} />;
     } else if (pestana === 'perfil') {
         contenido = (
             <DataTable etiqueta="Perfil de columnas" datos={perfil} columnas={columnasPerfil} idFila={p => p.columna} cargando={cargando} unidad={['columna', 'columnas']} genero="f" />
@@ -195,7 +214,111 @@ export default function Resultados({ resultado, error, cargando, limite, onLimit
                     ))}
                 </ul>
             )}
-            <div className="min-h-0 flex-1 overflow-auto">{contenido}</div>
+            {/* Debajo de lg la columna no tiene alto fijo: el resultado toma el alto de su contenido. */}
+            <div className="flex-auto overflow-auto lg:min-h-0 lg:flex-1">{contenido}</div>
+        </div>
+    );
+}
+
+/**
+ * Las filas de la prueba como gráfico: tipo, categorías y hasta 4 series numéricas. Sirve para ver la forma de los
+ * datos antes de usarlos en un indicador; no se guarda.
+ */
+function GraficoResultado({ resultado }: { resultado: ResultadoPrueba }) {
+    const numericas = useMemo(() => columnasNumericas(resultado.schema, resultado.datos), [resultado]);
+    const [config, setConfig] = useState<ConfigGraficoPrueba | null>(() => configInicial(resultado.schema, resultado.datos));
+    // Otra consulta con otras columnas: se vuelve a elegir; si las columnas siguen, se conserva lo elegido.
+    useEffect(() => {
+        setConfig(actual => {
+            const nombres = resultado.schema.map(c => c.nombre);
+            if (actual && nombres.includes(actual.x) && actual.series.some(s => numericas.includes(s))) {
+                return { ...actual, series: actual.series.filter(s => numericas.includes(s)) };
+            }
+            return configInicial(resultado.schema, resultado.datos);
+        });
+    }, [resultado, numericas]);
+    const opcion = useMemo(() => (config ? opcionGraficoPrueba(resultado.datos, config) : null), [resultado, config]);
+
+    if (!config) {
+        return (
+            <EmptyState
+                title="No hay columnas numéricas para graficar"
+                description="El gráfico necesita al menos una columna con números (un total, una cantidad o un promedio) y otra para las categorías."
+            />
+        );
+    }
+
+    const torta = config.tipo === 'torta';
+    const alternarSerie = (nombre: string) => setConfig(c => {
+        if (!c) return c;
+        if (torta) return { ...c, series: [nombre] };
+        const tiene = c.series.includes(nombre);
+        if (tiene) return c.series.length > 1 ? { ...c, series: c.series.filter(s => s !== nombre) } : c;
+        return c.series.length < MAXIMO_SERIES ? { ...c, series: [...c.series, nombre] } : c;
+    });
+
+    return (
+        <div className="space-y-2 p-2.5">
+            <div className="flex flex-wrap items-end gap-x-3 gap-y-2">
+                <label className="flex flex-col gap-1 text-[12px] text-muted-foreground">
+                    Tipo
+                    <Select
+                        aria-label="Tipo de gráfico"
+                        className="h-8 w-auto py-0 text-[13px]"
+                        value={config.tipo}
+                        onChange={e => {
+                            const tipo = e.target.value as TipoGraficoPrueba;
+                            setConfig(c => (c ? { ...c, tipo, series: tipo === 'torta' ? c.series.slice(0, 1) : c.series } : c));
+                        }}
+                    >
+                        {TIPOS_GRAFICO_PRUEBA.map(t => <option key={t.id} value={t.id}>{t.etiqueta}</option>)}
+                    </Select>
+                </label>
+                <label className="flex flex-col gap-1 text-[12px] text-muted-foreground">
+                    {torta ? 'Porciones' : 'Categorías (eje X)'}
+                    <Select
+                        aria-label="Columna de las categorías"
+                        className="h-8 w-auto py-0 text-[13px]"
+                        value={config.x}
+                        onChange={e => setConfig(c => (c ? { ...c, x: e.target.value } : c))}
+                    >
+                        {resultado.schema.map(c => <option key={c.nombre} value={c.nombre}>{c.nombre}</option>)}
+                    </Select>
+                </label>
+                <fieldset className="flex min-w-0 flex-col gap-1">
+                    <legend className="mb-1 text-[12px] text-muted-foreground">
+                        {torta ? 'Valor' : `Valores (hasta ${MAXIMO_SERIES})`}
+                    </legend>
+                    <div className="flex flex-wrap gap-1.5">
+                        {numericas.map(n => {
+                            const elegida = config.series.includes(n);
+                            const lleno = !elegida && !torta && config.series.length >= MAXIMO_SERIES;
+                            return (
+                                <button
+                                    key={n}
+                                    type="button"
+                                    aria-pressed={elegida}
+                                    disabled={lleno}
+                                    onClick={() => alternarSerie(n)}
+                                    className={elegida
+                                        ? 'btn btn-sm btn-tonal'
+                                        : 'btn btn-sm btn-ghost text-muted-foreground'}
+                                >
+                                    {n}
+                                </button>
+                            );
+                        })}
+                    </div>
+                </fieldset>
+            </div>
+            <PanelGrafico
+                titulo={torta ? `${config.series[0]} por ${config.x}` : `${config.series.join(', ')} por ${config.x}`}
+                subtitulo={`Con las ${resultado.cantidadRegistros} filas de la prueba · no se guarda`}
+                alto="M"
+                opcion={opcion ?? undefined}
+                vacio={!opcion}
+                mensajeVacio="Las filas de la prueba no tienen valores para graficar con esas columnas."
+            />
         </div>
     );
 }

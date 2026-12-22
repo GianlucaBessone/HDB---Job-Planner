@@ -298,7 +298,7 @@ que alcanza con una de las dos.
 | `/api/sgi/{nc,capa,riesgos,oportunidades,objetivos}` y sus `[id]` | GET | `calidad.ver` ∨ `calidad.gestionar` |
 | Las mismas, `nc/[id]/causa`, `verificacion-eficacia` | POST, PATCH, DELETE | `calidad.gestionar` |
 | `/api/sgi/capa/stats` | GET | `calidad.indicadores_capa` ∨ `calidad.ver` ∨ `calidad.gestionar` |
-| `/api/okr-kpi/{okr,kpi,graficos,planes-accion,areas,categorias}` y sus `[id]`, `kpi/[id]/medicion`, `registros`, `resumen` | GET | `okr.ver` ∨ `okr.gestionar` |
+| `/api/okr-kpi/{okr,kpi,planes-accion,areas,categorias}` y sus `[id]`, `kpi/[id]/medicion`, `registros`, `resumen` | GET | `okr.ver` ∨ `okr.gestionar` |
 | Las mismas, `kpi/[id]/medicion` (registrar o corregir un valor), `kpi/[id]/sincronizar` (actualizar un automático o recalcular un período) | POST, PUT | `okr.gestionar` |
 | `/api/okr-kpi/fuentes` (datasets, sus columnas y su programación, para el formulario del indicador), `fuentes/vista-previa` (valor con el último resultado) | GET | `okr.gestionar` |
 | `/api/okr-kpi/registros/planilla` (planilla de carga del mes), `registros/lote` (guardar la planilla) | GET, POST | `okr.gestionar` |

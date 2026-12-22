@@ -447,6 +447,7 @@ export default function PlanillaRegistro() {
     const encabezado = (
         <ModuleHeader
             title="Registrar valores"
+            helpSlug="registrar-valores-indicadores"
             description="Los indicadores del mes en una planilla: escribí los valores y guardalos juntos."
             icon={<ClipboardList className="h-5 w-5" />}
             actions={[

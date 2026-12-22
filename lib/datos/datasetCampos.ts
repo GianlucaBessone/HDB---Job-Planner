@@ -22,9 +22,6 @@ export const CAMPOS_DATASET = {
     tipoEjecucion: true,
     programacion: true,
     programacionActiva: true,
-    cronExpresion: true,
-    frecuencia: true,
-    horaEjecucion: true,
     zonaHoraria: true,
     proximaEjecucion: true,
     ultimaEjecucion: true,
@@ -53,8 +50,6 @@ export const CAMPOS_DATASET_LISTADO = {
     tipoEjecucion: true,
     programacion: true,
     programacionActiva: true,
-    frecuencia: true,
-    horaEjecucion: true,
     zonaHoraria: true,
     proximaEjecucion: true,
     ultimaEjecucion: true,
@@ -65,7 +60,7 @@ export const CAMPOS_DATASET_LISTADO = {
     fechaModificacion: true,
 } satisfies Prisma.DatasetSelect;
 
-/** Lo que alcanza para mostrar un dataset vinculado (KPI, gráficos, tablero). */
+/** Lo que alcanza para mostrar un dataset vinculado (indicadores). */
 export const CAMPOS_DATASET_VINCULADO = {
     id: true,
     codigoDataset: true,

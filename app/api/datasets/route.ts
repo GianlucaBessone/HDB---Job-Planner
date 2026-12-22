@@ -43,7 +43,7 @@ export async function GET(req: NextRequest) {
                     ...CAMPOS_DATASET_LISTADO,
                     categoria: { select: { id: true, nombre: true, orden: true } },
                     responsable: { select: { id: true, nombreCompleto: true } },
-                    _count: { select: { kpisAsociados: { where: { eliminadoEn: null } }, historico: true, graficosAsociados: true, suscripciones: true } },
+                    _count: { select: { kpisAsociados: { where: { eliminadoEn: null } }, historico: true, suscripciones: true } },
                 },
                 orderBy: { codigoDataset: 'asc' },
             }),
@@ -58,8 +58,8 @@ export async function GET(req: NextRequest) {
         const sigoCategoria = new Set(suscripciones.map((s) => s.categoriaId).filter(Boolean));
 
         return NextResponse.json(
-            datasets.map(({ frecuencia, horaEjecucion, ...d }) => {
-                const programacion = programacionDeDataset({ ...d, frecuencia, horaEjecucion });
+            datasets.map((d) => {
+                const programacion = programacionDeDataset(d);
                 return {
                     ...d,
                     programacion,

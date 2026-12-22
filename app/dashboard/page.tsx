@@ -90,6 +90,7 @@ export default function DashboardPage() {
         <div className="w-full space-y-4 pb-8">
             <ModuleHeader
                 title="Tablero general"
+                helpSlug="panel-analisis"
                 description="Rendimiento de proyectos, órdenes, servicio al cliente y personas"
                 icon={<LayoutDashboard />}
                 tabs={[

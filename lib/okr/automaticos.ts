@@ -193,8 +193,6 @@ export function actualizacionDelDataset(ds: {
     estado: string;
     eliminadoEn: Date | null;
     programacion: unknown;
-    frecuencia: string | null;
-    horaEjecucion: string | null;
     proximaEjecucion: Date | null;
 }): { programado: boolean; texto: string; proxima: string | null } {
     const p = programacionDeDataset(ds);
