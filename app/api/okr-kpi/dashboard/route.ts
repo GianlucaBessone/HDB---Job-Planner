@@ -11,11 +11,11 @@ export async function GET(req: NextRequest) {
 
     try {
         const okrs = await prisma.okr.findMany({
-            where: { estado: { not: 'Cancelado' } },
+            where: { estado: { not: 'Cancelado' }, eliminadoEn: null },
             include: {
                 responsable: { select: { id: true, nombreCompleto: true } },
                 kpis: {
-                    where: { estado: 'Activo' },
+                    where: { estado: 'Activo', eliminadoEn: null },
                     include: {
                         responsableCarga: { select: { id: true, nombreCompleto: true } },
                         dataset: { select: CAMPOS_DATASET_VINCULADO },

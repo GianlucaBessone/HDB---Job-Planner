@@ -10,6 +10,7 @@ import {
     type Cumplimiento,
     type SentidoVariacion,
     type TonoEstado,
+    porcentajeEntero,
 } from '@/lib/indicadores/estados';
 import { Badge } from './Badge';
 
@@ -123,6 +124,7 @@ export function BarraAvance({
     const valido = typeof porcentaje === 'number' && Number.isFinite(porcentaje);
     const ancho = valido ? Math.max(0, Math.min(100, porcentaje as number)) : 0;
     const t: TonoEstado = tono ?? (estado ? CUMPLIMIENTO[normalizarCumplimiento(estado)].tono : tonoAvance(porcentaje));
+    const texto = valido ? `${porcentajeEntero(porcentaje as number)} %` : 'Sin datos';
     return (
         <div className={cn('flex items-center gap-2 min-w-[96px]', className)}>
             <div
@@ -131,13 +133,13 @@ export function BarraAvance({
                 aria-label={etiqueta}
                 aria-valuemin={0}
                 aria-valuemax={100}
-                aria-valuenow={valido ? Math.round(porcentaje as number) : undefined}
-                aria-valuetext={valido ? `${Math.round(porcentaje as number)} %` : 'Sin datos'}
+                aria-valuenow={valido ? porcentajeEntero(porcentaje as number) : undefined}
+                aria-valuetext={texto}
             >
                 <div className={cn('absolute inset-y-0 left-0 rounded-full', PUNTO[t])} style={{ width: `${ancho}%` }} />
             </div>
             {mostrarPorcentaje && (
-                <span className="w-10 text-right text-xs tabular-nums text-foreground">{valido ? `${Math.round(porcentaje as number)} %` : '—'}</span>
+                <span className="w-10 text-right text-xs tabular-nums text-foreground">{valido ? texto : '—'}</span>
             )}
         </div>
     );

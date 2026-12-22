@@ -1909,19 +1909,26 @@ model DocumentSignatureAudit {
 // ═══════════════════════════════════════════════════════════════════════════════
 
 model Okr {
-  id                 String    @id @default(uuid())
-  codigoOkr          String    @unique // OKR-001
+  id                 String              @id @default(uuid())
+  codigoOkr          String              @unique // OKR-001
   nombre             String
-  descripcion        String?   @db.Text
+  descripcion        String?             @db.Text
+  /// Nombre del área como texto: se sigue escribiendo con el nombre de `area` para el código anterior.
   areaResponsable    String?
+  /// estrategico | area | calidad
+  tipo               String              @default("estrategico")
+  areaId             String?
+  area               AreaOrganizacional? @relation("OkrArea", fields: [areaId], references: [id], onDelete: SetNull)
+  sectorId           String?
+  sector             AreaOrganizacional? @relation("OkrSector", fields: [sectorId], references: [id], onDelete: SetNull)
   responsableId      String?
-  responsable        Operator? @relation("OkrResponsable", fields: [responsableId], references: [id])
+  responsable        Operator?           @relation("OkrResponsable", fields: [responsableId], references: [id])
   fechaInicio        DateTime?
   fechaFin           DateTime?
   frecuenciaRevision String? // Mensual, Trimestral, Semestral, Anual
-  metaGlobal         String?   @db.Text
-  estado             String    @default("Activo") // Activo | Cerrado | Cancelado
-  observaciones      String?   @db.Text
+  metaGlobal         String?             @db.Text
+  estado             String              @default("Activo") // Activo | Cerrado | Cancelado
+  observaciones      String?             @db.Text
 
   // Cumplimiento calculado
   porcentajeAvance   Float  @default(0)
@@ -1933,10 +1940,38 @@ model Okr {
   fechaModificacion     DateTime @updatedAt
   usuarioModificacionId String?
 
+  // Baja lógica: desaparece de listas, tableros y cálculos; sus indicadores, registros y planes quedan.
+  eliminadoEn       DateTime?
+  eliminadoPorId    String?
+  motivoEliminacion String?
+
   kpis Kpi[]
 
   @@index([estado])
   @@index([responsableId])
+  @@index([areaId])
+  @@index([sectorId])
+  @@index([eliminadoEn])
+}
+
+/// Áreas y sectores de la organización: un área no tiene padre; un sector tiene por padre un área (un solo nivel).
+/// La base además impide repetir un nombre entre hermanos sin distinguir mayúsculas (índice único por expresión,
+/// que Prisma no modela: ver prisma/sql/20261222_bi_okr_v2).
+model AreaOrganizacional {
+  id        String               @id @default(uuid())
+  nombre    String
+  padreId   String?
+  padre     AreaOrganizacional?  @relation("AreaSectores", fields: [padreId], references: [id], onDelete: Restrict)
+  sectores  AreaOrganizacional[] @relation("AreaSectores")
+  orden     Int                  @default(0)
+  activa    Boolean              @default(true)
+  createdAt DateTime             @default(now())
+  updatedAt DateTime             @updatedAt
+
+  okrsArea   Okr[] @relation("OkrArea")
+  okrsSector Okr[] @relation("OkrSector")
+
+  @@index([padreId])
 }
 
 model Kpi {
@@ -1976,11 +2011,17 @@ model Kpi {
   fechaModificacion     DateTime @updatedAt
   usuarioModificacionId String?
 
+  // Baja lógica: desaparece de listas, tableros y cálculos; sus registros y planes quedan.
+  eliminadoEn       DateTime?
+  eliminadoPorId    String?
+  motivoEliminacion String?
+
   historico    KpiHistorico[]
   planesAccion Tarea[]        @relation("TareaKpi")
 
   @@index([okrId])
   @@index([estado])
+  @@index([eliminadoEn])
   @@index([responsableCargaId])
   @@index([datasetId])
 }
@@ -2100,11 +2141,11 @@ model Dataset {
   cronExpresion      String?
   frecuencia         String? // Cada hora | Diario | Semanal | Mensual | Personalizada
   horaEjecucion      String?
-  zonaHoraria      String?   @default("America/Argentina/Buenos_Aires")
-  proximaEjecucion DateTime?
-  ultimaEjecucion  DateTime?
-  timeoutSegundos  Int       @default(30)
-  limiteRegistros  Int       @default(10000)
+  zonaHoraria        String?   @default("America/Argentina/Buenos_Aires")
+  proximaEjecucion   DateTime?
+  ultimaEjecucion    DateTime?
+  timeoutSegundos    Int       @default(30)
+  limiteRegistros    Int       @default(10000)
 
   // Resultado cacheado
   ultimoResultado Json?

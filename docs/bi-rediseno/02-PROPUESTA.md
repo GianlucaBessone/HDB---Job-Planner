@@ -544,6 +544,26 @@ y las condiciones del resumen viven en `definicionVisual`.
   hasta), frecuencia de revisión, meta global, descripción.
 - Eliminación: ver §8.5.
 
+**Implementado (fase 5).** Migración `prisma/sql/20261222_bi_okr_v2` (aditiva). Diferencias con el boceto:
+
+- La migración se llama `bi_okr_v2` y trae solo lo de los objetivos: tabla `AreaOrganizacional` (rellenada con los
+  `Okr.areaResponsable` distintos, sin repetir por mayúsculas ni espacios), `Okr.tipo`, `areaId`, `sectorId` y baja
+  lógica en `Okr` y `Kpi`. Lo de los KPI (área, categoría, sentido, período del registro…) llega con `bi_kpi_v2` en
+  la fase 6. `Okr.areaResponsable` se sigue escribiendo con el nombre del área, para lo que todavía lo lee.
+- El catálogo de áreas vive en el módulo (`/api/okr-kpi/areas`, botón "Áreas y sectores" de la pestaña OKR, con
+  `okr.gestionar`) y no en `/api/config/areas`; Configuración tiene un acceso directo. Un área o sector en uso no se
+  borra: se desactiva, deja de ofrecerse y los objetivos que lo tienen lo conservan.
+- "Pendiente de registrar" se calcula, hasta la fase 6, con la fecha del registro: un KPI mensual está pendiente si no
+  tiene un registro con fecha en o después del último mes cerrado (el valor de noviembre cargado a principios de
+  diciembre cuenta). No se le pide un período que terminó antes de su alta o del inicio de la vigencia del objetivo.
+- "Requieren atención" suma un motivo: la vigencia del objetivo terminó y sigue activo.
+- El indicador se elimina desde la fila desplegada de su objetivo (el rediseño de la pestaña Indicadores es la fase
+  6). Al eliminar un objetivo, sus indicadores se dan de baja con él (con la misma hora, y se restauran juntos); un
+  indicador eliminado por separado no se restaura si su objetivo sigue dado de baja.
+- "Dados de baja" (con `okr.eliminar`) lista objetivos e indicadores con fecha, quién, motivo y "Restaurar".
+- `DataTable` ganó filas desplegables (`detalle`), y `BarraAvance` ya no muestra "100 %" para un avance que no llegó
+  (99,7 % se ve como 99 %).
+
 ---
 
 ## 8. Indicadores (KPI) (fase 6)
@@ -651,6 +671,11 @@ El botón "Medir" pasa a **"Registrar"**.
   cerrados: se conservan", pide motivo y, si tiene registros, que se escriba el código.
 - Auditoría `DELETE` con usuario, motivo y conteos. Un administrador puede restaurar desde el detalle (en un listado
   "Eliminados" con filtro).
+
+**Implementado (fase 5).** Como se describe, con estos detalles: la consulta previa (`GET …/impacto`) decide qué se
+muestra; con planes abiertos la confirmación se reemplaza por un aviso con la lista de planes. El servidor repite
+todas las reglas (planes abiertos, código escrito, `incluirKpis`) dentro de la transacción de la baja. La
+restauración también queda en la auditoría (`UPDATE` con `restaurado: true`).
 
 ---
 
@@ -844,7 +869,8 @@ local, aplicados por una persona.
 |---|---|---|
 | `bi_proteccion_diccionario` (fase 0) | Datos | `UPDATE "DiccionarioCampo" SET "ejemploValor" = NULL` en columnas protegidas |
 | `bi_datasets_v2` (fases 3–4) | Aditiva | Tabla `DatasetCategoria`; `Dataset`: `categoriaId`, `programacion` (jsonb), `programacionActiva`, `ejecucionTomadaEn`, `fallasConsecutivas`, `alertaEnviadaEn`, `eliminadoEn`, `eliminadoPorId`; `DatasetEjecucion`: `fechaFin`, `origen`, `usuarioNombre`, `kpiId`, `variables` (jsonb), `errorCodigo`, `errorDetalle` (jsonb), estado `en_curso`/`interrumpida`; tabla `DatasetSuscripcion` (datasetId o categoriaId, operatorId, canales, avisarRecuperacion, creadoPorId, activa). Relleno: `programacion` desde `frecuencia` + `horaEjecucion` |
-| `bi_kpi_v2` (fases 5–6) | Aditiva | Tabla `AreaOrganizacional` (nombre, padreId, activa, orden) con relleno desde los `Okr.areaResponsable` existentes; tabla `KpiCategoria`; `Okr`: `tipo`, `areaId`, `sectorId`, baja lógica; `Kpi`: `okrId` opcional, `areaId`, `sectorId`, `categoriaId`, `sentido`, `tipoValor`, `permiteCargaManual`, `periodoCalculo`, `ultimaActualizacion`, `estadoActualizacion`, `errorActualizacion`, `recursos`, baja lógica; `KpiHistorico`: `periodo`, `periodoInicio`, `periodoFin`, `origen`, `estado`, `reemplazadoPorId`, `ejecucionId`, índice único parcial `(kpiId, periodo) WHERE estado = 'vigente'`; `Tarea.kpiRegistroId`. Relleno de `periodo` y `tipoValor` |
+| `bi_okr_v2` (fase 5, aplicada) | Aditiva | Tabla `AreaOrganizacional` (nombre, padreId, activa, orden) con relleno desde los `Okr.areaResponsable` existentes; `Okr`: `tipo`, `areaId`, `sectorId`, baja lógica; `Kpi`: baja lógica |
+| `bi_kpi_v2` (fase 6) | Aditiva | Tabla `KpiCategoria`; `Kpi`: `okrId` opcional, `areaId`, `sectorId`, `categoriaId`, `sentido`, `tipoValor`, `permiteCargaManual`, `periodoCalculo`, `ultimaActualizacion`, `estadoActualizacion`, `errorActualizacion`, `recursos`; `KpiHistorico`: `periodo`, `periodoInicio`, `periodoFin`, `origen`, `estado`, `reemplazadoPorId`, `ejecucionId`, índice único parcial `(kpiId, periodo) WHERE estado = 'vigente'`; `Tarea.kpiRegistroId`. Relleno de `periodo` y `tipoValor` |
 | `bi_numeradores` | Datos | Series `OKR`, `KPI`, `DS` en `Numerador` para usar `siguienteNumero` [R5] |
 | `bi_quitar_graficos` (fase 12) | Destructiva | `DROP TABLE "GraficoConfig"` después del código; `down.sql` la recrea vacía |
 | `bi_quitar_programacion_vieja` (fase 12) | Destructiva | `frecuencia`, `horaEjecucion`, `cronExpresion` de `Dataset` |
@@ -877,7 +903,7 @@ Todas con Zod y `NextResponse.json` (regla de `AGENTS.md`), permisos con `exigir
 | `POST /api/okr-kpi/kpi/[id]/actualizar` | Reemplaza a `…/sincronizar`: actualiza un KPI automático, opcionalmente un período pasado |
 | `GET /api/okr-kpi/resumen` | Reemplaza a `/api/okr-kpi/dashboard` |
 | `/api/okr-kpi/planes-accion` | Alta desde desvío (`kpiRegistroId`), avance, cierre, eficacia |
-| `/api/config/areas` | Nueva: catálogo de áreas y sectores |
+| `/api/config/areas` | Nueva: catálogo de áreas y sectores. **Implementada en `/api/okr-kpi/areas` (fase 5)** |
 | `GET /api/dashboard/resumen` | Reemplaza a `/api/dashboard/raw` |
 | `/api/okr-kpi/graficos` | Se elimina (fase 12) |
 
@@ -934,7 +960,7 @@ de diseño en 0, pruebas unitarias de la lógica pura y una prueba en navegador 
 | 4a | Programación y nuevo cron (§5) + editor en página con CodeMirror y validación | M | 3 |
 | 4b | Editor visual por pasos (§6.2–6.3) | L | 4a |
 | 4c | Sincronización SQL → visual, campos calculados, HAVING, EXPLAIN (§6.4–6.5) | M | 4b |
-| 5 | Catálogo de áreas, OKR en tabla, filtros, eliminación (§7, §8.5) + migración `bi_kpi_v2` | M | 1 |
+| 5 | Catálogo de áreas, OKR en tabla, filtros, eliminación (§7, §8.5) + migración `bi_okr_v2` | M | 1 |
 | 6 | KPI: cumplimiento por sentido, período, grilla, registrar, detalle, eliminación (§8) | L | 5 |
 | 7 | Carga masiva (§9) | M | 6 |
 | 8 | KPI automáticos (§10) | M | 4a, 6 |

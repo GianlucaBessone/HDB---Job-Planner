@@ -175,6 +175,7 @@ export const FUNCIONES = [
     // ─ OKR y KPI ─
     { id: 'okr.ver', label: 'Ver OKR y KPI', description: 'Consultar OKR, KPI, mediciones, gráficos, planes de acción y tablero', grupo: 'OKR y KPI', roles: ['admin', 'supervisor', 'qa'] },
     { id: 'okr.gestionar', label: 'Gestionar OKR y KPI', description: 'Crear y editar OKR, KPI, gráficos y planes de acción; cargar y sincronizar mediciones', grupo: 'OKR y KPI', roles: ['admin', 'supervisor', 'qa'] },
+    { id: 'okr.eliminar', label: 'Eliminar objetivos e indicadores', description: 'Dar de baja objetivos (OKR) e indicadores (KPI) y restaurarlos; sus registros, planes y auditoría se conservan', grupo: 'OKR y KPI', roles: ['admin'] },
 
     // ─ Informes operativos ─
     { id: 'informes_operativos.ver', label: 'Ver informes operativos', description: 'Consultar informes semanales y mensuales de producción, obras, personal y proyección, y su historial', grupo: 'Informes operativos', roles: ['admin', 'supervisor', 'qa'] },

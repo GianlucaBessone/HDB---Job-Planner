@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
     columnOrderingFeature,
     columnVisibilityFeature,
@@ -107,6 +107,13 @@ export interface DataTableProps<T> {
     accionesSeleccion?: React.ReactNode;
     /** Clic o Enter en la fila. Los clics en botones, enlaces y campos de la fila no lo disparan. */
     onFila?: (fila: T) => void;
+    /**
+     * Detalle desplegable debajo de la fila (null = la fila no se despliega). Agrega una columna con el botón para
+     * desplegar; sin `onFila`, el clic en la fila también lo despliega.
+     */
+    detalle?: (fila: T) => React.ReactNode | null;
+    /** Nombre del detalle para el botón ("indicadores de OKR-001"). */
+    nombreDetalle?: (fila: T) => string;
     /** Fila resaltada (la abierta en el panel de detalle). */
     filaActiva?: string | null;
     claseFila?: (fila: T) => string | undefined;
@@ -195,6 +202,8 @@ export function DataTable<T>({
     conservarSeleccion = false,
     accionesSeleccion,
     onFila,
+    detalle,
+    nombreDetalle,
     filaActiva,
     claseFila,
     cargando = false,
@@ -211,6 +220,7 @@ export function DataTable<T>({
 
     // ¿La tabla es más ancha que su contenedor? Solo entonces la columna fija marca su borde.
     const contenedor = useRef<HTMLDivElement>(null);
+    const idBase = useId();
     const [desborda, setDesborda] = useState(false);
     const hayFija = columnas.some(c => c.fija);
     useEffect(() => {
@@ -291,7 +301,16 @@ export function DataTable<T>({
 
     const filas = table.getRowModel().rows;
     const visibles = table.getVisibleLeafColumns();
-    const totalColumnas = visibles.length + (seleccion ? 1 : 0);
+    const totalColumnas = visibles.length + (seleccion ? 1 : 0) + (detalle ? 1 : 0);
+
+    const [desplegadas, setDesplegadas] = useState<Set<string>>(new Set());
+    const alternarDetalle = (id: string) =>
+        setDesplegadas(prev => {
+            const n = new Set(prev);
+            if (n.has(id)) n.delete(id);
+            else n.add(id);
+            return n;
+        });
 
     const [plegados, setPlegados] = useState<Set<string>>(new Set());
     const grupos = useMemo(
@@ -345,27 +364,32 @@ export function DataTable<T>({
     };
 
     const clicFila = (e: React.MouseEvent, fila: T) => {
-        if (!onFila) return;
         if ((e.target as HTMLElement).closest(INTERACTIVO)) return;
-        onFila(fila);
+        if (onFila) onFila(fila);
+        else if (detalle && detalle(fila) !== null) alternarDetalle(idFila(fila));
     };
+    const filaClicable = !!onFila || !!detalle;
 
     const renderFila = (row: Row<typeof features, T>) => {
         const id = row.id;
         const activa = filaActiva === id;
         const seleccionada = !!seleccion?.ids.has(id);
         const elegible = !seleccionable || seleccionable(row.original);
+        const contenidoDetalle = detalle ? detalle(row.original) : null;
+        const desplegada = contenidoDetalle !== null && desplegadas.has(id);
+        const idDetalle = `${idBase}-detalle-${id}`;
         return (
+            <React.Fragment key={id}>
             <tr
-                key={id}
-                onClick={onFila ? e => clicFila(e, row.original) : undefined}
+                onClick={filaClicable ? e => clicFila(e, row.original) : undefined}
                 onKeyDown={onFila ? e => { if (e.key === 'Enter' && e.target === e.currentTarget) onFila(row.original); } : undefined}
                 tabIndex={onFila ? 0 : undefined}
                 aria-selected={seleccion ? seleccionada : undefined}
                 data-activa={activa || undefined}
                 className={cn(
                     'group/fila border-b border-border last:border-b-0 transition-colors duration-100',
-                    onFila && 'cursor-pointer',
+                    (onFila || contenidoDetalle !== null) && 'cursor-pointer',
+                    desplegada && 'border-b-0',
                     activa || seleccionada ? 'bg-brand-50 dark:bg-brand-950/40' : 'hover:bg-slate-50 dark:hover:bg-slate-800/40',
                     claseFila?.(row.original)
                 )}
@@ -379,6 +403,22 @@ export function DataTable<T>({
                             disabled={!elegible}
                             title={elegible ? undefined : motivoNoSeleccionable?.(row.original)}
                         />
+                    </td>
+                )}
+                {detalle && (
+                    <td className="w-8 !pr-0" data-sin-clic-fila>
+                        {contenidoDetalle !== null && (
+                            <button
+                                type="button"
+                                onClick={() => alternarDetalle(id)}
+                                aria-expanded={desplegada}
+                                aria-controls={desplegada ? idDetalle : undefined}
+                                aria-label={`${desplegada ? 'Ocultar' : 'Ver'} ${nombreDetalle ? nombreDetalle(row.original) : 'detalle'}`}
+                                className="btn-icon-inline flex items-center justify-center w-6 h-6 rounded text-muted-foreground hover:text-foreground hover:bg-surface-sunken"
+                            >
+                                <ChevronRight className={cn('w-4 h-4 transition-transform duration-150', desplegada && 'rotate-90')} aria-hidden="true" />
+                            </button>
+                        )}
                     </td>
                 )}
                 {row.getVisibleCells().map(cell => {
@@ -397,6 +437,14 @@ export function DataTable<T>({
                     );
                 })}
             </tr>
+            {desplegada && (
+                <tr id={idDetalle} className="border-b border-border last:border-b-0 bg-surface-sunken/60">
+                    <td colSpan={totalColumnas} className="!h-auto !py-0">
+                        {contenidoDetalle}
+                    </td>
+                </tr>
+            )}
+            </React.Fragment>
         );
     };
 
@@ -531,6 +579,11 @@ export function DataTable<T>({
                                         etiqueta="Seleccionar todas las filas"
                                         disabled={idsDatos.length === 0}
                                     />
+                                </th>
+                            )}
+                            {detalle && (
+                                <th className="sticky top-0 z-[1] w-8 bg-card shadow-[inset_0_-1px_0_rgb(var(--border))]">
+                                    <span className="sr-only">Detalle</span>
                                 </th>
                             )}
                             {table.getHeaderGroups()[0]?.headers.map(header => {

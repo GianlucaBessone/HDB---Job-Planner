@@ -5,6 +5,8 @@ import { exigirAcceso } from '@/lib/permisosServer';
 import { CAMPOS_DATASET_VINCULADO } from '@/lib/datos/datasetCampos';
 import { logAudit } from '@/lib/audit';
 import { recalcularAvanceOkr } from '@/lib/okrKpiEngine';
+import { bajaEsquema, mensajeZod } from '@/lib/okr/esquemas';
+import { bajaKpi, respuestaDeError } from '@/lib/okr/servidor';
 
 export const dynamic = 'force-dynamic';
 
@@ -14,8 +16,8 @@ export async function GET(req: NextRequest, { params: paramsPromise }: { params:
     if (auth instanceof NextResponse) return auth;
 
     try {
-        const kpi = await prisma.kpi.findUnique({
-            where: { id: params.id },
+        const kpi = await prisma.kpi.findFirst({
+            where: { id: params.id, eliminadoEn: null },
             include: {
                 okr: { select: { id: true, codigoOkr: true, nombre: true } },
                 responsableCarga: { select: { id: true, nombreCompleto: true } },
@@ -50,7 +52,7 @@ export async function PUT(req: NextRequest, { params: paramsPromise }: { params:
     try {
         const body = await req.json();
 
-        const existing = await prisma.kpi.findUnique({ where: { id: params.id } });
+        const existing = await prisma.kpi.findFirst({ where: { id: params.id, eliminadoEn: null } });
         if (!existing) {
             return NextResponse.json({ error: 'KPI no encontrado' }, { status: 404 });
         }
@@ -99,5 +101,35 @@ export async function PUT(req: NextRequest, { params: paramsPromise }: { params:
     } catch (error) {
         console.error('Error updating KPI:', error);
         return NextResponse.json({ error: 'Error del servidor al actualizar KPI' }, { status: 500 });
+    }
+}
+
+/** Baja lógica (requiere `okr.eliminar`): motivo, y el código escrito si tiene registros. Sus registros y planes se conservan. */
+export async function DELETE(req: NextRequest, { params: paramsPromise }: { params: Promise<{ id: string }> }) {
+    const params = await paramsPromise;
+    const auth = await exigirAcceso(req, ['okr.eliminar']);
+    if (auth instanceof NextResponse) return auth;
+
+    try {
+        const parsed = bajaEsquema.safeParse(await req.json().catch(() => ({})));
+        if (!parsed.success) return NextResponse.json(mensajeZod(parsed.error), { status: 400 });
+
+        const { kpi, impacto } = await bajaKpi(params.id, parsed.data, auth.userId);
+        await recalcularAvanceOkr(kpi.okrId);
+        await logAudit({
+            userId: auth.userId,
+            userName: auth.nombre,
+            action: 'DELETE',
+            entity: 'KPI',
+            entityId: params.id,
+            oldValue: { ...kpi, eliminadoEn: null, motivoEliminacion: null },
+            metadata: { bajaLogica: true, motivo: parsed.data.motivo, registros: impacto.registros, planesCerrados: impacto.planesCerrados },
+        });
+        return NextResponse.json({ success: true });
+    } catch (error) {
+        const r = respuestaDeError(error);
+        if (r) return NextResponse.json(r.cuerpo, { status: r.estado });
+        console.error('Error deleting KPI:', error);
+        return NextResponse.json({ error: 'No se pudo dar de baja el indicador' }, { status: 500 });
     }
 }

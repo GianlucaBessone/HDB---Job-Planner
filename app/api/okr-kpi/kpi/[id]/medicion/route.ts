@@ -41,7 +41,7 @@ export async function POST(req: NextRequest, { params: paramsPromise }: { params
         }
 
         // Verify KPI exists
-        const kpi = await prisma.kpi.findUnique({ where: { id: params.id } });
+        const kpi = await prisma.kpi.findFirst({ where: { id: params.id, eliminadoEn: null } });
         if (!kpi) {
             return NextResponse.json({ error: 'KPI no encontrado' }, { status: 404 });
         }

@@ -61,3 +61,11 @@ export function tonoAvance(porcentaje: number | null | undefined): TonoEstado {
     if (porcentaje >= 40) return 'warning';
     return 'danger';
 }
+
+/** Porcentaje entero para mostrar: no redondea a 100 lo que no llegó (99,7 → 99) ni a 0 lo que empezó (0,3 → 1). */
+export function porcentajeEntero(p: number): number {
+    const r = Math.round(p);
+    if (r >= 100 && p < 100) return 99;
+    if (r <= 0 && p > 0) return 1;
+    return r;
+}

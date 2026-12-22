@@ -3,7 +3,7 @@
 import { useEffect } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { ArrowRight, KeyRound, LayoutGrid, Palette, Radio, Settings, Users } from 'lucide-react';
+import { ArrowRight, KeyRound, LayoutGrid, Palette, Radio, Settings, Target, Users } from 'lucide-react';
 import ModuleHeader from '@/components/ModuleHeader';
 import { Panel } from '@/components/ui';
 import { useViewState } from '@/lib/hooks/useViewState';
@@ -33,6 +33,13 @@ const DESTINOS = [
         icono: <Radio />,
         contenido: 'Alerta diaria de carga de horas, fichaje en la base (GPS y QR) y causas de registro de tiempo',
         vista: '/monitoreo-fichadas',
+    },
+    {
+        href: '/okr-kpi?tab=okr&areas=1',
+        titulo: 'Objetivos e indicadores → Áreas y sectores',
+        icono: <Target />,
+        contenido: 'Áreas y sectores que organizan los objetivos. Quién puede eliminar objetivos e indicadores se define en Accesos ("Eliminar objetivos e indicadores")',
+        vista: '/okr-kpi',
     },
     {
         href: '/clients',

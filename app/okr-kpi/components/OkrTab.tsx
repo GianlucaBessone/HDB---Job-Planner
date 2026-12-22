@@ -1,244 +1,428 @@
 'use client';
 
-import React, { useEffect, useState, useCallback } from 'react';
-import { Plus, Target, Users, Calendar, Edit2, ChevronRight, BarChart3, X } from 'lucide-react';
-import SemaforoIcon from './SemaforoIcon';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
+import { AlertTriangle, ArchiveRestore, Building2, Layers, ListTree, Pencil, Plus, Target, Trash2 } from 'lucide-react';
+import { showToast } from '@/components/Toast';
+import {
+    BarraAvance, Button, DataTable, EmptyState, EstadoCumplimiento, FilterBar, MenuAcciones, Tooltip, useFiltros,
+    type AccionMenu, type ColumnaTabla, type DefinicionFiltro, type PersonaOpcion,
+} from '@/components/ui';
+import { cn } from '@/lib/cn';
+import { useViewState } from '@/lib/hooks/useViewState';
+import { useAcceso } from '@/lib/store/useAccessStore';
+import { coincideBusqueda, coincideFiltro, opcionesDesde } from '@/lib/tablas/filtrar';
+import { ETIQUETA_TIPO_OKR, TIPOS_OKR, type TipoOkr } from '@/lib/okr/objetivos';
+import type { AreaFila, OkrFila } from '@/lib/okr/tipos';
+import OkrFormulario from './okr/OkrFormulario';
+import AreasSectores from './okr/AreasSectores';
+import DetalleKpisOkr from './okr/DetalleKpisOkr';
+import OkrEliminados from './okr/OkrEliminados';
+import { BajaElemento, type ElementoBaja } from './okr/BajaElemento';
+import { fechaCorta } from './okr/formato';
 
-import PersonaSelect from '@/components/ui/PersonaSelect';
-export default function OkrTab({ user, isActive = true, onNavigateToKpi }: { user: any; isActive?: boolean; onNavigateToKpi?: () => void }) {
-    const [okrs, setOkrs] = useState<any[]>([]);
-    const [operators, setOperators] = useState<any[]>([]);
-    const [loading, setLoading] = useState(true);
-    const [showModal, setShowModal] = useState(false);
-    const [editingOkr, setEditingOkr] = useState<any>(null);
+interface OkrTabProps {
+    user?: unknown;
+    isActive?: boolean;
+    onNavigateToKpi?: () => void;
+}
 
-    const fetchOkrs = useCallback(async () => {
+const ATENCION = 'atencion';
+
+/** Objetivos (OKR): tabla compacta con filtros, agrupada por área, con sus indicadores desplegables. */
+export default function OkrTab({ isActive = true, onNavigateToKpi }: OkrTabProps) {
+    const { puede } = useAcceso();
+    const puedeGestionar = puede('okr.gestionar');
+    const puedeEliminar = puede('okr.eliminar');
+
+    const [okrs, setOkrs] = useState<OkrFila[]>([]);
+    const [areas, setAreas] = useState<AreaFila[]>([]);
+    const [personas, setPersonas] = useState<PersonaOpcion[]>([]);
+    const [cargando, setCargando] = useState(true);
+    const [error, setError] = useState<string | null>(null);
+    const [cargado, setCargado] = useState(false);
+
+    const [vista, setVista] = useViewState<{ agrupar: boolean; eliminados: boolean }>('okr-vista', { agrupar: true, eliminados: false });
+    const filtros = useFiltros('okr-lista');
+
+    const [formulario, setFormulario] = useState<{ okr: OkrFila | null } | null>(null);
+    const [verAreas, setVerAreas] = useState(false);
+    const [baja, setBaja] = useState<ElementoBaja | null>(null);
+    const [version, setVersion] = useState(0);
+
+    // ?areas=1 (desde Configuración) abre el catálogo de áreas.
+    const params = useSearchParams();
+    useEffect(() => {
+        if (params.get('areas') === '1' && puedeGestionar) setVerAreas(true);
+    }, [params, puedeGestionar]);
+
+    const cargar = useCallback(async () => {
+        setCargando(true);
+        setError(null);
         try {
-            const res = await fetch('/api/okr-kpi/okr');
-            if (res.ok) setOkrs(await res.json());
-        } catch (err) { console.error(err); }
-        finally { setLoading(false); }
-    }, []);
-
-    const fetchOperators = useCallback(async () => {
-        try {
-            const res = await fetch('/api/operators');
-            if (res.ok) {
-                const data = await res.json();
-                setOperators(data.filter((o: any) => o.activo));
+            const [rOkr, rAreas, rPersonas] = await Promise.all([
+                fetch('/api/okr-kpi/okr'),
+                fetch('/api/okr-kpi/areas'),
+                fetch('/api/operators'),
+            ]);
+            if (!rOkr.ok) throw new Error((await rOkr.json().catch(() => null))?.error || 'No se pudieron leer los objetivos');
+            setOkrs(await rOkr.json());
+            if (rAreas.ok) setAreas(await rAreas.json());
+            if (rPersonas.ok) {
+                const lista = await rPersonas.json();
+                if (Array.isArray(lista)) setPersonas(lista.filter((p: { activo?: boolean }) => p.activo !== false));
             }
-        } catch (err) { console.error(err); }
-    }, []);
-
-    useEffect(() => { 
-        if (isActive) {
-            fetchOkrs(); 
-            fetchOperators(); 
+            setCargado(true);
+        } catch (e) {
+            setError(e instanceof Error ? e.message : 'No se pudieron leer los objetivos');
+        } finally {
+            setCargando(false);
         }
-    }, [fetchOkrs, fetchOperators, isActive]);
+    }, []);
 
-    const handleSave = async (data: any) => {
-        const url = editingOkr ? `/api/okr-kpi/okr/${editingOkr.id}` : '/api/okr-kpi/okr';
-        const method = editingOkr ? 'PUT' : 'POST';
-        try {
-            const res = await fetch(url, {
-                method,
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(data),
-            });
-            if (res.ok) {
-                setShowModal(false);
-                setEditingOkr(null);
-                fetchOkrs();
-            }
-        } catch (err) { console.error(err); }
+    useEffect(() => {
+        if (isActive && !cargado) cargar();
+    }, [isActive, cargado, cargar]);
+
+    const recargar = () => {
+        setVersion(v => v + 1);
+        cargar();
     };
 
-    if (loading) return <div className="flex items-center justify-center py-20"><div className="w-10 h-10 border-4 border-emerald-200 border-t-emerald-600 rounded-full animate-spin" /></div>;
+    // ── Filtros ────────────────────────────────────────────────────────────
+    const definiciones: DefinicionFiltro[] = useMemo(() => {
+        const nombreArea = new Map<string, string>();
+        areas.forEach(a => {
+            nombreArea.set(a.id, a.nombre);
+            a.sectores.forEach(s => nombreArea.set(s.id, `${s.nombre} (${a.nombre})`));
+        });
+        const nombrePersona = new Map(okrs.filter(o => o.responsable).map(o => [o.responsable!.id, o.responsable!.nombreCompleto]));
+        const areasElegidas = filtros.valores.area ?? [];
+        const paraSector = areasElegidas.length > 0 ? okrs.filter(o => areasElegidas.includes(o.area?.id ?? '')) : okrs;
+        return [
+            { id: 'tipo', etiqueta: 'Tipo', opciones: opcionesDesde(okrs, o => o.tipo, t => ETIQUETA_TIPO_OKR[t as TipoOkr] ?? t).sort((a, b) => TIPOS_OKR.indexOf(a.valor as TipoOkr) - TIPOS_OKR.indexOf(b.valor as TipoOkr)) },
+            { id: 'area', etiqueta: 'Área', opciones: opcionesDesde(okrs, o => o.area?.id ?? '', id => (id ? nombreArea.get(id) ?? 'Área' : 'Sin área')) },
+            { id: 'sector', etiqueta: 'Sector', opciones: opcionesDesde(paraSector, o => o.sector?.id ?? '', id => (id ? nombreArea.get(id) ?? 'Sector' : 'Sin sector')) },
+            { id: 'cumplimiento', etiqueta: 'Cumplimiento', opciones: opcionesDesde(okrs, o => o.estadoCumplimiento, c => ({ Verde: 'Cumple', Amarillo: 'En riesgo', Rojo: 'No cumple', 'Sin datos': 'Sin datos' } as Record<string, string>)[c] ?? c) },
+            { id: 'estado', etiqueta: 'Estado', opciones: opcionesDesde(okrs, o => o.estado) },
+            { id: 'responsable', etiqueta: 'Responsable', opciones: opcionesDesde(okrs, o => o.responsable?.id ?? '', id => (id ? nombrePersona.get(id) ?? id : 'Sin responsable')) },
+            { id: ATENCION, etiqueta: 'Atención', multiple: false, opciones: [{ valor: 'si', etiqueta: 'Requieren atención', cantidad: okrs.filter(o => o.motivos.length > 0).length }] },
+        ];
+    }, [okrs, areas, filtros.valores.area]);
 
-    return (
-        <div className="space-y-6">
-            <div className="flex justify-between items-center">
-                <div>
-                    <h2 className="text-xl font-bold text-slate-800 dark:text-slate-100">Objetivos Estratégicos (OKR)</h2>
-                    <p className="text-sm text-slate-400">Gestión de OKRs alineados con ISO 9001:2015</p>
+    const filtrados = useMemo(() => {
+        const v = filtros.valores;
+        return okrs.filter(o =>
+            coincideBusqueda(filtros.busqueda, [o.codigoOkr, o.nombre, o.area?.nombre, o.sector?.nombre, o.responsable?.nombreCompleto, ...o.kpis.map(k => `${k.codigoKpi} ${k.nombre}`)]) &&
+            coincideFiltro(v.tipo, o.tipo) &&
+            coincideFiltro(v.area, o.area?.id ?? '') &&
+            coincideFiltro(v.sector, o.sector?.id ?? '') &&
+            coincideFiltro(v.cumplimiento, o.estadoCumplimiento) &&
+            coincideFiltro(v.estado, o.estado) &&
+            coincideFiltro(v.responsable, o.responsable?.id ?? '') &&
+            (!(v[ATENCION]?.length) || o.motivos.length > 0)
+        );
+    }, [okrs, filtros.busqueda, filtros.valores]);
+
+    const resumen = useMemo(() => {
+        const activos = okrs.filter(o => o.estado === 'Activo');
+        return {
+            activos: activos.length,
+            atencion: activos.filter(o => o.motivos.length > 0).length,
+            pendientes: activos.reduce((n, o) => n + o.kpis.filter(k => k.pendiente).length, 0),
+        };
+    }, [okrs]);
+
+    // ── Acciones ───────────────────────────────────────────────────────────
+    const accionesFila = useCallback((o: OkrFila): AccionMenu[] => [
+        ...(puedeGestionar ? [{ id: 'editar', etiqueta: 'Editar', icono: <Pencil />, onClick: () => setFormulario({ okr: o }) }] : []),
+        ...(onNavigateToKpi ? [{ id: 'kpi', etiqueta: 'Ir a Indicadores', icono: <ListTree />, onClick: onNavigateToKpi }] : []),
+        ...(puedeEliminar ? [{ id: 'eliminar', etiqueta: 'Eliminar objetivo', icono: <Trash2 />, peligro: true, onClick: () => setBaja({ tipo: 'okr', id: o.id, codigo: o.codigoOkr, nombre: o.nombre }) }] : []),
+    ], [puedeGestionar, puedeEliminar, onNavigateToKpi]);
+
+    const columnas: ColumnaTabla<OkrFila>[] = useMemo(() => [
+        {
+            id: 'codigo', encabezado: 'Código', ancho: 96, ocultable: false,
+            valor: o => o.codigoOkr,
+            celda: o => <span className="font-mono text-xs text-muted-foreground">{o.codigoOkr}</span>,
+        },
+        {
+            id: 'objetivo', encabezado: 'Objetivo', ocultable: false,
+            valor: o => o.nombre,
+            celda: o => (
+                <div className="min-w-[12rem] max-w-[24rem]">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                        <span className="font-medium text-foreground truncate" title={o.nombre}>{o.nombre}</span>
+                        {o.motivos.length > 0 && (
+                            <Tooltip content={<ul className="text-left space-y-0.5">{o.motivos.map(m => <li key={m.tipo}>{m.texto}</li>)}</ul>}>
+                                <span tabIndex={0} className="inline-flex shrink-0 text-warning-700 dark:text-warning-300 cursor-help" aria-label={`Requiere atención: ${o.motivos.map(m => m.texto).join('; ')}`}>
+                                    <AlertTriangle className="w-3.5 h-3.5" aria-hidden="true" />
+                                </span>
+                            </Tooltip>
+                        )}
+                    </div>
+                    <div className="text-xs text-muted-foreground truncate">
+                        {ETIQUETA_TIPO_OKR[o.tipo] ?? o.tipo}
+                        {o.estado !== 'Activo' && <> · <span className="font-medium">{o.estado}</span></>}
+                        {o.metaGlobal && <> · {o.metaGlobal}</>}
+                    </div>
                 </div>
-                <button onClick={() => { setEditingOkr(null); setShowModal(true); }} className="flex items-center gap-2 h-9 px-4 bg-emerald-600 text-white rounded-lg font-bold text-sm hover:bg-emerald-700 transition-all">
-                    <Plus className="w-4 h-4" /> Nuevo OKR
-                </button>
-            </div>
-
-            {okrs.length === 0 ? (
-                <div className="bg-card text-card-foreground border border-dashed border-slate-300 dark:border-slate-700 rounded-2xl p-12 text-center">
-                    <Target className="w-12 h-12 mx-auto mb-4 text-slate-300 dark:text-slate-600" />
-                    <h3 className="text-lg font-bold text-slate-600 dark:text-slate-300 mb-1">Sin OKRs</h3>
-                    <p className="text-sm text-slate-400">Creá tu primer Objetivo Estratégico</p>
+            ),
+        },
+        {
+            id: 'area', encabezado: 'Área / sector',
+            valor: o => [o.area?.nombre, o.sector?.nombre].filter(Boolean).join(' / ') || null,
+            celda: o => o.area ? (
+                <div className="max-w-[10rem]">
+                    <div className="truncate" title={o.area.nombre}>{o.area.nombre}</div>
+                    {o.sector && <div className="text-xs text-muted-foreground truncate">{o.sector.nombre}</div>}
+                </div>
+            ) : null,
+        },
+        {
+            id: 'responsable', encabezado: 'Responsable',
+            valor: o => o.responsable?.nombreCompleto ?? null,
+            celda: o => o.responsable ? <span className="block max-w-[9rem] truncate" title={o.responsable.nombreCompleto}>{o.responsable.nombreCompleto}</span> : null,
+        },
+        {
+            id: 'vigencia', encabezado: 'Vigencia', ayuda: 'Inicio y fin del objetivo; entre paréntesis, la frecuencia de revisión.',
+            valor: o => o.fechaFin ?? o.fechaInicio,
+            celda: o => (o.fechaInicio || o.fechaFin) ? (
+                <div className="whitespace-nowrap tabular-nums">
+                    <div>{fechaCorta(o.fechaInicio)} – {fechaCorta(o.fechaFin)}</div>
+                    {o.frecuenciaRevision && <div className="text-xs text-muted-foreground">Revisión {o.frecuenciaRevision.toLowerCase()}</div>}
+                </div>
+            ) : null,
+        },
+        {
+            id: 'avance', encabezado: 'Avance', ancho: 168,
+            ayuda: 'Promedio del cumplimiento de los indicadores activos que tienen datos (hasta 100 % cada uno). Verde desde 100 %, amarillo desde 70 %.',
+            valor: o => (o.conDatos > 0 ? o.porcentajeAvance : null),
+            celda: o => o.conDatos > 0 ? (
+                <div>
+                    <BarraAvance porcentaje={o.porcentajeAvance} estado={o.estadoCumplimiento} etiqueta={`Avance de ${o.codigoOkr}`} />
+                    <div className="flex flex-wrap items-center gap-x-2 mt-0.5 text-xs">
+                        <EstadoCumplimiento estado={o.estadoCumplimiento} variante="punto" className="text-xs" />
+                        {o.conDatos < o.totalKpis && <span className="text-muted-foreground whitespace-nowrap">{o.conDatos} de {o.totalKpis} con datos</span>}
+                    </div>
                 </div>
             ) : (
-                <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-                    {okrs.map((okr: any) => (
-                        <div key={okr.id} className="bg-card text-card-foreground border border-slate-200 dark:border-slate-700 rounded-2xl shadow-sm hover:shadow-md transition-all flex flex-col overflow-hidden group">
-                            <div className="p-4 flex-1">
-                                <div className="flex items-center justify-between mb-2">
-                                    <span className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-900/30 px-2 py-0.5 rounded-md uppercase tracking-wider">{okr.codigoOkr}</span>
-                                    <div className="flex items-center gap-1.5">
-                                        <span className={`text-[11px] font-bold px-2 py-0.5 rounded-md uppercase ${
-                                            okr.estado === 'Activo' ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400' :
-                                            okr.estado === 'Cerrado' ? 'bg-slate-100 text-slate-600 dark:bg-slate-700 dark:text-slate-300' :
-                                            'bg-rose-50 text-rose-600 dark:bg-rose-900/30 dark:text-rose-400'
-                                        }`}>{okr.estado}</span>
-                                        <button onClick={() => { setEditingOkr(okr); setShowModal(true); }} className="p-1 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg opacity-0 group-hover:opacity-100 transition-opacity">
-                                            <Edit2 className="w-3.5 h-3.5 text-slate-400" />
-                                        </button>
-                                    </div>
-                                </div>
-                                <h3 className="text-base font-bold text-slate-800 dark:text-slate-100 mb-1 flex items-center gap-2">
-                                    <Target className="w-4 h-4 text-emerald-500 shrink-0" />
-                                    <span className="truncate">{okr.nombre}</span>
-                                </h3>
-                                {okr.descripcion && <p className="text-xs text-slate-500 dark:text-slate-400 line-clamp-2 mb-3">{okr.descripcion}</p>}
-                                <div className="flex flex-wrap gap-2 text-xs text-slate-400">
-                                    {okr.responsable && <span className="flex items-center gap-1"><Users className="w-3 h-3" />{okr.responsable.nombreCompleto}</span>}
-                                    {okr.fechaInicio && <span className="flex items-center gap-1"><Calendar className="w-3 h-3" />{new Date(okr.fechaInicio).toLocaleDateString('es-AR')}</span>}
-                                    <span className="flex items-center gap-1"><BarChart3 className="w-3 h-3" />{okr.kpis?.length || 0} KPIs</span>
-                                </div>
-                            </div>
-                            <div className="border-t border-slate-100 dark:border-slate-700 p-3 flex items-center justify-between bg-slate-50/50 dark:bg-slate-900/30">
-                                <div className="flex items-center gap-2">
-                                    <SemaforoIcon estado={okr.estadoCumplimiento} size="sm" />
-                                    <div className="w-24 h-2 bg-slate-200 dark:bg-slate-700 rounded-full overflow-hidden">
-                                        <div className={`h-full rounded-full transition-all ${
-                                            okr.porcentajeAvance >= 100 ? 'bg-emerald-500' :
-                                            okr.porcentajeAvance >= 70 ? 'bg-amber-500' : 'bg-rose-500'
-                                        }`} style={{ width: `${Math.min(okr.porcentajeAvance, 100)}%` }} />
-                                    </div>
-                                    <span className="text-xs font-bold text-slate-600 dark:text-slate-300">{Math.round(okr.porcentajeAvance)}%</span>
-                                </div>
-                            </div>
-                        </div>
-                    ))}
-                </div>
-            )}
+                <span className="text-xs text-muted-foreground">{o.totalKpis === 0 ? 'Sin indicadores' : 'Sin datos todavía'}</span>
+            ),
+        },
+        {
+            id: 'cumplimiento', encabezado: 'Cumplimiento', oculta: true,
+            valor: o => ({ Verde: 'Cumple', Amarillo: 'En riesgo', Rojo: 'No cumple' } as Record<string, string>)[o.estadoCumplimiento] ?? 'Sin datos',
+        },
+        {
+            id: 'kpis', encabezado: 'KPI', alinear: 'fin', ayuda: 'Indicadores activos del objetivo; debajo, los que no cumplen y los que no se registraron en su último período.',
+            valor: o => o.totalKpis,
+            celda: o => {
+                const noCumplen = o.kpis.filter(k => k.estado === 'Activo' && k.estadoCumplimiento === 'No Cumple').length;
+                const pendientes = o.kpis.filter(k => k.pendiente).length;
+                return (
+                    <div className="flex flex-col items-end leading-tight">
+                        <span>{o.totalKpis}</span>
+                        {noCumplen > 0 && <span className="text-xs whitespace-nowrap text-danger-700 dark:text-danger-400">{noCumplen} no cumple{noCumplen === 1 ? '' : 'n'}</span>}
+                        {pendientes > 0 && <span className="text-xs whitespace-nowrap text-info-700 dark:text-info-300">{pendientes} sin registrar</span>}
+                    </div>
+                );
+            },
+        },
+        {
+            id: 'atencion', encabezado: 'Atención', alinear: 'fin', oculta: true,
+            ayuda: 'Cantidad de motivos: vigencia vencida, avance en rojo, indicadores que no cumplen o sin registrar, planes vencidos.',
+            valor: o => o.motivos.length,
+        },
+        {
+            id: 'acciones', encabezado: 'Acciones', ocultable: false, ordenable: false, exportable: false, alinear: 'fin', ancho: 56, fija: 'fin',
+            celda: o => {
+                const acciones = accionesFila(o);
+                return acciones.length > 0 ? <MenuAcciones etiqueta={`Acciones de ${o.codigoOkr}`} acciones={acciones} /> : null;
+            },
+        },
+    ], [accionesFila]);
 
-            {showModal && (
-                <OkrFormModal
-                    okr={editingOkr}
-                    operators={operators}
-                    onClose={() => { setShowModal(false); setEditingOkr(null); }}
-                    onSave={handleSave}
+    const ordenAreas = useMemo(() => areas.map(a => a.nombre), [areas]);
+
+    // ── Vista ──────────────────────────────────────────────────────────────
+    if (vista.eliminados && puedeEliminar) {
+        return (
+            <div className="space-y-3">
+                <BarraVista
+                    eliminados
+                    puedeEliminar={puedeEliminar}
+                    onEliminados={v => setVista({ eliminados: v })}
+                />
+                <OkrEliminados version={version} onRestaurado={recargar} />
+            </div>
+        );
+    }
+
+    const sinObjetivos = cargado && okrs.length === 0;
+
+    return (
+        <div className="space-y-3">
+            <BarraVista
+                eliminados={false}
+                puedeEliminar={puedeEliminar}
+                onEliminados={v => setVista({ eliminados: v })}
+                resumen={cargado && okrs.length > 0 ? (
+                    <>
+                        {resumen.activos} {resumen.activos === 1 ? 'objetivo activo' : 'objetivos activos'}
+                        {resumen.atencion > 0 && (
+                            <> · <button type="button" className="btn-icon-inline text-warning-700 dark:text-warning-300 hover:underline" onClick={() => filtros.setValor(ATENCION, ['si'])}>
+                                {resumen.atencion} {resumen.atencion === 1 ? 'requiere' : 'requieren'} atención
+                            </button></>
+                        )}
+                        {resumen.pendientes > 0 && <> · {resumen.pendientes} {resumen.pendientes === 1 ? 'indicador sin registrar' : 'indicadores sin registrar'} en su último período</>}
+                    </>
+                ) : null}
+                acciones={puedeGestionar ? (
+                    <>
+                        <Button variant="secondary" size="sm" icon={<Building2 />} onClick={() => setVerAreas(true)}>Áreas y sectores</Button>
+                        <Button size="sm" icon={<Plus />} onClick={() => setFormulario({ okr: null })}>Nuevo objetivo</Button>
+                    </>
+                ) : null}
+            />
+
+            {!sinObjetivos && (
+                <FilterBar
+                    busqueda={filtros.busqueda}
+                    onBusqueda={filtros.setBusqueda}
+                    placeholder="Buscar por código, objetivo, área, responsable o indicador…"
+                    filtros={definiciones}
+                    valores={filtros.valores}
+                    onCambio={(id, valores) => {
+                        filtros.setValor(id, valores);
+                        // El sector depende del área: al cambiar el área se limpia.
+                        if (id === 'area') filtros.setValor('sector', []);
+                    }}
+                    onLimpiar={filtros.limpiar}
+                    extra={
+                        <button
+                            type="button"
+                            className={cn('btn btn-sm', vista.agrupar ? 'btn-tonal' : 'btn-ghost')}
+                            aria-pressed={vista.agrupar}
+                            onClick={() => setVista({ agrupar: !vista.agrupar })}
+                        >
+                            <Layers aria-hidden="true" /> Agrupar por área
+                        </button>
+                    }
                 />
             )}
+
+            <DataTable
+                etiqueta="Objetivos"
+                datos={filtrados}
+                columnas={columnas}
+                idFila={o => o.id}
+                nombreFila={o => `${o.codigoOkr} ${o.nombre}`}
+                unidad={['objetivo', 'objetivos']}
+                claveVista="okr"
+                ordenInicial={{ id: 'codigo' }}
+                agrupar={vista.agrupar ? {
+                    clave: o => o.area?.nombre ?? null,
+                    orden: ordenAreas,
+                    sinGrupo: 'Sin área',
+                    resumen: filas => {
+                        const atencion = filas.filter(f => f.motivos.length > 0).length;
+                        return atencion > 0 ? <span className="text-warning-700 dark:text-warning-300">{atencion} {atencion === 1 ? 'requiere' : 'requieren'} atención</span> : null;
+                    },
+                } : null}
+                detalle={o => (
+                    <DetalleKpisOkr
+                        okr={o}
+                        puedeEliminar={puedeEliminar}
+                        onIrAIndicadores={onNavigateToKpi}
+                        onEliminarKpi={k => setBaja({ tipo: 'kpi', id: k.id, codigo: k.codigoKpi, nombre: k.nombre })}
+                    />
+                )}
+                nombreDetalle={o => `indicadores de ${o.codigoOkr}`}
+                claseFila={o => (o.estado !== 'Activo' ? 'opacity-70' : undefined)}
+                exportar="objetivos"
+                cargando={cargando}
+                error={error}
+                onReintentar={cargar}
+                vacio={sinObjetivos ? (
+                    <EmptyState
+                        icon={<Target className="w-6 h-6" />}
+                        title="Todavía no hay objetivos"
+                        description="Un objetivo agrupa los indicadores que miden su cumplimiento."
+                        action={puedeGestionar ? <Button icon={<Plus />} onClick={() => setFormulario({ okr: null })}>Nuevo objetivo</Button> : undefined}
+                    />
+                ) : (
+                    <EmptyState title="Ningún objetivo coincide con los filtros" action={<Button variant="secondary" onClick={filtros.limpiar}>Limpiar filtros</Button>} />
+                )}
+            />
+
+            <OkrFormulario
+                abierto={!!formulario}
+                okr={formulario?.okr ?? null}
+                areas={areas}
+                personas={personas}
+                onCerrar={() => setFormulario(null)}
+                onGuardado={o => {
+                    setFormulario(null);
+                    showToast(formulario?.okr ? `Objetivo ${o.codigoOkr} guardado` : `Objetivo ${o.codigoOkr} creado`);
+                    recargar();
+                }}
+                onGestionarAreas={() => setVerAreas(true)}
+            />
+
+            <AreasSectores
+                abierto={verAreas}
+                onCerrar={() => setVerAreas(false)}
+                onCambio={lista => {
+                    setAreas(lista);
+                    // Un cambio de nombre se ve en la tabla.
+                    cargar();
+                }}
+            />
+
+            <BajaElemento
+                elemento={baja}
+                onCancelar={() => setBaja(null)}
+                onHecho={mensaje => {
+                    setBaja(null);
+                    showToast(mensaje);
+                    recargar();
+                }}
+            />
         </div>
     );
 }
 
-
-
-function OkrFormModal({ okr, operators, onClose, onSave }: {
-    okr: any;
-    operators: any[];
-    onClose: () => void;
-    onSave: (data: any) => void;
+/** Resumen a la izquierda; acciones y "Dados de baja" a la derecha. */
+function BarraVista({
+    resumen,
+    acciones,
+    eliminados,
+    puedeEliminar,
+    onEliminados,
+}: {
+    resumen?: React.ReactNode;
+    acciones?: React.ReactNode;
+    eliminados: boolean;
+    puedeEliminar: boolean;
+    onEliminados: (v: boolean) => void;
 }) {
-    const [form, setForm] = useState({
-        nombre: okr?.nombre || '',
-        descripcion: okr?.descripcion || '',
-        areaResponsable: okr?.areaResponsable || '',
-        responsableId: okr?.responsableId || '',
-        fechaInicio: okr?.fechaInicio ? new Date(okr.fechaInicio).toISOString().split('T')[0] : '',
-        fechaFin: okr?.fechaFin ? new Date(okr.fechaFin).toISOString().split('T')[0] : '',
-        frecuenciaRevision: okr?.frecuenciaRevision || '',
-        metaGlobal: okr?.metaGlobal || '',
-        estado: okr?.estado || 'Activo',
-        observaciones: okr?.observaciones || '',
-    });
-
-    const [saving, setSaving] = useState(false);
-
-    const handleSubmit = async (e: React.FormEvent) => {
-        e.preventDefault();
-        setSaving(true);
-        await onSave({
-            ...form,
-            responsableId: form.responsableId || null,
-        });
-        setSaving(false);
-    };
-
     return (
-        <div className="fixed inset-0 bg-slate-950/50 z-[200] flex items-start justify-center pt-[5vh] overflow-y-auto">
-            <div className="bg-card text-card-foreground rounded-2xl shadow-2xl w-full max-w-2xl mx-4 border border-slate-200 dark:border-slate-700 animate-in fade-in zoom-in-95 duration-200 mb-8">
-                <div className="flex items-center justify-between p-5 border-b border-slate-200 dark:border-slate-700">
-                    <h2 className="text-lg font-bold text-slate-800 dark:text-slate-100">{okr ? 'Editar OKR' : 'Nuevo OKR'}</h2>
-                    <button onClick={onClose} className="p-2 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-xl"><X className="w-5 h-5 text-slate-400" /></button>
-                </div>
-                <form onSubmit={handleSubmit} className="p-5 space-y-4">
-                    <div>
-                        <label className="block mb-1 text-[13px] font-medium text-slate-700 dark:text-slate-200">Nombre *</label>
-                        <input value={form.nombre} onChange={e => setForm(p => ({ ...p, nombre: e.target.value }))} required className="w-full h-10 px-3 border border-slate-200 dark:border-slate-600 rounded-lg text-sm bg-card text-slate-800 dark:text-slate-100 focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 outline-none" placeholder="Ej: Mejorar la satisfacción del cliente" />
-                    </div>
-                    <div>
-                        <label className="block mb-1 text-[13px] font-medium text-slate-700 dark:text-slate-200">Descripción</label>
-                        <textarea value={form.descripcion} onChange={e => setForm(p => ({ ...p, descripcion: e.target.value }))} rows={3} className="w-full px-3 py-2 border border-slate-200 dark:border-slate-600 rounded-lg text-sm bg-card text-slate-800 dark:text-slate-100 focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 outline-none resize-none" />
-                    </div>
-                    <div className="grid grid-cols-2 gap-4">
-                        <div>
-                            <label className="block mb-1 text-[13px] font-medium text-slate-700 dark:text-slate-200">Área Responsable</label>
-                            <input value={form.areaResponsable} onChange={e => setForm(p => ({ ...p, areaResponsable: e.target.value }))} className="w-full h-10 px-3 border border-slate-200 dark:border-slate-600 rounded-lg text-sm bg-card text-slate-800 dark:text-slate-100 focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 outline-none" />
-                        </div>
-                        <div>
-                            <label className="block mb-1 text-[13px] font-medium text-slate-700 dark:text-slate-200">Responsable</label>
-                            <PersonaSelect aria-label="Responsable" personas={operators} value={form.responsableId} onChange={id => setForm(p => ({ ...p, responsableId: id }))} placeholder="Seleccionar..." />
-                        </div>
-                    </div>
-                    <div className="grid grid-cols-2 gap-4">
-                        <div>
-                            <label className="block mb-1 text-[13px] font-medium text-slate-700 dark:text-slate-200">Fecha Inicio</label>
-                            <input type="date" value={form.fechaInicio} onChange={e => setForm(p => ({ ...p, fechaInicio: e.target.value }))} className="w-full h-10 px-3 border border-slate-200 dark:border-slate-600 rounded-lg text-sm bg-card text-slate-800 dark:text-slate-100 focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 outline-none" />
-                        </div>
-                        <div>
-                            <label className="block mb-1 text-[13px] font-medium text-slate-700 dark:text-slate-200">Fecha Fin</label>
-                            <input type="date" value={form.fechaFin} onChange={e => setForm(p => ({ ...p, fechaFin: e.target.value }))} className="w-full h-10 px-3 border border-slate-200 dark:border-slate-600 rounded-lg text-sm bg-card text-slate-800 dark:text-slate-100 focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 outline-none" />
-                        </div>
-                    </div>
-                    <div className="grid grid-cols-2 gap-4">
-                        <div>
-                            <label className="block mb-1 text-[13px] font-medium text-slate-700 dark:text-slate-200">Frecuencia Revisión</label>
-                            <select value={form.frecuenciaRevision} onChange={e => setForm(p => ({ ...p, frecuenciaRevision: e.target.value }))} className="w-full h-10 px-3 border border-slate-200 dark:border-slate-600 rounded-lg text-sm bg-card text-slate-800 dark:text-slate-100 focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 outline-none">
-                                <option value="">Seleccionar...</option>
-                                <option value="Mensual">Mensual</option>
-                                <option value="Trimestral">Trimestral</option>
-                                <option value="Semestral">Semestral</option>
-                                <option value="Anual">Anual</option>
-                            </select>
-                        </div>
-                        {okr && (
-                            <div>
-                                <label className="block mb-1 text-[13px] font-medium text-slate-700 dark:text-slate-200">Estado</label>
-                                <select value={form.estado} onChange={e => setForm(p => ({ ...p, estado: e.target.value }))} className="w-full h-10 px-3 border border-slate-200 dark:border-slate-600 rounded-lg text-sm bg-card text-slate-800 dark:text-slate-100 focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 outline-none">
-                                    <option value="Activo">Activo</option>
-                                    <option value="Cerrado">Cerrado</option>
-                                    <option value="Cancelado">Cancelado</option>
-                                </select>
-                            </div>
-                        )}
-                    </div>
-                    <div>
-                        <label className="block mb-1 text-[13px] font-medium text-slate-700 dark:text-slate-200">Meta Global</label>
-                        <textarea value={form.metaGlobal} onChange={e => setForm(p => ({ ...p, metaGlobal: e.target.value }))} rows={2} className="w-full px-3 py-2 border border-slate-200 dark:border-slate-600 rounded-lg text-sm bg-card text-slate-800 dark:text-slate-100 focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 outline-none resize-none" placeholder="Descripción de la meta global del OKR" />
-                    </div>
-                    <div>
-                        <label className="block mb-1 text-[13px] font-medium text-slate-700 dark:text-slate-200">Observaciones</label>
-                        <textarea value={form.observaciones} onChange={e => setForm(p => ({ ...p, observaciones: e.target.value }))} rows={2} className="w-full px-3 py-2 border border-slate-200 dark:border-slate-600 rounded-lg text-sm bg-card text-slate-800 dark:text-slate-100 focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 outline-none resize-none" />
-                    </div>
-                    <div className="flex justify-end gap-3 pt-2">
-                        <button type="button" onClick={onClose} className="h-10 px-5 border border-slate-200 dark:border-slate-600 rounded-lg text-sm font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700">Cancelar</button>
-                        <button type="submit" disabled={saving || !form.nombre} className="h-10 px-6 bg-emerald-600 text-white rounded-lg text-sm font-bold hover:bg-emerald-700 disabled:opacity-50 transition-all">
-                            {saving ? 'Guardando...' : okr ? 'Actualizar' : 'Crear OKR'}
-                        </button>
-                    </div>
-                </form>
-            </div>
+        <div className="flex flex-wrap items-center gap-2 min-h-8">
+            <p className="text-sm text-muted-foreground mr-auto">
+                {eliminados ? 'Objetivos e indicadores dados de baja. Sus registros, planes y la auditoría se conservan.' : resumen}
+            </p>
+            {puedeEliminar && (
+                <button
+                    type="button"
+                    className={cn('btn btn-sm', eliminados ? 'btn-tonal' : 'btn-ghost')}
+                    aria-pressed={eliminados}
+                    onClick={() => onEliminados(!eliminados)}
+                >
+                    <ArchiveRestore aria-hidden="true" /> {eliminados ? 'Volver a los objetivos' : 'Dados de baja'}
+                </button>
+            )}
+            {!eliminados && acciones}
         </div>
     );
 }
