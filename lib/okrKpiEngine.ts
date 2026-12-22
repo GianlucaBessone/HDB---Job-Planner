@@ -11,14 +11,14 @@ type Db = Prisma.TransactionClient | typeof prisma;
 
 /**
  * Recalcula el último valor y el cumplimiento de un KPI (el registro vigente del período más reciente) y el avance
- * de su objetivo. Se llama después de registrar, corregir o cambiar la meta.
+ * de su objetivo. Se llama después de registrar, corregir o cambiar la meta. Devuelve el objetivo del KPI.
  */
-export async function recalcularKpi(kpiId: string, db: Db = prisma): Promise<void> {
+export async function recalcularKpi(kpiId: string, db: Db = prisma, opciones: { conObjetivo?: boolean } = {}): Promise<string | null> {
     const kpi = await db.kpi.findUnique({
         where: { id: kpiId },
         select: { okrId: true, valorObjetivo: true, valorMinimoAceptable: true, valorMaximoEsperado: true, sentido: true },
     });
-    if (!kpi) return;
+    if (!kpi) return null;
 
     const ultimo = await db.kpiHistorico.findFirst({
         where: { kpiId, estado: 'vigente' },
@@ -29,7 +29,9 @@ export async function recalcularKpi(kpiId: string, db: Db = prisma): Promise<voi
     const estadoCumplimiento = ultimoValor !== null ? calcularCumplimientoKpi(ultimoValor, kpi).estado : null;
 
     await db.kpi.update({ where: { id: kpiId }, data: { ultimoValor, estadoCumplimiento } });
-    if (kpi.okrId) await recalcularAvanceOkr(kpi.okrId, db);
+    // Con `conObjetivo: false` (carga en lote) quien llama recalcula cada objetivo una sola vez.
+    if (kpi.okrId && opciones.conObjetivo !== false) await recalcularAvanceOkr(kpi.okrId, db);
+    return kpi.okrId;
 }
 
 /** @deprecated Usar `recalcularKpi`. */

@@ -2,7 +2,7 @@
 
 Base: el diagnóstico de [01-AUDITORIA.md](01-AUDITORIA.md). Los códigos entre corchetes (S1, D3, F8…) remiten a sus
 hallazgos. Lo ya implementado se indica al final de cada sección ("Implementado (fase N)"), con lo que cambió
-respecto del boceto. Hechas: fases 0 a 6.
+respecto del boceto. Hechas: fases 0 a 7.
 
 ---
 
@@ -748,6 +748,31 @@ indicadores para registrar de noviembre".
   tipeado y no guardado se conserva en el navegador (por usuario y período) para no perderlo si se cierra la pestaña.
   No se propone un borrador en la base: agrega un estado intermedio ("cargado pero no publicado") que confunde en un
   sistema de calidad, y el guardado por filas ya resuelve el caso.
+
+**Implementado (fase 7).** Sin cambios en la base. Pantalla `app/okr-kpi/registrar`, lógica pura en
+`lib/okr/planilla.ts` (con pruebas) y servidor en `lib/okr/planillaServidor.ts`. Diferencias con el boceto:
+
+- Las reglas de un registro son las mismas que al registrar uno solo (`validarRegistro` en `lib/okr/kpiServidor.ts`):
+  indicador activo, período válido y no futuro, valor válido para su tipo y observación si no cumple. El permiso es
+  `okr.gestionar`, como en el registro individual (no hay permiso por indicador).
+- `GET /api/okr-kpi/registros/planilla?mes=AAAA-MM` (sin mes, el último que terminó; se puede elegir el mes en curso
+  y los 12 anteriores). Por fila: el valor vigente (con quién y cuándo), el último valor anterior y la meta. Los
+  automáticos se muestran sin editar, solo en el período del mes; en la planilla no se cargan aunque permitan carga
+  manual (eso se hace desde el indicador, con su motivo).
+- `POST /api/okr-kpi/registros/lote` (hasta 500 filas, con `X-Idempotency-Key`): una transacción con lecturas y
+  escrituras en bloque (`createManyAndReturn`); cada indicador y cada objetivo se recalculan una vez. Una fila con
+  error o en conflicto vuelve con su motivo y las demás se guardan. Si otra carga toca los mismos períodos a la vez
+  (índice único o reemplazo ya hecho), el lote se reintenta hasta tres veces y lo que cambió vuelve como conflicto.
+  Auditoría `KPI_MEDICION` por fila con `metadata.lote = true`.
+- En la pantalla: filas agrupadas por área, primera columna fija al desplazar, Enter/↓/↑ entre filas, Esc deshace la
+  fila, pegar desde Excel una columna (o valor + observación) llena las filas siguientes, Ctrl+S guarda. Si hay
+  filas con error, se confirma antes de guardar las demás. El conflicto se resuelve en la fila: "Reemplazar" o
+  "Dejar el suyo". Lo escrito y no guardado queda en `localStorage` por usuario y mes, con el registro que se veía:
+  si al volver otra persona cargó el período, la fila aparece en conflicto.
+- Filtros: área, responsable, categoría, objetivo, "Sin cargar" (lo guardado en la sesión sigue a la vista) y
+  "Mis indicadores". Se llega desde el botón "Registrar valores" de Indicadores, el buscador (Ctrl+K, con la pestaña
+  abierta) y el aviso de Inicio "Indicadores para registrar", que cuenta los valores sin cargar de los indicadores a
+  cargo de la persona en el último mes cerrado y abre la planilla filtrada por ellos.
 
 ---
 
