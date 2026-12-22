@@ -2,6 +2,7 @@
 import type { EstadoCumplimientoOkr, MotivoAtencion, TipoOkr } from './objetivos';
 import type { EstadoCumplimientoKpi, Sentido, TipoValor } from './indicadores';
 import type { Frecuencia, Periodo } from './periodos';
+import type { PuntoIso, Vigencia } from './calidad';
 
 export interface Persona {
     id: string;
@@ -44,6 +45,13 @@ export interface KpiFila {
     sector: Referencia | null;
     categoria: Referencia | null;
     responsableCarga: Persona | null;
+    /** Quién responde por el objetivo (ISO 9001 §6.2.2); puede no ser quien carga. */
+    responsable: Persona | null;
+    vigencia: Vigencia;
+    accionesPrevistas: string | null;
+    recursos: string | null;
+    /** Objetivo de calidad: lo que le falta a su planificación (vacío si está completa o no es del SGI). */
+    faltantesIso: PuntoIso[];
     sentido: Sentido;
     tipoValor: TipoValor;
     unidadMedida: string | null;

@@ -2,7 +2,7 @@
 
 Base: el diagnóstico de [01-AUDITORIA.md](01-AUDITORIA.md). Los códigos entre corchetes (S1, D3, F8…) remiten a sus
 hallazgos. Lo ya implementado se indica al final de cada sección ("Implementado (fase N)"), con lo que cambió
-respecto del boceto. Hechas: fases 0 a 8.
+respecto del boceto. Hechas: fases 0 a 9.
 
 ---
 
@@ -842,6 +842,28 @@ ISO (vigencia, responsable, plan). El formulario se ordena en secciones y cubre 
 
 Mismo `Dialog` de dos columnas que el KPI común (es la misma entidad): la marca "Objetivo de calidad (SGI)" muestra
 la sección Planificación y hace obligatorios responsable y vigencia.
+
+**Implementado (fase 9).** Migración aditiva `prisma/sql/20261225_bi_objetivos_calidad` (aplicada en producción): en
+`Kpi`, `responsableId` (quién responde por el objetivo, distinto de quien carga; relación `KpiResponsableObjetivo`),
+`vigenciaDesde` y `vigenciaHasta` (fechas, con una restricción de orden), `accionesPrevistas` y `recursos`. Lógica pura
+en `lib/okr/calidad.ts` (con pruebas en `tests-unit/okrCalidad.test.ts`): estado de la vigencia (sin plazo, por
+empezar, vigente, por vencer a 30 días o menos, vencido) y lo que le falta a la planificación (`faltantesIso`).
+
+- **Validación (Zod, en el formulario y en la API):** un objetivo de calidad exige responsable y vigencia desde y
+  hasta; el fin no puede ser anterior al inicio. Las acciones y los recursos no son obligatorios: se marcan como
+  planificación incompleta, para no bloquear la carga de un objetivo que se está definiendo. Activar o desactivar
+  desde la grilla no exige esos campos (un objetivo viejo sin vigencia se puede desactivar); editarlo, sí.
+- **Formulario:** secciones Objetivo de calidad, Organización (con "Objetivo estratégico" y el responsable del
+  objetivo), Meta (con la vigencia, que se propone como el año en curso), Medición (frecuencia, manual o desde un
+  dataset con el mismo `SelectorFuenteDatos` de los automáticos, y responsable de carga), Planificación (qué se va a
+  hacer, recursos y los planes de acción abiertos) y Referencia. Si se desmarca SGI, lo cargado se conserva.
+- **Pestaña Objetivos de calidad:** misma grilla con el orden de la norma (meta, último valor, cumplimiento,
+  vigencia, planificación, responsable, período; tendencia y área ocultas porque agrupa por área). Filtros por
+  vigencia y planificación incompleta; "Míos" incluye los objetivos de los que uno es responsable. El resumen avisa
+  los vencidos, los que vencen en 30 días y los incompletos. **Exportar matriz** baja un CSV con todo lo que pide
+  6.2 de cada objetivo filtrado, sin depender de las columnas visibles.
+- **Detalle:** bloque "Objetivo de calidad · ISO 9001, 6.2.2" con responsable, vigencia, cómo se evalúa, planes de
+  acción, qué se va a hacer y recursos, y un aviso con "Completar" si falta algo.
 
 ---
 
