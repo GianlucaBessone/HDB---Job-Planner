@@ -20,7 +20,9 @@ diferencias contra el esquema que correspondía en ninguno de los pasos.
 
 ## Despliegue
 
-> **Estado: pendiente.** Todavía no se aplicó en producción.
+> **Estado: aplicada en producción el 28/12/2026 a las 18:02 UTC**, con autorización del responsable. La estructura quedó
+> idéntica a la probada en local y no cambió ningún dato (63 facturas, 141 proyectos). Punto de restauración: 18:01 UTC,
+> disponible durante 6 horas.
 
 El orden recomendado es primero la base y después el código. Si el código llega antes, los costos y las facturas
 funcionan igual y lo nuevo avisa que falta actualizar la base.
