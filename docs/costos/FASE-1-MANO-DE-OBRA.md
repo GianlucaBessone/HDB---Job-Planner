@@ -48,7 +48,7 @@ Los dos vienen solo para administradores. Sin ellos no se muestra tampoco el tot
 
 ## Desventajas y límites
 
-- El margen es **solo de mano de obra**. Los materiales siguen a precio de venta hasta la fase 2.
+- El margen es **solo de mano de obra**. Los demás rubros se agregan en la [fase 2](FASE-2-COSTOS-REALES.md).
 - Depende de la carga: sin costos o sin posición, el margen queda incompleto.
 - Los proyectos viejos quedan con costos aproximados.
 - Hay que actualizar los costos con cada paritaria (se puede con "Aplicar aumento").

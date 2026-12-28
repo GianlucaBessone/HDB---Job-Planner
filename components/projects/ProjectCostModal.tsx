@@ -3,54 +3,21 @@
 import { useState, useEffect, useCallback } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { safeApiRequest } from '@/lib/offline';
-import { Badge, Button, Dialog, EmptyState, ErrorState, LoadingState, Panel, Stat, Switch, Tabs } from '@/components/ui';
+import { Badge, Button, Dialog, EmptyState, ErrorState, LoadingState, Panel, Switch, Tabs } from '@/components/ui';
 import { showToast } from '@/components/Toast';
 import PresupuestoVsReal from '@/components/projects/PresupuestoVsReal';
 import ValoresHoraDialog from '@/components/manoObra/ValoresHoraDialog';
 import RecargoCosto from '@/components/manoObra/RecargoCosto';
-import { ETIQUETA_ORIGEN_TARIFA, type OrigenTarifa } from '@/lib/manoObra/etiquetas';
-
-export interface CostoManoObra {
-    disponible: boolean;
-    total: number;
-    margen: { importe: number; porcentaje: number | null };
-    horasSinCosto: number;
-    aproximado: boolean;
-    recargo: { porcentaje: number; origen: 'proyecto' | 'cliente' } | null;
-    factorExtra: number;
-}
-
-interface CostData {
-    project: { id: string; nombre: string; codigoProyecto: string | null };
-    /** Presupuesto aceptado del que nació: su mano de obra es la venta. */
-    presupuesto: { numero: string; manoObra: number; horas: number } | null;
-    personas: {
-        id: string;
-        nombre: string;
-        posicion: string | null;
-        horas: number;
-        horasExtra: number;
-        valorHora: number | null;
-        origenTarifa: OrigenTarifa | null;
-        venta: number | null;
-        // Solo con permiso para ver costos
-        costoHora?: number | null;
-        costo?: number;
-        horasSinCosto?: number;
-        aproximado?: boolean;
-    }[];
-    materials: { id: string; name: string; codigo: string | null; unidad: string; cantidad: number; precioUnitario: number; costo: number }[];
-    resumen: { horas: number; horasExtra: number; horasDevolucion: number; horasOT: number; ventaManoObra: number; ventaMateriales: number };
-    /** null sin permiso para ver costos. */
-    costoManoObra: CostoManoObra | null;
-    finalizado: boolean;
-    hasPendingReturns?: boolean;
-}
+import ResumenCuenta from '@/components/costos/ResumenCuenta';
+import OtrosCostos from '@/components/costos/OtrosCostos';
+import CeldaImporte from '@/components/costos/CeldaImporte';
+import type { CostData } from '@/components/costos/tipos';
+import { ETIQUETA_ORIGEN_TARIFA } from '@/lib/manoObra/etiquetas';
+import { useAcceso } from '@/lib/store/useAccessStore';
 
 const formatCurrency = (n: number) =>
     new Intl.NumberFormat('es-AR', { style: 'currency', currency: 'ARS', minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n);
 const horas = (n: number) => `${n.toLocaleString('es-AR')} h`;
-const porcentaje = (n: number) => `${(n * 100).toLocaleString('es-AR', { maximumFractionDigits: 1 })} %`;
 
 export default function ProjectCostModal({
     projectId,
@@ -99,6 +66,12 @@ export default function ProjectCostModal({
         else showToast('No se pudo guardar el precio', 'error');
     };
 
+    const handleCostoMaterial = async (clave: string, costoUnitario: number | null) => {
+        const res = await safeApiRequest(`/api/projects/${projectId}/cost/material-costo`, { method: 'PUT', body: JSON.stringify({ clave, costoUnitario }) }).catch(() => null);
+        if (res?.ok) await fetchCost();
+        else showToast('No se pudo guardar el costo', 'error');
+    };
+
     const handleSyncPrices = async () => {
         const res = await safeApiRequest(`/api/projects/${projectId}/cost/sync-prices`, { method: 'POST' }).catch(() => null);
         if (res?.ok) await fetchCost();
@@ -125,7 +98,7 @@ export default function ProjectCostModal({
                         />
                     )}
                     {pvr && tab === 'pvr' ? (
-                        <PresupuestoVsReal data={pvr} costoManoObra={data?.costoManoObra ?? null} />
+                        <PresupuestoVsReal data={pvr} costos={data} />
                     ) : loading ? (
                         <LoadingState label="Calculando costos…" />
                     ) : !data ? (
@@ -138,6 +111,7 @@ export default function ProjectCostModal({
                             onEditarValores={() => setEditarValores(true)}
                             onRecargar={fetchCost}
                             onPrecio={handleUpdatePrice}
+                            onCostoMaterial={handleCostoMaterial}
                             onSincronizar={handleSyncPrices}
                         />
                     )}
@@ -150,20 +124,22 @@ export default function ProjectCostModal({
     );
 }
 
-function Detalle({ data, conIva, onConIva, onEditarValores, onRecargar, onPrecio, onSincronizar }: {
+function Detalle({ data, conIva, onConIva, onEditarValores, onRecargar, onPrecio, onCostoMaterial, onSincronizar }: {
     data: CostData;
     conIva: boolean;
     onConIva: (v: boolean) => void;
     onEditarValores: () => void;
     onRecargar: () => void;
     onPrecio: (codigo: string | null, id: string, name: string, precio: number) => void;
+    onCostoMaterial: (clave: string, costo: number | null) => void;
     onSincronizar: () => void;
 }) {
     const { resumen: r, presupuesto, costoManoObra: costo, personas } = data;
     // El IVA es de lo que se cobra: el costo y el margen van siempre netos
     const venta = (n: number) => formatCurrency(conIva ? n * 1.21 : n);
     const veCosto = Boolean(costo?.disponible);
-    const sinNingunCosto = veCosto && r.horas > 0 && costo!.horasSinCosto >= r.horas;
+    const { puede } = useAcceso();
+    const cargaCostos = puede('costos.cargar') && data.cargas !== null;
 
     return (
         <>
@@ -172,32 +148,8 @@ function Detalle({ data, conIva, onConIva, onEditarValores, onRecargar, onPrecio
                 {!presupuesto && <Button variant="secondary" size="sm" onClick={onEditarValores}>Valores hora del proyecto</Button>}
             </div>
 
-            <div className={`grid grid-cols-1 gap-3 sm:grid-cols-2 ${veCosto ? 'lg:grid-cols-4' : 'lg:grid-cols-3'}`}>
-                <Stat
-                    label={presupuesto ? 'Mano de obra cotizada' : 'Mano de obra a cobrar'}
-                    value={venta(r.ventaManoObra)}
-                    hint={presupuesto ? `${presupuesto.numero} · ${horas(presupuesto.horas)} cotizadas, ${horas(r.horas)} trabajadas` : `${horas(r.horas)}${r.horasExtra ? ` (${horas(r.horasExtra)} extra, cobradas dobles)` : ''}`}
-                />
-                {veCosto && (
-                    <>
-                        <Stat label="Costo de mano de obra" value={sinNingunCosto ? 'Sin cargar' : formatCurrency(costo!.total)} hint={sinNingunCosto ? 'Cargalo en Proyectos → Ajustes' : costo!.aproximado ? 'Aproximado: hay horas anteriores al primer costo cargado' : 'Según lo que costaba cada persona ese día'} />
-                        <Stat
-                            label={data.finalizado ? 'Margen de mano de obra' : 'Margen a la fecha'}
-                            value={sinNingunCosto || costo!.margen.porcentaje === null ? '—' : porcentaje(costo!.margen.porcentaje)}
-                            tone={sinNingunCosto ? 'neutral' : costo!.margen.importe < 0 ? 'danger' : 'success'}
-                            hint={sinNingunCosto ? undefined : `${formatCurrency(costo!.margen.importe)} netos${presupuesto && !data.finalizado ? '. Baja a medida que se cargan horas' : ''}`}
-                        />
-                    </>
-                )}
-                <Stat label="Materiales" value={venta(r.ventaMateriales)} hint={`${data.materials.length === 1 ? '1 material' : `${data.materials.length} materiales`}, a precio de venta`} />
-                {!veCosto && !presupuesto && <Stat label="Total a cobrar" value={venta(r.ventaManoObra + r.ventaMateriales)} hint="Mano de obra y materiales" />}
-            </div>
+            <ResumenCuenta data={data} conIva={conIva} />
 
-            {veCosto && !sinNingunCosto && costo!.horasSinCosto > 0 && (
-                <p role="status" className="rounded-lg border border-warning-200 bg-warning-50 px-3 py-2 text-sm text-warning-800 dark:border-warning-800 dark:bg-warning-900/20 dark:text-warning-200">
-                    {horas(costo!.horasSinCosto)} de personas sin costo cargado no están sumadas: el costo real es mayor y el margen, menor.
-                </p>
-            )}
             {costo && !costo.disponible && <p className="text-sm text-muted-foreground">Los costos de mano de obra todavía no están instalados en la base de datos.</p>}
 
             <RecargoCosto tipo="proyecto" id={data.project.id} nombre={data.project.nombre} onCambio={onRecargar} />
@@ -247,22 +199,29 @@ function Detalle({ data, conIva, onConIva, onEditarValores, onRecargar, onPrecio
 
             <Panel
                 title={<>Materiales utilizados {data.hasPendingReturns && <Badge tone="danger" className="ml-2">Devoluciones pendientes</Badge>}</>}
-                description="A precio de venta"
+                description={`Precio de venta ${data.preciosConIva ? 'con' : 'sin'} IVA, como lo define la lista del proyecto. El costo es el del proveedor, sin IVA.`}
                 actions={<Button variant="ghost" size="sm" icon={<RefreshCw />} onClick={onSincronizar}>Actualizar precios</Button>}
                 padded={false}
             >
                 {data.materials.length === 0 ? <EmptyState title="Sin materiales utilizados" /> : (
                     <div className="overflow-x-auto">
                         <table className="w-full text-left text-sm">
-                            <thead><tr><th scope="col">Código</th><th scope="col">Material</th><th scope="col" className="text-right">Cantidad</th><th scope="col" className="text-right">Precio unitario</th><th scope="col" className="text-right">Subtotal</th></tr></thead>
+                            <thead><tr><th scope="col">Código</th><th scope="col">Material</th><th scope="col" className="text-right">Cantidad</th><th scope="col" className="text-right">Precio unitario</th><th scope="col" className="text-right">Subtotal</th><th scope="col" className="text-right">Costo unitario</th><th scope="col" className="text-right">Costo</th></tr></thead>
                             <tbody>
                                 {data.materials.map((m) => (
                                     <tr key={m.id}>
                                         <td className="font-mono text-xs text-muted-foreground">{m.codigo || '—'}</td>
                                         <td>{m.name}</td>
                                         <td className="text-right tabular-nums">{m.cantidad.toLocaleString('es-AR')} {m.unidad}</td>
-                                        <td className="text-right"><EditablePriceCell value={m.precioUnitario} onSave={(v) => onPrecio(m.codigo, m.id, m.name, v)} formatCurrency={formatCurrency} /></td>
-                                        <td className="text-right tabular-nums">{formatCurrency(m.costo)}</td>
+                                        <td className="text-right"><CeldaImporte valor={m.precioUnitario} etiqueta={`Precio de ${m.name}`} onGuardar={(v) => onPrecio(m.codigo, m.id, m.name, v)} /></td>
+                                        <td className="text-right tabular-nums">{formatCurrency(m.subtotal)}</td>
+                                        <td className="text-right tabular-nums">
+                                            {cargaCostos
+                                                ? <CeldaImporte valor={m.costoUnitario} etiqueta={`Costo de ${m.name}`} onGuardar={(v) => onCostoMaterial(m.codigo || m.name, v)} onVaciar={() => onCostoMaterial(m.codigo || m.name, null)} />
+                                                : m.costoUnitario === null ? <Badge tone="warning">Sin costo</Badge> : formatCurrency(m.costoUnitario)}
+                                            {(m.origenCosto === 'manual' || m.aproximado) && <span className="block text-xs text-muted-foreground">{m.origenCosto === 'manual' ? 'Cargado a mano' : 'Aproximado'}</span>}
+                                        </td>
+                                        <td className="text-right tabular-nums">{m.costoTotal === null ? '—' : formatCurrency(m.costoTotal)}</td>
                                     </tr>
                                 ))}
                             </tbody>
@@ -270,57 +229,8 @@ function Detalle({ data, conIva, onConIva, onEditarValores, onRecargar, onPrecio
                     </div>
                 )}
             </Panel>
+
+            <OtrosCostos data={data} onCambio={onRecargar} />
         </>
-    );
-}
-
-function EditablePriceCell({ value, onSave, formatCurrency }: { value: number, onSave: (v: number) => void, formatCurrency: (v: number) => string }) {
-    const [isEditing, setIsEditing] = useState(false);
-    const [val, setVal] = useState(value.toString());
-
-    useEffect(() => { setVal(value.toString()); }, [value]);
-
-    const handleBlur = () => {
-        setIsEditing(false);
-        const parsed = parseFloat(val);
-        if (!isNaN(parsed) && parsed >= 0 && parsed !== value) {
-            onSave(parsed);
-        } else {
-            setVal(value.toString());
-        }
-    };
-
-    const handleKeyDown = (e: React.KeyboardEvent) => {
-        if (e.key === 'Enter') handleBlur();
-        if (e.key === 'Escape') {
-            setVal(value.toString());
-            setIsEditing(false);
-        }
-    };
-
-    if (isEditing) {
-        return (
-            <input 
-                autoFocus
-                type="number" 
-                min={0}
-                step="any"
-                value={val} 
-                onChange={e => setVal(e.target.value)} 
-                onBlur={handleBlur}
-                onKeyDown={handleKeyDown}
-                className="w-24 bg-card text-card-foreground border border-primary/50 shadow-sm rounded px-1.5 py-1 outline-none focus:ring-2 focus:ring-primary/20 text-right text-sm font-medium"
-            />
-        );
-    }
-
-    return (
-        <span 
-            onClick={() => setIsEditing(true)} 
-            className="text-sm font-medium text-slate-500 dark:text-slate-400 cursor-text hover:bg-slate-100 dark:hover:bg-slate-700/50 px-2 py-1 rounded transition-colors"
-            title="Click para editar"
-        >
-            {formatCurrency(value)}
-        </span>
     );
 }

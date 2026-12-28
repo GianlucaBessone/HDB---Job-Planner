@@ -19,12 +19,12 @@ const SIN_COSTOS: TablaCostos = {
 };
 
 /** Presupuesto aceptado del que nació el proyecto, o null. */
-export async function presupuestoDeOrigen(projectId: string): Promise<{ numero: string; manoObra: number; horas: number } | null> {
+export async function presupuestoDeOrigen(projectId: string): Promise<{ numero: string; manoObra: number; materiales: number; horas: number } | null> {
     try {
         const p = await prisma.presupuestoServicio.findUnique({ where: { proyectoId: projectId }, select: { numero: true, snapshot: { select: { datos: true } } } });
         if (!p?.snapshot) return null;
         const { totales } = p.snapshot.datos as unknown as DatosSnapshot;
-        return { numero: p.numero, manoObra: totales.netoManoObra, horas: totales.horasTotales };
+        return { numero: p.numero, manoObra: totales.netoManoObra, materiales: totales.netoMateriales || 0, horas: totales.horasTotales };
     } catch (e) {
         if (esTablaFaltante(e)) return null;
         throw e;

@@ -225,6 +225,8 @@ siembran con `scripts/seed-etiquetas-base.ts`, que solo crea las que faltan.
 | `proyectos.costos` | admin, supervisor, qa | `/api/projects/[id]/cost`, `cost/materials`, `cost/sync-prices`, `/api/projects/[id]/valores-hora` (lo que se cobra) |
 | `mano_obra.costos_ver` | admin | `GET /api/mano-obra/costos` y `/recargos`; costo y margen en `/api/projects/[id]/cost` (sin la función van en `null`, también el total) |
 | `mano_obra.costos_gestionar` | admin | `POST` y `DELETE /api/mano-obra/costos`: costo por posición y persona, recargos, horas extra y aumentos. Incluye verlos |
+| `costos.cargar` | admin, supervisor | `POST /api/projects/[id]/costos`, `PUT` y `DELETE /[costoId]`, `PUT /api/projects/[id]/cost/material-costo`; lectura de `GET /api/costos/recursos`. Lo cargado se ve con `proyectos.costos` |
+| `costos.recursos_gestionar` | admin | `/api/costos/recursos/**`: vehículos y equipos y su costo desde una fecha |
 | `proyectos.finalizar` | admin, supervisor, qa | `POST /api/projects/[id]/finalize` (el responsable la pide por aviso) |
 | `provision.gestionar` | admin, supervisor, qa, vendedor | Altas, ediciones y bajas de `/api/materiales-proyecto`, `provision-materiales/importar` y `notificar-faltantes`, `POST /api/provision-proyectos/reparar` |
 | `demoras.gestionar` | admin, supervisor, qa | `PATCH/DELETE /api/delays`. Cargar está abierto a cualquier sesión, a nombre propio; con esta función se carga a nombre de otra persona |
