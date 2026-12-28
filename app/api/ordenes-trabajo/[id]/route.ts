@@ -4,6 +4,7 @@ import { logAudit } from '@/lib/audit';
 import { exigirAcceso } from '@/lib/permisosServer';
 import { puedeGestionarOt, SIN_PERMISO_OT } from '@/lib/ot/permisos';
 import { otSinMontos } from '@/lib/ot/montos';
+import { horasPorResolver } from '@/lib/ot/horasServer';
 
 export const dynamic = 'force-dynamic';
 
@@ -77,7 +78,26 @@ export async function GET(req: NextRequest, { params: paramsPromise }: { params:
       return NextResponse.json({ error: 'Orden de trabajo no encontrada' }, { status: 404 });
     }
 
-    return NextResponse.json(acceso.puede('ot.ver_montos') ? ot : otSinMontos(ot));
+    // Horas extra de cada persona en cada ciclo (se cobran como una hora común; el responsable decide si las ajusta)
+    const extras = await prisma.timeEntry.groupBy({
+      by: ['operatorId', 'otCicloId'],
+      where: { ordenTrabajoId: id, isExtra: true, isDevolucion: false },
+      _sum: { horasTrabajadas: true },
+    });
+    const conExtras = {
+      ...ot,
+      ciclos: ot.ciclos.map((c) => ({
+        ...c,
+        operadores: c.operadores.map((o) => ({
+          ...o,
+          horasExtra: extras.find((e) => e.operatorId === o.operadorId && e.otCicloId === (c.estado === 'FIRMADO' ? c.id : null))?._sum.horasTrabajadas ?? 0,
+        })),
+      })),
+      // Horas del proyecto, desde su primera orden, en las que no se eligió ninguna
+      horasSinElegir: ot.estado === 'CERRADA' ? 0 : await horasPorResolver(ot.proyectoId),
+    };
+
+    return NextResponse.json(acceso.puede('ot.ver_montos') ? conExtras : otSinMontos(conExtras));
   } catch (error: any) {
     console.error('Error in GET /api/ordenes-trabajo/[id]:', error);
     return NextResponse.json({ error: error.message || 'Error al obtener orden de trabajo' }, { status: 500 });

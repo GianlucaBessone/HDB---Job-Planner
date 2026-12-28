@@ -1,10 +1,30 @@
 import { NextRequest, NextResponse } from 'next/server';
+import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { getAuthenticatedResponsible, verifyPassword, getAuthorizedProjectIds } from '@/lib/portalAuth';
 import { generateCanonicalHash } from '@/lib/ot/canonicalHash';
 import { logAudit } from '@/lib/audit';
+import { bloquearOts } from '@/lib/ot/horasServer';
 
 export const dynamic = 'force-dynamic';
+
+type Db = Prisma.TransactionClient | typeof prisma;
+
+const leerOts = (db: Db, otIds: string[], clientId: string) =>
+  db.ordenTrabajo.findMany({
+    where: { id: { in: otIds }, clienteId: clientId },
+    include: {
+      cliente: true,
+      proyecto: true,
+      ciclos: {
+        orderBy: { numeroCiclo: 'desc' },
+        include: { operadores: { include: { operador: true } }, materiales: true },
+      },
+    },
+  });
+
+/** Algo que el cliente tiene que revisar antes de firmar. */
+class ErrorFirma extends Error {}
 
 export async function POST(req: NextRequest) {
   try {
@@ -15,6 +35,8 @@ export async function POST(req: NextRequest) {
 
     const body = await req.json();
     const { otIds, tipoCierre, password } = body;
+    // Total de cada orden que el cliente vio en pantalla: si cambió, no firma algo distinto
+    const vistos: Record<string, unknown> = body.totales && typeof body.totales === 'object' ? body.totales : {};
 
     if (!Array.isArray(otIds) || otIds.length === 0) {
       return NextResponse.json({ error: 'Debe seleccionar al menos una orden de trabajo' }, { status: 400 });
@@ -45,25 +67,7 @@ export async function POST(req: NextRequest) {
     // 2. Verify all OTs belong to authorized projects of this client
     const authorizedProjectIds = await getAuthorizedProjectIds(session.responsibleId);
 
-    const ots = await prisma.ordenTrabajo.findMany({
-      where: {
-        id: { in: otIds },
-        clienteId: session.clientId,
-      },
-      include: {
-        cliente: true,
-        proyecto: true,
-        ciclos: {
-          orderBy: { numeroCiclo: 'desc' },
-          include: {
-            operadores: {
-              include: { operador: true },
-            },
-            materiales: true,
-          },
-        },
-      },
-    });
+    const ots = await leerOts(prisma, otIds, session.clientId);
 
     if (ots.length !== otIds.length) {
       return NextResponse.json(
@@ -94,11 +98,19 @@ export async function POST(req: NextRequest) {
     const resultados = await prisma.$transaction(async (tx) => {
       const signedDataList = [];
 
-      for (const ot of ots) {
+      // Con la orden bloqueada nadie suma ni corrige horas mientras se firma: se relee para firmar lo último
+      await bloquearOts(tx, otIds);
+      for (const ot of await leerOts(tx, otIds, session.clientId)) {
+        if (ot.estado === 'CERRADA') throw new ErrorFirma(`La orden ${ot.numeroOT} ya se encuentra cerrada`);
         // Find latest open cycle
         const activeCycle = ot.ciclos.find((c) => c.estado !== 'FIRMADO') || ot.ciclos[0];
         if (!activeCycle || activeCycle.estado === 'FIRMADO') {
           throw new Error(`La OT ${ot.numeroOT} no posee un ciclo abierto para firmar`);
+        }
+
+        const visto = vistos[ot.id];
+        if (typeof visto === 'number' && Math.abs(visto - activeCycle.totalGeneral) > 0.01) {
+          throw new ErrorFirma(`El total de la orden ${ot.numeroOT} cambió desde que abriste la pantalla. Revisalo antes de firmar.`);
         }
 
         // Generate canonical representation and SHA-256 hash
@@ -149,6 +161,9 @@ export async function POST(req: NextRequest) {
             datosCanonicos: canonicalString,
           },
         });
+
+        // Estas horas ya se cobraron: no pasan al ciclo siguiente ni a otra orden
+        await tx.timeEntry.updateMany({ where: { ordenTrabajoId: ot.id, otCicloId: null }, data: { otCicloId: activeCycle.id } });
 
         if (tipoCierre === 'INCOMPLETO' || tipoCierre === 'COMPLETO' || tipoCierre === 'NORMAL') {
           // Close the OT completely
@@ -229,6 +244,7 @@ export async function POST(req: NextRequest) {
       firmadas: resultados,
     });
   } catch (error: any) {
+    if (error instanceof ErrorFirma) return NextResponse.json({ error: error.message }, { status: 409 });
     console.error('Error in portal /api/portal-clientes/firmar:', error);
     return NextResponse.json({ error: error.message || 'Error al firmar y cerrar ciclo' }, { status: 500 });
   }

@@ -3,7 +3,7 @@
  * la ficha de un proyecto y el panel gerencial dan siempre los mismos números.
  *
  * Nada se carga dos veces: las horas salen del registro de tiempos, los viajes de Viajes y viáticos, los materiales
- * de la provisión (a costo de proveedor) y lo demás de los costos cargados en el proyecto. Las facturas asignadas solo
+ * de la provisión y de las órdenes de trabajo (a costo de proveedor) y lo demás de los costos cargados en el proyecto. Las facturas asignadas solo
  * suman si nadie había cargado ese costo; si respaldan algo ya contado, se contrastan (lib/costos/facturas.ts).
  * Quien llama filtra el costo de mano de obra según los permisos.
  */
@@ -72,30 +72,53 @@ const leerMateriales = (projectIds: string[]) => prisma.materialProyecto.findMan
     include: { usos: true, devoluciones: { select: { estado: true } } },
 });
 
+const leerMaterialesOt = async (projectIds: string[]) => (await prisma.otCicloMaterial.findMany({
+    where: { ciclo: { ordenTrabajo: { proyectoId: { in: projectIds } } } },
+    orderBy: { createdAt: 'asc' },
+    select: {
+        id: true, materialSource: true, materialCodigo: true, descripcion: true, cantidad: true, importeTotal: true, createdAt: true,
+        ciclo: { select: { ordenTrabajo: { select: { numeroOT: true, proyectoId: true } } } },
+    },
+})).map(({ ciclo, ...m }) => ({ ...m, numeroOT: ciclo.ordenTrabajo.numeroOT, proyectoId: ciclo.ordenTrabajo.proyectoId, codigo: m.materialSource === 'MANUAL' ? null : m.materialCodigo }));
+
+/** Material cargado en una orden de trabajo: se cobra en la orden y sale del depósito aparte de la provisión. */
+export interface MaterialOtCuenta { id: string; orden: string; clave: string; codigo: string | null; name: string; cantidad: number; venta: number; costoUnitario: number | null; costoTotal: number | null; origenCosto: 'manual' | 'catalogo' | null; aproximado: boolean }
+
 async function materialesDeProyectos(projects: ProyectoCuenta[]) {
     const ids = projects.map((p) => p.id);
-    const [filas, conIva, manuales] = await Promise.all([
+    const [filas, deOt, conIva, manuales] = await Promise.all([
         leerMateriales(ids),
+        leerMaterialesOt(ids),
         proyectosConIva(projects),
         prisma.proyectoMaterialCosto.findMany({ where: { projectId: { in: ids } }, select: { projectId: true, clave: true, costoUnitario: true } }).catch((e) => {
             if (esTablaFaltante(e)) return [];
             throw e;
         }),
     ]);
-    const productos = await productosPorCodigo(Array.from(new Set(filas.flatMap((m) => m.codigo ?? []))));
+    const productos = await productosPorCodigo(Array.from(new Set([...filas, ...deOt].flatMap((m) => m.codigo ?? []))));
     const porProyecto = agrupar(filas, (m) => m.proyectoId);
+    const otPorProyecto = agrupar(deOt, (m) => m.proyectoId);
     const manualesPorProyecto = agrupar(manuales, (m) => m.projectId);
     return (id: string) => calcularMateriales(
         porProyecto.get(id) ?? [],
+        otPorProyecto.get(id) ?? [],
         productos,
         new Map((manualesPorProyecto.get(id) ?? []).map((m): [string, number] => [m.clave, m.costoUnitario])),
         conIva.has(id)
     );
 }
 
-function calcularMateriales(filas: Awaited<ReturnType<typeof leerMateriales>>, productos: Map<string, ProductoCosto>, manual: Map<string, number>, preciosConIva: boolean) {
+function calcularMateriales(filas: Awaited<ReturnType<typeof leerMateriales>>, deOt: Awaited<ReturnType<typeof leerMaterialesOt>>, productos: Map<string, ProductoCosto>, manual: Map<string, number>, preciosConIva: boolean) {
     type Acum = MaterialProyectoCuenta & { sinCosto: number };
     const grupos = new Map<string, Acum>();
+    const costoDe = (codigo: string | null, clave: string, cargado: Date) => {
+        const aMano = manual.get(clave);
+        const producto = codigo ? productos.get(codigo) : undefined;
+        const c = aMano !== undefined ? { costo: aMano, aproximado: false }
+            : producto ? costoMaterialEn(producto.costo, producto.cambios, cargado.toISOString()) : { costo: null, aproximado: false };
+        return { ...c, origen: aMano !== undefined ? 'manual' as const : 'catalogo' as const };
+    };
+    const sinIva = (importe: number, codigo: string | null) => r2(preciosConIva ? importe / (1 + ((codigo && productos.get(codigo)?.iva) || 21) / 100) : importe);
     for (const m of filas) {
         const cantidad = m.usos.length > 0 ? m.usos.reduce((a, u) => a + u.cantidadUtilizada, 0) : m.cantidadEntregada;
         if (!(cantidad > 0)) continue;
@@ -106,26 +129,22 @@ function calcularMateriales(filas: Awaited<ReturnType<typeof leerMateriales>>, p
         };
         grupos.set(clave, g);
         g.cantidad += cantidad;
-        const producto = m.codigo ? productos.get(m.codigo) : undefined;
-        const aMano = manual.get(clave);
-        const c = aMano !== undefined ? { costo: aMano, aproximado: false }
-            : producto ? costoMaterialEn(producto.costo, producto.cambios, m.createdAt.toISOString()) : { costo: null, aproximado: false };
+        const c = costoDe(m.codigo, clave, m.createdAt);
         if (c.costo === null) g.sinCosto += cantidad;
         else {
             g.costoTotal! += cantidad * c.costo;
-            g.origenCosto = aMano !== undefined ? 'manual' : 'catalogo';
+            g.origenCosto = c.origen;
             if (c.aproximado) g.aproximado = true;
         }
     }
     const materiales = Array.from(grupos.values()).map(({ sinCosto, ...g }) => {
-        const iva = (g.codigo && productos.get(g.codigo)?.iva) || 21;
         const subtotal = g.cantidad * g.precioUnitario;
         const completo = sinCosto === 0;
         return {
             ...g,
             cantidad: r2(g.cantidad),
             subtotal: r2(subtotal),
-            ventaNeta: r2(preciosConIva ? subtotal / (1 + iva / 100) : subtotal),
+            ventaNeta: sinIva(subtotal, g.codigo),
             costoTotal: completo ? r2(g.costoTotal!) : null,
             costoUnitario: completo ? r2(g.costoTotal! / g.cantidad) : null,
             origenCosto: completo ? g.origenCosto : null,
@@ -135,13 +154,23 @@ function calcularMateriales(filas: Awaited<ReturnType<typeof leerMateriales>>, p
         if (a.codigo || b.codigo) return a.codigo ? -1 : 1;
         return a.name.localeCompare(b.name);
     });
+    const materialesOt = deOt.map((m): MaterialOtCuenta => {
+        const clave = m.codigo || m.descripcion;
+        const c = costoDe(m.codigo, clave, m.createdAt);
+        return {
+            id: m.id, orden: m.numeroOT, clave, codigo: m.codigo, name: m.descripcion, cantidad: r2(m.cantidad), venta: sinIva(m.importeTotal, m.codigo),
+            costoUnitario: c.costo, costoTotal: c.costo === null ? null : r2(c.costo * m.cantidad), origenCosto: c.costo === null ? null : c.origen, aproximado: c.aproximado,
+        };
+    });
+    const todos = [...materiales, ...materialesOt];
     return {
         materiales,
+        materialesOt,
         preciosConIva,
-        venta: r2(materiales.reduce((a, m) => a + m.ventaNeta, 0)),
-        costo: r2(materiales.reduce((a, m) => a + (m.costoTotal ?? 0), 0)),
-        sinCosto: materiales.filter((m) => m.costoTotal === null).length,
-        aproximados: materiales.filter((m) => m.aproximado).length,
+        venta: r2(materiales.reduce((a, m) => a + m.ventaNeta, 0) + materialesOt.reduce((a, m) => a + m.venta, 0)),
+        costo: r2(todos.reduce((a, m) => a + (m.costoTotal ?? 0), 0)),
+        sinCosto: todos.filter((m) => m.costoTotal === null).length,
+        aproximados: todos.filter((m) => m.aproximado).length,
         devolucionesPendientes: filas.some((m) => m.devoluciones.some((d) => d.estado === 'pendiente' || d.estado === 'delegacion_pendiente')),
     };
 }
@@ -278,6 +307,8 @@ function calcularCuenta(project: ProyectoCuenta, hoy: string, mo: ManoObra, mat:
         /** Datos que faltan o conviene revisar para que la cuenta sea confiable. */
         faltantes: {
             horasSinCosto: mo.costo.horasSinCosto,
+            horasSinOrden: mo.ordenes?.horasSinElegir ?? 0,
+            horasAMano: mo.ordenes?.horasAMano ?? 0,
             materialesSinCosto: mat.sinCosto,
             materialesAproximados: mat.aproximados,
             viajesSinRendir: viajes.filter((v) => v.estado !== 'cerrado' && v.estado !== 'cancelado').length,

@@ -57,7 +57,14 @@ export async function GET(req: NextRequest, { params: paramsPromise }: { params:
       return NextResponse.json({ error: 'No tiene permiso para ver órdenes de este proyecto' }, { status: 403 });
     }
 
-    return NextResponse.json(ot);
+    // El cliente ve lo que se le cobra: ni las horas del registro interno ni el motivo de un ajuste
+    return NextResponse.json({
+      ...ot,
+      ciclos: ot.ciclos.map((c) => ({
+        ...c,
+        operadores: c.operadores.filter((o) => o.horas > 0).map(({ horasRegistradas: _r, motivoAjuste: _m, ...o }) => o),
+      })),
+    });
   } catch (error: any) {
     console.error('Error in portal GET /api/portal-clientes/ordenes-trabajo/[id]:', error);
     return NextResponse.json({ error: error.message || 'Error al obtener orden de trabajo' }, { status: 500 });

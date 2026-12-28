@@ -2,11 +2,9 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
 import { withIdempotency } from '@/lib/idempotency';
-import { logAudit } from '@/lib/audit';
 import { exigirAcceso } from '@/lib/permisosServer';
 
-import { calculateHours } from '@/lib/timeUtils';
-import { actualizarRegistro, eliminarRegistro, ErrorRegistro, tareaDelProyecto } from '@/lib/registroHoras';
+import { actualizarRegistro, crearRegistro, eliminarRegistro, ErrorRegistro } from '@/lib/registroHoras';
 
 export async function GET(req: Request) {
     try {
@@ -37,6 +35,7 @@ export async function GET(req: Request) {
             include: {
                 project: { select: { nombre: true, cliente: true, codigoProyecto: true } },
                 proyectoTarea: { select: { id: true, descripcion: true } },
+                ordenTrabajo: { select: { id: true, numeroOT: true, estado: true } },
                 operator: { select: { nombreCompleto: true } }
             },
             orderBy: [{ fecha: 'desc' }, { horaIngreso: 'desc' }]
@@ -64,6 +63,9 @@ const postSchema = z.object({
     fecha: fechaSchema,
     projectId: idSchema.nullish(),
     proyectoTareaId: idSchema.nullish(),
+    /** null con sinOrdenTrabajo en false: no se eligió. Ausentes: la pantalla no lo pregunta. */
+    ordenTrabajoId: idSchema.nullish(),
+    sinOrdenTrabajo: z.boolean().optional(),
     causaRegistro: z.string().trim().max(200).nullish(),
     horaIngreso: horaSchema,
     horaEgreso: horaSchema,
@@ -78,6 +80,9 @@ const putSchema = z.object({
     fecha: fechaSchema.optional(),
     projectId: idSchema.nullish(),
     proyectoTareaId: idSchema.nullish(),
+    /** null con sinOrdenTrabajo en false: no se eligió. Ausentes: la pantalla no lo pregunta. */
+    ordenTrabajoId: idSchema.nullish(),
+    sinOrdenTrabajo: z.boolean().optional(),
     causaRegistro: z.string().trim().max(200).nullish(),
     horaIngreso: horaSchema,
     horaEgreso: horaSchema,
@@ -101,7 +106,7 @@ export async function POST(req: Request) {
 
             const parsed = postSchema.safeParse(await req.json().catch(() => null));
             if (!parsed.success) return datosInvalidos(parsed.error);
-            const { operatorId, projectId, proyectoTareaId, causaRegistro, fecha, horaIngreso, horaEgreso, isExtra, isDevolucion, descripcionDevolucion } = parsed.data;
+            const { operatorId, projectId, proyectoTareaId, ordenTrabajoId, sinOrdenTrabajo, causaRegistro, fecha, horaIngreso, horaEgreso, isExtra, isDevolucion, descripcionDevolucion } = parsed.data;
 
             // DEVOLUCIÓN requires a description
             if (isDevolucion && (!descripcionDevolucion || !descripcionDevolucion.trim())) {
@@ -125,65 +130,19 @@ export async function POST(req: Request) {
                 return NextResponse.json({ error: 'No tienes permisos para crear registros para otros operadores.' }, { status: 403 });
             }
 
-            let tareaId: string | null;
-            try {
-                tareaId = await tareaDelProyecto(proyectoTareaId, projectId || null);
-            } catch (e) {
-                if (e instanceof ErrorRegistro) return NextResponse.json({ error: e.message }, { status: e.status });
-                throw e;
-            }
+            // Horas consumidas del proyecto, horas de la orden de trabajo y auditoría: lib/registroHoras.ts
+            const { entry, aviso } = await crearRegistro(
+                {
+                    operatorId, fecha, projectId: projectId || null, proyectoTareaId, ordenTrabajoId, sinOrdenTrabajo, causaRegistro: causaRegistro || null,
+                    horaIngreso, horaEgreso, isExtra: isExtra || false, isDevolucion: isDevolucion || false, descripcionDevolucion,
+                },
+                gestionaHoras,
+                { id: acceso.userId, nombre: acceso.nombre }
+            );
 
-            let horasTrabajadas = 0;
-            if (horaIngreso && horaEgreso) {
-                horasTrabajadas = calculateHours(horaIngreso, horaEgreso);
-            }
-
-            console.log("Creating time entry in Prisma...", { operatorId, projectId, causaRegistro, fecha });
-            // When DEVOLUCIÓN, force isExtra to false
-            const finalIsExtra = isDevolucion ? false : (isExtra || false);
-            const entry = await prisma.timeEntry.create({
-                data: {
-                    operatorId,
-                    projectId: projectId || null,
-                    proyectoTareaId: tareaId,
-                    causaRegistro: causaRegistro || null,
-                    fecha,
-                    horaIngreso,
-                    horaEgreso,
-                    horasTrabajadas,
-                    isExtra: finalIsExtra,
-                    isDevolucion: isDevolucion || false,
-                    descripcionDevolucion: isDevolucion ? (descripcionDevolucion?.trim() || null) : null
-                }
-            });
-
-
-            // Also update project total hours roughly, though normally this is kept separate or aggregated upon need.
-            // If we want to automatically add consumed hours to the project:
-            // Overtime hours (isExtra) count double for project consumption
-            // DEVOLUCIÓN hours are NOT counted towards project consumption
-            // Only update project hours if linked to a project (not a causa)
-            if (horasTrabajadas > 0 && projectId && !isDevolucion) {
-                const projectHoursImpact = finalIsExtra ? Math.ceil(horasTrabajadas) * 2 : Math.ceil(horasTrabajadas);
-                await prisma.project.update({
-                    where: { id: projectId },
-                    data: { horasConsumidas: { increment: projectHoursImpact } }
-                });
-            }
-
-            // Audit
-            await logAudit({
-                userId: acceso.userId,
-                userName: acceso.nombre,
-                action: 'CREATE',
-                entity: 'TIME_ENTRY',
-                entityId: entry.id,
-                newValue: entry,
-                metadata: { operatorId, projectId, fecha, horaIngreso, horaEgreso, isExtra: finalIsExtra, isDevolucion: isDevolucion || false, descripcionDevolucion, causaRegistro }
-            });
-
-            return NextResponse.json(entry, { status: 201 });
+            return NextResponse.json(aviso ? { ...entry, aviso } : entry, { status: 201 });
         } catch (error: any) {
+            if (error instanceof ErrorRegistro) return NextResponse.json({ error: error.message }, { status: error.status });
             console.error("POST Error: ", error);
             return NextResponse.json({ error: error?.message || 'Failed to create time entry' }, { status: 500 });
         }
@@ -199,7 +158,7 @@ export async function PUT(req: Request) {
 
         const parsed = putSchema.safeParse(await req.json().catch(() => null));
         if (!parsed.success) return datosInvalidos(parsed.error);
-        const { id, projectId, proyectoTareaId, causaRegistro, fecha, horaIngreso, horaEgreso, estadoConfirmado, isExtra, isDevolucion, descripcionDevolucion } = parsed.data;
+        const { id, projectId, proyectoTareaId, ordenTrabajoId, sinOrdenTrabajo, causaRegistro, fecha, horaIngreso, horaEgreso, estadoConfirmado, isExtra, isDevolucion, descripcionDevolucion } = parsed.data;
 
         // DEVOLUCIÓN requires a description
         if (isDevolucion && (!descripcionDevolucion || !descripcionDevolucion.trim())) {
@@ -222,8 +181,9 @@ export async function PUT(req: Request) {
         // Edición, horas consumidas del proyecto y auditoría: lib/registroHoras.ts (lo comparte la aprobación de solicitudes)
         const updated = await actualizarRegistro(
             existing,
-            { projectId, proyectoTareaId, causaRegistro, fecha, horaIngreso, horaEgreso, estadoConfirmado, isExtra, isDevolucion, descripcionDevolucion },
-            { id: acceso.userId, nombre: acceso.nombre }
+            { projectId, proyectoTareaId, ordenTrabajoId, sinOrdenTrabajo, causaRegistro, fecha, horaIngreso, horaEgreso, estadoConfirmado, isExtra, isDevolucion, descripcionDevolucion },
+            { id: acceso.userId, nombre: acceso.nombre },
+            gestionaHoras
         );
 
         return NextResponse.json(updated);
@@ -256,10 +216,11 @@ export async function DELETE(req: Request) {
             return NextResponse.json({ error: 'No tienes permisos para eliminar un día ya confirmado.' }, { status: 403 });
         }
 
-        await eliminarRegistro(existing, { id: acceso.userId, nombre: acceso.nombre });
+        await eliminarRegistro(existing, { id: acceso.userId, nombre: acceso.nombre }, gestionaHoras);
 
         return NextResponse.json({ success: true });
     } catch (error: any) {
+        if (error instanceof ErrorRegistro) return NextResponse.json({ error: error.message }, { status: error.status });
         console.error("DELETE Error: ", error);
         return NextResponse.json({ error: error?.message || 'Failed to delete time entry' }, { status: 500 });
     }

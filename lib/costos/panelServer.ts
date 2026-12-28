@@ -52,7 +52,7 @@ export async function filasPanel(margenMinimo: number): Promise<FilaPanel[]> {
         const horasPrevistas = mo.presupuesto?.horas || p.horasEstimadas || 0;
         const proyeccion = proyectarCosto({ finalizado, cuenta, avance, horas: mo.horas, horasEstimadas: horasPrevistas });
         const referencia = margenReferencia(cuenta, finalizado, proyeccion)!;
-        const conMovimiento = mo.horas > 0 || cuenta.costoVisible > 0 || c.mat.sinCosto > 0;
+        const conMovimiento = mo.horas > 0 || cuenta.costoVisible > 0 || c.mat.sinCosto > 0 || Boolean(mo.ordenes?.manoObra);
         const confianza = confianzaDatos({
             finalizado, conMovimiento, costoManoObraAproximado: mo.costo.aproximado, faltantes: c.faltantes, faltantesPrevisto: c.faltantesPrevisto,
         });

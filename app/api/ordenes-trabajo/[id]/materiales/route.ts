@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { logAudit } from '@/lib/audit';
 import { exigirAcceso } from '@/lib/permisosServer';
+import { bloquearOts, recalcularTotalesCiclo } from '@/lib/ot/horasServer';
 import { precioMaterial } from '@/lib/ventas/precioMaterial';
 import { conciliarStockCicloOT } from '@/lib/inventario/consumos';
 
@@ -111,6 +112,7 @@ export async function POST(req: NextRequest, { params: paramsPromise }: { params
     const importeTotal = Math.round(numCantidad * precioFinalSnapshot * 100) / 100;
 
     const result = await prisma.$transaction(async (tx) => {
+      await bloquearOts(tx, [id]);
       const cicloMat = await tx.otCicloMaterial.create({
         data: {
           cicloId: targetCiclo.id,
@@ -126,24 +128,7 @@ export async function POST(req: NextRequest, { params: paramsPromise }: { params
         },
       });
 
-      // Recalculate cycle totals
-      const allOps = await tx.otCicloOperador.findMany({ where: { cicloId: targetCiclo.id } });
-      const allMats = await tx.otCicloMaterial.findMany({ where: { cicloId: targetCiclo.id } });
-
-      const totalHoras = allOps.reduce((sum, o) => sum + o.horas, 0);
-      const totalManoObra = allOps.reduce((sum, o) => sum + o.costoManoObra, 0);
-      const totalMateriales = allMats.reduce((sum, m) => sum + m.importeTotal, 0);
-      const totalGeneral = totalManoObra + totalMateriales;
-
-      await tx.otCiclo.update({
-        where: { id: targetCiclo.id },
-        data: {
-          totalHoras,
-          totalManoObra,
-          totalMateriales,
-          totalGeneral,
-        },
-      });
+      await recalcularTotalesCiclo(tx, targetCiclo.id);
 
       // Los materiales de catálogo de la OT salen del depósito (P9)
       await conciliarStockCicloOT(tx, targetCiclo.id, { id: acceso.userId, nombre: acceso.nombre });
@@ -205,25 +190,10 @@ export async function DELETE(req: NextRequest, { params: paramsPromise }: { para
     }
 
     await prisma.$transaction(async (tx) => {
+      await bloquearOts(tx, [id]);
       await tx.otCicloMaterial.delete({ where: { id: itemId } });
 
-      const allOps = await tx.otCicloOperador.findMany({ where: { cicloId: item.cicloId } });
-      const allMats = await tx.otCicloMaterial.findMany({ where: { cicloId: item.cicloId } });
-
-      const totalHoras = allOps.reduce((sum, o) => sum + o.horas, 0);
-      const totalManoObra = allOps.reduce((sum, o) => sum + o.costoManoObra, 0);
-      const totalMateriales = allMats.reduce((sum, m) => sum + m.importeTotal, 0);
-      const totalGeneral = totalManoObra + totalMateriales;
-
-      await tx.otCiclo.update({
-        where: { id: item.cicloId },
-        data: {
-          totalHoras,
-          totalManoObra,
-          totalMateriales,
-          totalGeneral,
-        },
-      });
+      await recalcularTotalesCiclo(tx, item.cicloId);
 
       // El material quitado vuelve al depósito (P9)
       await conciliarStockCicloOT(tx, item.cicloId, { id: acceso.userId, nombre: acceso.nombre });

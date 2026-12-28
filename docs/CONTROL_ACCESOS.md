@@ -201,7 +201,7 @@ siembran con `scripts/seed-etiquetas-base.ts`, que solo crea las que faltan.
 | `clientes.eliminar` | admin, supervisor | `DELETE /api/clients` |
 | `documentos.gestionar` | admin, supervisor, qa | Escrituras de `/api/documentos/**`: alta, edición, archivos, quick-upload, versiones, reglas, cuestionario y subaccesos |
 | `documentos.eliminar` | admin, qa | `DELETE /api/documentos/[id]` |
-| `timesheets.gestionar_horas` | admin, supervisor, qa | `/api/time-entries`: cargar horas de otro usuario, editar o borrar horas ajenas o de un día ya confirmado. Sin la función, cada uno carga, edita y confirma solo sus horas |
+| `timesheets.gestionar_horas` | admin, supervisor, qa | `/api/time-entries`: cargar horas de otro usuario, editar o borrar horas ajenas o de un día ya confirmado, y cambiar las de una OT que espera la firma o ya se firmó. Sin la función, cada uno carga, edita y confirma solo sus horas |
 | `fichadas.aprobar` | admin, supervisor, qa | `GET/PATCH /api/time-entries/approve` |
 | `tareas.ver_todas` | admin | `/api/tareas`: ver todas las tareas y editar o borrar cualquiera |
 | `gastos.ver` | admin, supervisor, qa | `GET` de `/api/administracion/gastos`, `/proveedores` y `/codigos-gasto` |
@@ -220,7 +220,7 @@ siembran con `scripts/seed-etiquetas-base.ts`, que solo crea las que faltan.
 | `os.gestionar` | admin, supervisor, qa (y el responsable del proyecto, sobre sus OS) | `POST /api/ordenes-servicio`, `PUT /api/ordenes-servicio/[id]`; `GET /api/ordenes-servicio` sin filtro (con `?projectId`, también el responsable) |
 | `os.eliminar` | admin, supervisor | `DELETE /api/ordenes-servicio/[id]` |
 | `os.cobrar` | admin, supervisor | `PUT /api/ordenes-servicio/[id]/cobro` (el PDF del cobro: `os.cobrar` ∨ `os.gestionar`) |
-| `ot.editar_horas` | admin, supervisor (y el responsable de la OT, sobre la suya) | `PATCH` y `DELETE /api/ordenes-trabajo/[id]/operadores` (sumar, corregir o eliminar horas de un técnico ya cargado). Cargar horas nuevas sigue abierto |
+| `ot.editar_horas` | admin, supervisor (y el responsable de la OT, sobre la suya) | `/api/ordenes-trabajo/[id]/registros` (traer o quitar horas del registro) y `POST`, `PATCH` y `DELETE /[id]/operadores` (cobrar una cantidad distinta, con motivo). Las horas entran solas desde `/api/time-entries` |
 | `ot.ver_montos` | admin, supervisor | `GET /api/ordenes-trabajo` y `/[id]`, respuestas de `/[id]/operadores` y `/[id]/materiales`, export de `/cliente/[clientId]/export`. Sin la función, valor hora, mano de obra, precios, importes y totales van en `null` (o sin esas columnas) y la pantalla y el PDF no los muestran. Cargar horas y materiales sigue abierto |
 | `proyectos.costos` | admin, supervisor, qa | `/api/projects/[id]/cost`, `cost/materials`, `cost/sync-prices`, `/api/projects/[id]/valores-hora` (lo que se cobra) |
 | `mano_obra.costos_ver` | admin | `GET /api/mano-obra/costos` y `/recargos`; costo y margen en `/api/projects/[id]/cost` (sin la función van en `null`, también el total) |

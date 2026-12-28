@@ -57,6 +57,6 @@ Se centralizó el cálculo y la vista, no toda la carga. Las horas siguen en el 
 
 ## Qué queda para analizar
 
-1. **Horas de órdenes de trabajo.** Se cargan aparte y no se suman. Falta definir si son las mismas horas o un trabajo distinto.
+1. **Horas de órdenes de trabajo.** Eran las mismas horas cargadas dos veces. Resuelto con la [carga única](CARGA-UNICA-HORAS.md).
 2. **Gastos generales.** Ya se identifican. Repartirlos entre proyectos daría la rentabilidad completa, pero hay que elegir un criterio.
 3. **Horas extra al 50 % y al 100 %.** Hoy hay un solo factor, configurable.

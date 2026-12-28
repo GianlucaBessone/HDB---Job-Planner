@@ -1,128 +1,97 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { z } from 'zod';
+import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { logAudit } from '@/lib/audit';
-import { exigirAcceso } from '@/lib/permisosServer';
+import { exigirAcceso, type AccesoSesion } from '@/lib/permisosServer';
 import { tarifaHora } from '@/lib/manoObra/tarifa';
-import { Prisma } from '@prisma/client';
-import { z } from 'zod';
+import { r2 } from '@/lib/manoObra/costo';
+import { puedeEditarHorasOt, SIN_PERMISO_HORAS_OT } from '@/lib/ot/permisos';
+import { bloquearOts, ErrorHorasOt, recalcularTotalesCiclo } from '@/lib/ot/horasServer';
 
 export const dynamic = 'force-dynamic';
 
-type Tx = Prisma.TransactionClient;
+/**
+ * Ajustes de las horas que se cobran en una OT. Las horas entran solas desde el registro de tiempos
+ * (lib/ot/horasServer.ts); acá se cobra una cantidad distinta, siempre con un motivo.
+ */
 
-/** Horas con dos decimales, para no acumular errores de punto flotante al sumar. */
-function redondearHoras(h: number): number {
-  return Math.round(h * 100) / 100;
-}
-
-/** Recalcula los totales del ciclo a partir de sus operadores y materiales. */
-async function recalcularTotalesCiclo(tx: Tx, cicloId: string) {
-  const [allOps, allMats] = await Promise.all([
-    tx.otCicloOperador.findMany({ where: { cicloId } }),
-    tx.otCicloMaterial.findMany({ where: { cicloId } }),
-  ]);
-
-  const totalHoras = allOps.reduce((sum, o) => sum + o.horas, 0);
-  const totalManoObra = allOps.reduce((sum, o) => sum + o.costoManoObra, 0);
-  const totalMateriales = allMats.reduce((sum, m) => sum + m.importeTotal, 0);
-
-  await tx.otCiclo.update({
-    where: { id: cicloId },
-    data: { totalHoras, totalManoObra, totalMateriales, totalGeneral: totalManoObra + totalMateriales },
-  });
-}
+type Ctx = { params: Promise<{ id: string }> };
 
 /** Sin permiso para ver montos, la respuesta no lleva valor hora ni costo. */
 function respuestaOperador<T extends { valorHoraSnapshot: number; costoManoObra: number }>(op: T, verMontos: boolean) {
   return verMontos ? op : { ...op, valorHoraSnapshot: null, costoManoObra: null };
 }
 
-const patchSchema = z.object({
-  itemId: z.string().min(1, 'itemId es requerido'),
-  modo: z.enum(['sumar', 'fijar']),
-  horas: z.coerce.number({ error: 'Las horas deben ser un número' }),
+const horas = z.coerce.number({ error: 'Las horas deben ser un número' }).finite('Las horas deben ser un número');
+const motivo = z.string().trim().max(500).nullish();
+
+const postSchema = z.object({
+  operadorId: z.string({ error: 'Falta el técnico' }).min(1, 'Falta el técnico').max(64),
+  horas: horas.positive('Las horas deben ser mayores a 0'),
+  motivo,
 });
 
-export async function POST(req: NextRequest, { params: paramsPromise }: { params: Promise<{ id: string }> }) {
-  const params = await paramsPromise;
+const patchSchema = z.object({
+  itemId: z.string().min(1, 'itemId es requerido'),
+  modo: z.enum(['sumar', 'fijar']).default('fijar'),
+  horas,
+  motivo,
+});
+
+const FALTA_MOTIVO = 'Contá por qué se cobra una cantidad distinta de la registrada';
+
+function falla(error: unknown, donde: string) {
+  if (error instanceof ErrorHorasOt) return NextResponse.json({ error: error.message }, { status: error.status });
+  console.error(`Error in ${donde} /api/ordenes-trabajo/[id]/operadores:`, error);
+  return NextResponse.json({ error: 'No se pudieron guardar las horas' }, { status: 500 });
+}
+
+/** Orden bloqueada y con permiso para cambiar sus horas. */
+async function ordenEditable(tx: Prisma.TransactionClient, id: string, acceso: AccesoSesion) {
+  await bloquearOts(tx, [id]);
+  const ot = await tx.ordenTrabajo.findUnique({ where: { id }, select: { id: true, estado: true, responsableId: true, clienteId: true } });
+  if (!ot) throw new ErrorHorasOt('Orden de trabajo no encontrada', 404);
+  if (!puedeEditarHorasOt(acceso, ot)) throw new ErrorHorasOt(SIN_PERMISO_HORAS_OT, 403);
+  if (ot.estado === 'CERRADA') throw new ErrorHorasOt('No se pueden cambiar las horas de una orden cerrada');
+  return ot;
+}
+
+async function itemEditable(tx: Prisma.TransactionClient, id: string, itemId: string) {
+  const item = await tx.otCicloOperador.findUnique({ where: { id: itemId }, include: { ciclo: { select: { estado: true, ordenTrabajoId: true } } } });
+  if (!item || item.ciclo.ordenTrabajoId !== id) throw new ErrorHorasOt('Registro no encontrado', 404);
+  if (item.ciclo.estado === 'FIRMADO') throw new ErrorHorasOt('No se pueden modificar datos de un ciclo ya firmado');
+  return item;
+}
+
+/** Cobra horas que no están en el registro. Si la persona ya está en el ciclo, se suman a las suyas. */
+export async function POST(req: NextRequest, { params }: Ctx) {
+  const acceso = await exigirAcceso(req);
+  if (acceso instanceof NextResponse) return acceso;
+  const parsed = postSchema.safeParse(await req.json().catch(() => null));
+  if (!parsed.success) return NextResponse.json({ error: parsed.error.issues[0]?.message || 'Datos inválidos' }, { status: 400 });
+  const { id } = await params;
+  const d = parsed.data;
+  if (!d.motivo) return NextResponse.json({ error: 'Contá por qué se cobran horas que no están en el registro' }, { status: 400 });
+
   try {
-    const acceso = await exigirAcceso(req);
-    if (acceso instanceof NextResponse) return acceso;
+    const { result, existente, cicloId } = await prisma.$transaction(async (tx) => {
+      const ot = await ordenEditable(tx, id, acceso);
+      const ciclo = await tx.otCiclo.findFirst({ where: { ordenTrabajoId: id }, orderBy: { numeroCiclo: 'desc' }, select: { id: true, estado: true } });
+      if (!ciclo || ciclo.estado === 'FIRMADO') throw new ErrorHorasOt('La orden no tiene un ciclo abierto');
+      if (!(await tx.operator.findUnique({ where: { id: d.operadorId }, select: { id: true } }))) throw new ErrorHorasOt('Operador no encontrado', 404);
 
-    const { id } = params;
-    const body = await req.json();
-    const { operadorId, horas, cicloId } = body;
-
-    if (!operadorId || horas === undefined || horas === null) {
-      return NextResponse.json({ error: 'Operador y horas son requeridos' }, { status: 400 });
-    }
-
-    const numHoras = parseFloat(horas);
-    if (isNaN(numHoras) || numHoras < 0) {
-      return NextResponse.json({ error: 'Las horas deben ser un número positivo' }, { status: 400 });
-    }
-
-    const ot = await prisma.ordenTrabajo.findUnique({
-      where: { id },
-      include: {
-        cliente: true,
-        ciclos: {
-          orderBy: { numeroCiclo: 'desc' },
-          take: 1,
-        },
-      },
-    });
-
-    if (!ot) return NextResponse.json({ error: 'Orden de trabajo no encontrada' }, { status: 404 });
-    if (ot.estado === 'CERRADA') {
-      return NextResponse.json({ error: 'No se pueden cargar horas a una OT cerrada' }, { status: 400 });
-    }
-
-    // Determine target cycle
-    const targetCiclo = cicloId
-      ? await prisma.otCiclo.findUnique({ where: { id: cicloId } })
-      : ot.ciclos[0];
-
-    if (!targetCiclo) return NextResponse.json({ error: 'Ciclo no encontrado' }, { status: 404 });
-    if (targetCiclo.estado === 'FIRMADO') {
-      return NextResponse.json({ error: 'No se pueden modificar datos de un ciclo ya firmado' }, { status: 400 });
-    }
-
-    const operator = await prisma.operator.findUnique({ where: { id: operadorId } });
-    if (!operator) return NextResponse.json({ error: 'Operador no encontrado' }, { status: 404 });
-
-    // Valor hora con la regla única de tarifas (P20): excepción del cliente para la persona, valor del
-    // cliente para su categoría, valor de la categoría o valor por defecto. Antes, sin tarifa cargada, la hora valía $0.
-    const { valorHora: valorHoraSnapshot } = await tarifaHora(operadorId, ot.clienteId);
-    const costoManoObra = numHoras * valorHoraSnapshot;
-
-    // Si el operador ya tiene horas en el ciclo, se suman a su registro en vez de crear otro.
-    const existente = await prisma.otCicloOperador.findFirst({
-      where: { cicloId: targetCiclo.id, operadorId },
-      orderBy: { createdAt: 'asc' },
-    });
-
-    const result = await prisma.$transaction(async (tx) => {
-      const cicloOp = existente
-        ? await tx.otCicloOperador.update({
-            where: { id: existente.id },
-            data: {
-              horas: redondearHoras(existente.horas + numHoras),
-              costoManoObra: redondearHoras(existente.horas + numHoras) * existente.valorHoraSnapshot,
-            },
-          })
-        : await tx.otCicloOperador.create({
-            data: {
-              cicloId: targetCiclo.id,
-              operadorId,
-              horas: numHoras,
-              valorHoraSnapshot,
-              costoManoObra,
-            },
-          });
-
-      await recalcularTotalesCiclo(tx, targetCiclo.id);
-      return cicloOp;
+      const existente = await tx.otCicloOperador.findFirst({ where: { cicloId: ciclo.id, operadorId: d.operadorId }, orderBy: { createdAt: 'asc' } });
+      // Valor hora con la regla única de tarifas (P20): excepción del cliente para la persona, valor del cliente para
+      // su categoría, valor de la categoría o valor por defecto. Una fila que ya existe conserva el suyo.
+      const valorHoraSnapshot = existente?.valorHoraSnapshot || (await tarifaHora(d.operadorId, ot.clienteId, tx)).valorHora;
+      const total = r2((existente?.horas ?? 0) + d.horas);
+      const data = { horas: total, motivoAjuste: total === existente?.horasRegistradas ? null : d.motivo, valorHoraSnapshot, costoManoObra: r2(total * valorHoraSnapshot) };
+      const result = existente
+        ? await tx.otCicloOperador.update({ where: { id: existente.id }, data })
+        : await tx.otCicloOperador.create({ data: { cicloId: ciclo.id, operadorId: d.operadorId, ...data } });
+      await recalcularTotalesCiclo(tx, ciclo.id);
+      return { result, existente, cicloId: ciclo.id };
     });
 
     await logAudit({
@@ -132,132 +101,66 @@ export async function POST(req: NextRequest, { params: paramsPromise }: { params
       entity: 'OT_CICLO_OPERADOR',
       entityId: result.id,
       oldValue: existente ?? undefined,
-      newValue: { ordenTrabajoId: id, cicloId: targetCiclo.id, operadorId, horasAgregadas: numHoras, horas: result.horas, valorHoraSnapshot: result.valorHoraSnapshot, costoManoObra: result.costoManoObra },
+      newValue: { ordenTrabajoId: id, cicloId, operadorId: d.operadorId, horasAgregadas: d.horas, horas: result.horas, motivo: d.motivo, valorHoraSnapshot: result.valorHoraSnapshot, costoManoObra: result.costoManoObra },
     });
-
-    return NextResponse.json(
-      { ...respuestaOperador(result, acceso.puede('ot.ver_montos')), sumado: !!existente },
-      { status: existente ? 200 : 201 }
-    );
-  } catch (error: any) {
-    console.error('Error in POST /api/ordenes-trabajo/[id]/operadores:', error);
-    return NextResponse.json({ error: error.message || 'Error al registrar horas' }, { status: 500 });
+    return NextResponse.json({ ...respuestaOperador(result, acceso.puede('ot.ver_montos')), sumado: !!existente }, { status: existente ? 200 : 201 });
+  } catch (error) {
+    return falla(error, 'POST');
   }
 }
 
-export async function DELETE(req: NextRequest, { params: paramsPromise }: { params: Promise<{ id: string }> }) {
-  const params = await paramsPromise;
+/** Quita a una persona que se cobraba sin horas en el registro. */
+export async function DELETE(req: NextRequest, { params }: Ctx) {
+  const acceso = await exigirAcceso(req);
+  if (acceso instanceof NextResponse) return acceso;
+  const { id } = await params;
+  const itemId = req.nextUrl.searchParams.get('itemId');
+  if (!itemId) return NextResponse.json({ error: 'itemId es requerido' }, { status: 400 });
+
   try {
-    const acceso = await exigirAcceso(req);
-    if (acceso instanceof NextResponse) return acceso;
-
-    const { id } = params;
-    const { searchParams } = new URL(req.url);
-    const itemId = searchParams.get('itemId');
-
-    if (!itemId) return NextResponse.json({ error: 'itemId es requerido' }, { status: 400 });
-
-    const item = await prisma.otCicloOperador.findUnique({
-      where: { id: itemId },
-      include: { ciclo: { include: { ordenTrabajo: { select: { id: true, responsableId: true } } } } },
-    });
-
-    if (!item || item.ciclo.ordenTrabajo.id !== id) {
-      return NextResponse.json({ error: 'Registro no encontrado' }, { status: 404 });
-    }
-    // Eliminar horas: el responsable de la OT, o quien tenga ot.editar_horas (admin y supervisor).
-    if (item.ciclo.ordenTrabajo.responsableId !== acceso.userId && !acceso.puede('ot.editar_horas')) {
-      return NextResponse.json(
-        { error: 'Solo el responsable de la OT, un supervisor o un administrador pueden eliminar horas' },
-        { status: 403 }
-      );
-    }
-    if (item.ciclo.estado === 'FIRMADO') {
-      return NextResponse.json({ error: 'No se pueden eliminar registros de un ciclo firmado' }, { status: 400 });
-    }
-
-    await prisma.$transaction(async (tx) => {
+    const item = await prisma.$transaction(async (tx) => {
+      await ordenEditable(tx, id, acceso);
+      const item = await itemEditable(tx, id, itemId);
+      if (item.horasRegistradas > 0) {
+        throw new ErrorHorasOt('Estas horas vienen del registro de tiempos. Para sacarlas, quitalas de la orden desde «Horas del registro»; para no cobrarlas, ajustá a 0.');
+      }
       await tx.otCicloOperador.delete({ where: { id: itemId } });
       await recalcularTotalesCiclo(tx, item.cicloId);
+      return item;
     });
-
-    await logAudit({
-      userId: acceso.userId,
-      userName: acceso.nombre,
-      action: 'DELETE',
-      entity: 'OT_CICLO_OPERADOR',
-      entityId: itemId,
-      oldValue: item,
-    });
-
+    await logAudit({ userId: acceso.userId, userName: acceso.nombre, action: 'DELETE', entity: 'OT_CICLO_OPERADOR', entityId: itemId, oldValue: item });
     return NextResponse.json({ success: true });
-  } catch (error: any) {
-    console.error('Error in DELETE /api/ordenes-trabajo/[id]/operadores:', error);
-    return NextResponse.json({ error: error.message || 'Error al eliminar horas' }, { status: 500 });
+  } catch (error) {
+    return falla(error, 'DELETE');
   }
 }
 
 /**
- * Corrige las horas de un registro existente sin tener que borrarlo y volver a cargarlo.
- *  - modo "sumar": agrega (o descuenta, con un valor negativo) horas al registro.
- *  - modo "fijar": reemplaza el total de horas del registro.
- * Se mantiene el valor hora con el que se cargó el registro.
+ * Cambia lo que se cobra por una persona. Lo registrado no se toca: la diferencia queda como ajuste con su motivo.
+ *  - "fijar": reemplaza el total. "sumar": agrega (o descuenta, con un valor negativo).
+ * Se mantiene el valor hora con el que se cargó.
  */
-export async function PATCH(req: NextRequest, { params: paramsPromise }: { params: Promise<{ id: string }> }) {
-  const params = await paramsPromise;
+export async function PATCH(req: NextRequest, { params }: Ctx) {
+  const acceso = await exigirAcceso(req);
+  if (acceso instanceof NextResponse) return acceso;
+  const parsed = patchSchema.safeParse(await req.json().catch(() => null));
+  if (!parsed.success) return NextResponse.json({ error: parsed.error.issues[0]?.message || 'Datos inválidos' }, { status: 400 });
+  const { id } = await params;
+  const { itemId, modo, horas: valor, motivo } = parsed.data;
+
   try {
-    const acceso = await exigirAcceso(req);
-    if (acceso instanceof NextResponse) return acceso;
-
-    const parsed = patchSchema.safeParse(await req.json().catch(() => ({})));
-    if (!parsed.success) {
-      return NextResponse.json({ error: parsed.error.issues[0]?.message || 'Datos inválidos' }, { status: 400 });
-    }
-    const { itemId, modo, horas } = parsed.data;
-    if (!Number.isFinite(horas)) {
-      return NextResponse.json({ error: 'Las horas deben ser un número' }, { status: 400 });
-    }
-
-    const item = await prisma.otCicloOperador.findUnique({
-      where: { id: itemId },
-      include: { ciclo: { include: { ordenTrabajo: { select: { id: true, estado: true, responsableId: true } } } } },
-    });
-
-    if (!item || item.ciclo.ordenTrabajo.id !== params.id) {
-      return NextResponse.json({ error: 'Registro no encontrado' }, { status: 404 });
-    }
-    // Editar horas: el responsable de la OT, o quien tenga ot.editar_horas (admin y supervisor).
-    if (item.ciclo.ordenTrabajo.responsableId !== acceso.userId && !acceso.puede('ot.editar_horas')) {
-      return NextResponse.json(
-        { error: 'Solo el responsable de la OT, un supervisor o un administrador pueden editar horas' },
-        { status: 403 }
-      );
-    }
-    if (item.ciclo.ordenTrabajo.estado === 'CERRADA') {
-      return NextResponse.json({ error: 'No se pueden modificar horas de una OT cerrada' }, { status: 400 });
-    }
-    if (item.ciclo.estado === 'FIRMADO') {
-      return NextResponse.json({ error: 'No se pueden modificar datos de un ciclo ya firmado' }, { status: 400 });
-    }
-
-    const nuevasHoras = redondearHoras(modo === 'sumar' ? item.horas + horas : horas);
-    if (modo === 'sumar' && horas === 0) {
-      return NextResponse.json({ error: 'Ingresá las horas a sumar' }, { status: 400 });
-    }
-    if (nuevasHoras <= 0) {
-      return NextResponse.json(
-        { error: 'El total de horas debe ser mayor a 0. Para quitar al técnico, eliminá el registro.' },
-        { status: 400 }
-      );
-    }
-
-    const result = await prisma.$transaction(async (tx) => {
-      const actualizado = await tx.otCicloOperador.update({
+    const { item, result } = await prisma.$transaction(async (tx) => {
+      await ordenEditable(tx, id, acceso);
+      const item = await itemEditable(tx, id, itemId);
+      const nuevas = r2(modo === 'sumar' ? item.horas + valor : valor);
+      if (nuevas < 0 || (nuevas === 0 && item.horasRegistradas === 0)) throw new ErrorHorasOt('El total de horas debe ser mayor a 0. Para quitar al técnico, eliminá el registro.');
+      if (nuevas !== item.horasRegistradas && !motivo) throw new ErrorHorasOt(FALTA_MOTIVO);
+      const result = await tx.otCicloOperador.update({
         where: { id: itemId },
-        data: { horas: nuevasHoras, costoManoObra: nuevasHoras * item.valorHoraSnapshot },
+        data: { horas: nuevas, motivoAjuste: nuevas === item.horasRegistradas ? null : motivo, costoManoObra: r2(nuevas * item.valorHoraSnapshot) },
       });
       await recalcularTotalesCiclo(tx, item.cicloId);
-      return actualizado;
+      return { item, result };
     });
 
     await logAudit({
@@ -266,13 +169,11 @@ export async function PATCH(req: NextRequest, { params: paramsPromise }: { param
       action: 'UPDATE',
       entity: 'OT_CICLO_OPERADOR',
       entityId: itemId,
-      oldValue: { horas: item.horas, costoManoObra: item.costoManoObra },
-      newValue: { ordenTrabajoId: params.id, cicloId: item.cicloId, modo, horasIngresadas: horas, horas: result.horas, costoManoObra: result.costoManoObra },
+      oldValue: { horas: item.horas, motivoAjuste: item.motivoAjuste, costoManoObra: item.costoManoObra },
+      newValue: { ordenTrabajoId: id, cicloId: item.cicloId, modo, horasIngresadas: valor, horas: result.horas, horasRegistradas: result.horasRegistradas, motivoAjuste: result.motivoAjuste, costoManoObra: result.costoManoObra },
     });
-
     return NextResponse.json(respuestaOperador(result, acceso.puede('ot.ver_montos')));
-  } catch (error: any) {
-    console.error('Error in PATCH /api/ordenes-trabajo/[id]/operadores:', error);
-    return NextResponse.json({ error: error.message || 'Error al modificar horas' }, { status: 500 });
+  } catch (error) {
+    return falla(error, 'PATCH');
   }
 }

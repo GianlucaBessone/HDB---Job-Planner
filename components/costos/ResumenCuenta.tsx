@@ -22,7 +22,9 @@ function avisos(d: CostData): string[] {
     return [
         f.rubrosSinCargar.length > 0 && `Previsto en el presupuesto y todavía sin costo cargado: ${f.rubrosSinCargar.join(', ')}.`,
         f.horasSinCosto > 0 && `${f.horasSinCosto.toLocaleString('es-AR')} h de personas sin costo cargado no están sumadas.`,
-        f.materialesSinCosto > 0 && `${plural(f.materialesSinCosto, 'material no tiene costo y no está sumado', 'materiales no tienen costo y no están sumados')}. Podés cargarlo en la tabla de materiales.`,
+        f.horasSinOrden > 0 && `${f.horasSinOrden.toLocaleString('es-AR')} h registradas no tienen orden de trabajo elegida: ${d.presupuesto ? 'revisá en cuál se trabajó' : 'lo que se cobra por ellas es una estimación'}. Elegila desde la orden, en «Horas del registro».`,
+        f.horasAMano > 0 && `${f.horasAMano.toLocaleString('es-AR')} h están cargadas a mano en las órdenes y también en el registro. Se cuentan una sola vez; para dejarlas unidas, traelas desde la orden, en «Horas del registro».`,
+        f.materialesSinCosto > 0 && `${plural(f.materialesSinCosto, 'material no tiene costo y no está sumado', 'materiales no tienen costo y no están sumados')}. Podés cargarlo en las tablas de materiales.`,
         f.materialesAproximados > 0 && `${plural(f.materialesAproximados, 'material tiene', 'materiales tienen')} costo aproximado: se cargó sin tener el costo del proveedor de ese momento.`,
         f.viajesSinRendir > 0 && `${plural(f.viajesSinRendir, 'viaje sin cerrar', 'viajes sin cerrar')}: el gasto puede cambiar al rendirlo.`,
         f.alquileresAbiertos > 0 && `${plural(f.alquileresAbiertos, 'alquiler sigue', 'alquileres siguen')} en curso en un proyecto finalizado y suma todos los días. Cargale la fecha de fin.`,

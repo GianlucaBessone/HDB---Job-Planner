@@ -10,6 +10,7 @@ import ValoresHoraDialog from '@/components/manoObra/ValoresHoraDialog';
 import RecargoCosto from '@/components/manoObra/RecargoCosto';
 import ResumenCuenta from '@/components/costos/ResumenCuenta';
 import FacturasProyecto from '@/components/costos/facturas/FacturasProyecto';
+import OrdenesTrabajo from '@/components/costos/OrdenesTrabajo';
 import OtrosCostos from '@/components/costos/OtrosCostos';
 import CeldaImporte from '@/components/costos/CeldaImporte';
 import type { CostData } from '@/components/costos/tipos';
@@ -173,7 +174,7 @@ function Detalle({ data, conIva, onConIva, onEditarValores, onRecargar, onPrecio
                                 {personas.map((p) => (
                                     <tr key={p.id}>
                                         <td>{p.nombre}<span className="block text-xs text-muted-foreground">{p.posicion || 'Sin posición'}</span></td>
-                                        <td className="text-right tabular-nums">{horas(p.horas)}{p.horasExtra > 0 && <span className="block text-xs text-muted-foreground">{horas(p.horasExtra)} extra</span>}</td>
+                                        <td className="text-right tabular-nums">{horas(p.horas)}{p.horasExtra > 0 && <span className="block text-xs text-muted-foreground">{horas(p.horasExtra)} extra</span>}{p.horasEnOt > 0 && <span className="block text-xs text-muted-foreground">{horas(p.horasEnOt)} se cobran en OT</span>}</td>
                                         {!presupuesto && (
                                             <td className="text-right tabular-nums">
                                                 {formatCurrency(p.valorHora ?? 0)}
@@ -189,14 +190,16 @@ function Detalle({ data, conIva, onConIva, onEditarValores, onRecargar, onPrecio
                         </table>
                     </div>
                 )}
-                {(veCosto || r.horasDevolucion > 0 || r.horasOT > 0) && (
+                {(veCosto || r.horasDevolucion > 0 || (data.ordenes && !presupuesto)) && (
                     <div className="space-y-1 border-t border-border px-4 py-3 text-xs text-muted-foreground">
                         {veCosto && <p>Costo por hora: promedio de lo que regía cada día{costo!.recargo ? `, con el recargo (hoy ${costo!.recargo.porcentaje.toLocaleString('es-AR')} %)` : ''}. Las horas extra cuestan × {costo!.factorExtra.toLocaleString('es-AR')}.</p>}
                         {r.horasDevolucion > 0 && <p>{horas(r.horasDevolucion)} de devolución no se cobran ni se costean.</p>}
-                        {r.horasOT > 0 && <p>{horas(r.horasOT)} cargadas en órdenes de trabajo van aparte y no están sumadas.</p>}
+                        {data.ordenes && !presupuesto && <p>«A cobrar» suma lo que se le cobra a cada persona en las órdenes de trabajo y sus horas fuera de ellas.</p>}
                     </div>
                 )}
             </Panel>
+
+            <OrdenesTrabajo data={data} onCostoMaterial={cargaCostos ? onCostoMaterial : undefined} />
 
             <Panel
                 title={<>Materiales utilizados {data.hasPendingReturns && <Badge tone="danger" className="ml-2">Devoluciones pendientes</Badge>}</>}

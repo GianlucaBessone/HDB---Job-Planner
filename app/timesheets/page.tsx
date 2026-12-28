@@ -22,6 +22,8 @@ import { calculateHours } from '@/lib/timeUtils';
 import { DatePicker } from '@/components/ui/DatePicker';
 import { TimePicker } from '@/components/ui/TimePicker';
 import { puedeFuncion } from '@/lib/permisos';
+import { Select } from '@/components/ui';
+import type { OrdenParaHoras } from '@/lib/ot/horasServer';
 
 interface Assignment {
     id: string;
@@ -33,7 +35,11 @@ interface Assignment {
     descripcionDevolucion: string;
     /** Tarea del proyecto (horas reales por tarea); vacío = sin tarea */
     tareaId?: string;
+    /** Orden de trabajo: su id, SIN_ORDEN o vacío si falta elegir */
+    orden?: string;
 }
+
+const SIN_ORDEN = 'sin_orden';
 
 interface Project {
     id: string;
@@ -64,6 +70,11 @@ interface TimeEntry {
     descripcionDevolucion: string | null;
     proyectoTareaId?: string | null;
     proyectoTarea?: { id: string; descripcion: string } | null;
+    ordenTrabajoId?: string | null;
+    ordenTrabajo?: { id: string; numeroOT: string; estado: string } | null;
+    sinOrdenTrabajo?: boolean;
+    /** Ciclo firmado por el cliente que ya cobró estas horas */
+    otCicloId?: string | null;
 }
 
 interface CausaOption {
@@ -230,7 +241,8 @@ export default function TimesheetsPage() {
                 isExtra: entry.isExtra || false,
                 isDevolucion: entry.isDevolucion || false,
                 descripcionDevolucion: entry.descripcionDevolucion || '',
-                tareaId: entry.proyectoTareaId || ''
+                tareaId: entry.proyectoTareaId || '',
+                orden: entry.ordenTrabajoId || (entry.sinOrdenTrabajo ? SIN_ORDEN : '')
             }]);
 
             if (entry.estadoConfirmado) {
@@ -275,6 +287,34 @@ export default function TimesheetsPage() {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [assignments]);
 
+    // Órdenes de trabajo de cada proyecto: la orden toma las horas de acá, sin volver a cargarlas
+    const [ordenesPorProyecto, setOrdenesPorProyecto] = useState<Record<string, OrdenParaHoras[] | null>>({});
+    useEffect(() => {
+        if (!isModalOpen) return;
+        const ids = Array.from(new Set(assignments.filter(a => a.type === 'proyecto' && a.targetId).map(a => a.targetId)));
+        ids.filter(id => !(id in ordenesPorProyecto)).forEach(id => {
+            setOrdenesPorProyecto(prev => ({ ...prev, [id]: null }));
+            safeApiRequest(`/api/ordenes-trabajo/para-horas?proyectoId=${encodeURIComponent(id)}`)
+                .then(r => (r.ok ? r.json() : null))
+                .then(l => { if (Array.isArray(l)) setOrdenesPorProyecto(prev => ({ ...prev, [id]: l })); })
+                .catch(() => {});
+        });
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [assignments, isModalOpen]);
+
+    /** Órdenes para elegir. Al editar, también la que ya tenía aunque hoy no admita horas nuevas. */
+    const ordenesDe = (a: Assignment): OrdenParaHoras[] => {
+        const lista = (a.type === 'proyecto' && ordenesPorProyecto[a.targetId]) || [];
+        const actual = editingEntry?.projectId === a.targetId ? editingEntry.ordenTrabajo : null;
+        return actual && !lista.some(o => o.id === actual.id) ? [{ id: actual.id, numeroOT: actual.numeroOT, titulo: '', pendienteFirma: true }, ...lista] : lista;
+    };
+    /** Con órdenes abiertas hay que elegir. Las que solo esperan la firma no obligan. */
+    const faltaOrden = (a: Assignment) => !a.orden && ordenesDe(a).some(o => !o.pendienteFirma);
+    /** Sin la lista (sin conexión) no se manda nada: las horas se guardan y la orden se elige después. */
+    const ordenParaGuardar = (a: Assignment) => (a.type !== 'proyecto' || ordenesDe(a).length === 0
+        ? {}
+        : { ordenTrabajoId: a.orden && a.orden !== SIN_ORDEN ? a.orden : null, sinOrdenTrabajo: a.orden === SIN_ORDEN });
+
     const handleAddAssignment = () => {
         setAssignments([...assignments, {
             id: Math.random().toString(36).substring(7),
@@ -295,8 +335,8 @@ export default function TimesheetsPage() {
         setAssignments(prev => prev.map(a => {
             if (a.id === id) {
                 const updated = { ...a, [field]: value };
-                // Otra tarea si cambia el proyecto o el tipo
-                if (field === 'type' || field === 'targetId') updated.tareaId = '';
+                // Otra tarea y otra orden si cambia el proyecto o el tipo
+                if (field === 'type' || field === 'targetId') { updated.tareaId = ''; updated.orden = ''; }
                 if (field === 'type') {
                     updated.targetId = '';
                     updated.isExtra = false;
@@ -337,6 +377,11 @@ export default function TimesheetsPage() {
             return;
         }
 
+        if (assignments.some(faltaOrden)) {
+            showToast('Elegí en qué orden de trabajo trabajaste, o «Sin orden de trabajo».', 'error');
+            return;
+        }
+
         if (!isAbsence && horasRestantes !== 0) {
             showToast('Las horas asignadas deben coincidir exactamente con el total de la jornada.', 'error');
             return;
@@ -356,6 +401,7 @@ export default function TimesheetsPage() {
                     projectId: a.type === 'proyecto' ? a.targetId : null,
                     causaRegistro: a.type === 'causa' ? a.targetId : null,
                     proyectoTareaId: a.type === 'proyecto' && a.tareaId ? a.tareaId : null,
+                    ...ordenParaGuardar(a),
                     isExtra: a.isDevolucion || a.type === 'causa' ? false : a.isExtra,
                     isDevolucion: a.type === 'causa' ? false : a.isDevolucion,
                     descripcionDevolucion: a.isDevolucion || (a.type === 'causa' && a.targetId === 'Administrativo') ? a.descripcionDevolucion.trim() : null
@@ -396,6 +442,7 @@ export default function TimesheetsPage() {
                         projectId: a.type === 'proyecto' ? a.targetId : null,
                         causaRegistro: a.type === 'causa' ? a.targetId : null,
                         proyectoTareaId: a.type === 'proyecto' && a.tareaId ? a.tareaId : null,
+                    ...ordenParaGuardar(a),
                         isExtra: a.isDevolucion || a.type === 'causa' ? false : a.isExtra,
                         isDevolucion: a.type === 'causa' ? false : a.isDevolucion,
                         descripcionDevolucion: a.isDevolucion || (a.type === 'causa' && a.targetId === 'Administrativo') ? a.descripcionDevolucion.trim() : null
@@ -414,7 +461,8 @@ export default function TimesheetsPage() {
                     });
                 });
 
-                await Promise.all(promises);
+                const creados = await Promise.all(promises);
+                creados.forEach(c => { if (c?.aviso) showToast(c.aviso, 'info'); });
             }
 
             setIsModalOpen(false);
@@ -534,7 +582,7 @@ export default function TimesheetsPage() {
         const aoa: any[][] = [];
 
         if (viewMode === 'tarjetas') {
-            aoa.push(['Fecha', 'Operador', 'Proyecto', 'Ingreso', 'Egreso', 'Horas', 'Tipo', 'Estado', 'Comentario Devolución']);
+            aoa.push(['Fecha', 'Operador', 'Proyecto', 'Ingreso', 'Egreso', 'Horas', 'Tipo', 'Estado', 'Comentario Devolución', 'Orden de trabajo']);
             filteredCompleted.forEach(e => {
                 aoa.push([
                     formatDate(e.fecha),
@@ -545,7 +593,8 @@ export default function TimesheetsPage() {
                     e.horasTrabajadas,
                     e.isDevolucion ? 'DEVOLUCIÓN' : (e.isExtra ? 'EXTRA' : 'NORMAL'),
                     e.estadoConfirmado ? 'Confirmado' : 'Pendiente',
-                    e.isDevolucion && e.descripcionDevolucion ? e.descripcionDevolucion : ''
+                    e.isDevolucion && e.descripcionDevolucion ? e.descripcionDevolucion : '',
+                    e.ordenTrabajo?.numeroOT || (e.sinOrdenTrabajo ? 'Sin orden' : '')
                 ]);
             });
         } else if (viewMode === 'planilla') {
@@ -810,6 +859,7 @@ export default function TimesheetsPage() {
                                                             {entry.project?.codigoProyecto && <CodeBadge code={entry.project.codigoProyecto} variant="project" size="sm" showCopy={false} />}
                                                         </div>
                                                     )}
+                                                    {entry.ordenTrabajo && <p className="text-[11px] text-muted-foreground mt-0.5">{entry.ordenTrabajo.numeroOT}{entry.otCicloId ? ' · firmada' : ''}</p>}
                                                     {entry.proyectoTarea && <p className="text-[11px] text-muted-foreground truncate max-w-[320px] mt-0.5" title={entry.proyectoTarea.descripcion}>Tarea: {entry.proyectoTarea.descripcion}</p>}
                                                 </td>
                                                 <td className="p-4 text-xs font-bold text-slate-500 dark:text-slate-400 text-center whitespace-nowrap">
@@ -904,6 +954,7 @@ export default function TimesheetsPage() {
                                                     <>
                                                         <p className="text-xs font-bold text-slate-600 dark:text-slate-300 truncate">{entry.project?.nombre || 'BASE / EMPRESA'}</p>
                                                         {entry.project?.codigoProyecto && <CodeBadge code={entry.project.codigoProyecto} variant="project" size="sm" showCopy={false} />}
+                                                        {entry.ordenTrabajo && <p className="text-[11px] text-muted-foreground">{entry.ordenTrabajo.numeroOT}{entry.otCicloId ? ' · firmada' : ''}</p>}
                                                         {entry.proyectoTarea && <p className="text-[11px] text-muted-foreground truncate">Tarea: {entry.proyectoTarea.descripcion}</p>}
                                                     </>
                                                 )}
@@ -1218,6 +1269,23 @@ export default function TimesheetsPage() {
                                                                 ))}
                                                             </select>
                                                         </div>
+                                                    )}
+
+                                                    {ordenesDe(a).length > 0 && (
+                                                        <Select
+                                                            label="Orden de trabajo"
+                                                            required={ordenesDe(a).some(o => !o.pendienteFirma)}
+                                                            hint={editingEntry?.otCicloId ? 'El cliente ya firmó estas horas: no se pueden pasar a otra orden.' : 'La orden toma estas horas sola: no hace falta cargarlas otra vez.'}
+                                                            value={a.orden || ''}
+                                                            disabled={!!editingEntry?.otCicloId}
+                                                            onChange={e => handleAssignmentChange(a.id, 'orden', e.target.value)}
+                                                        >
+                                                            <option value="" disabled>Elegí en cuál trabajaste…</option>
+                                                            {ordenesDe(a).map(o => (
+                                                                <option key={o.id} value={o.id}>{o.numeroOT}{o.titulo ? ` · ${o.titulo}` : ''}{o.pendienteFirma && !editingEntry?.otCicloId ? ' (espera firma)' : ''}</option>
+                                                            ))}
+                                                            <option value={SIN_ORDEN}>Sin orden de trabajo</option>
+                                                        </Select>
                                                     )}
 
                                                     {a.type === 'proyecto' ? (
