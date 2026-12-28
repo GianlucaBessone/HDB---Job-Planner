@@ -2,7 +2,7 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { logAudit } from '@/lib/audit';
-import { ErrorNegocio, type UsuarioSesion } from '@/lib/presupuestosServicio/sesion';
+import { ErrorNegocio, esTablaFaltante, type UsuarioSesion } from '@/lib/presupuestosServicio/sesion';
 import { hoyArgentina } from '@/lib/presupuestosServicio/calculos';
 import { vigenteEn } from '@/lib/manoObra/costo';
 import { admiteEnCurso } from '@/lib/costos/calculo';
@@ -138,6 +138,8 @@ export async function editarCostoProyecto(projectId: string, id: string, d: Cost
 export async function borrarCostoProyecto(projectId: string, id: string, usuario: UsuarioSesion) {
     const antes = await prisma.proyectoCosto.findFirst({ where: { id, projectId } });
     if (!antes) throw new ErrorNegocio('Ese costo ya no existe', 404);
+    const conFactura = await prisma.facturaAsignacion.count({ where: { proyectoCostoId: id } }).catch((e) => { if (esTablaFaltante(e)) return 0; throw e; });
+    if (conFactura) throw new ErrorNegocio('Este costo tiene una factura asignada. Cambiá primero la asignación de la factura.', 409);
     try {
         await prisma.proyectoCosto.delete({ where: { id } });
     } catch (e) {

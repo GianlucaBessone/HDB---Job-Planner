@@ -41,7 +41,8 @@ export default function GastosPlanilla() {
         setNotification({ type: 'success', message: 'Factura eliminada correctamente' });
         fetchGastos();
       } else {
-        setNotification({ type: 'error', message: 'No se pudo eliminar la factura' });
+        const cuerpo = await res.json().catch(() => null);
+        setNotification({ type: 'error', message: cuerpo?.error || 'No se pudo eliminar la factura' });
       }
     } catch (e) {
       setNotification({ type: 'error', message: 'Error de red' });

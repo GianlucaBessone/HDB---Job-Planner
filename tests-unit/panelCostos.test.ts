@@ -59,7 +59,7 @@ test('alertas: gravedad, umbral y previsto incompleto', () => {
 });
 
 test('confianza: incompleto si falta sumar, aproximado si puede cambiar', () => {
-    const f = { horasSinCosto: 0, materialesSinCosto: 0, materialesAproximados: 0, viajesSinRendir: 0, alquileresAbiertos: 0, combustibleRepetido: 0, rubrosSinCargar: [] as string[] };
+    const f = { horasSinCosto: 0, materialesSinCosto: 0, materialesAproximados: 0, viajesSinRendir: 0, alquileresAbiertos: 0, combustibleRepetido: 0, rubrosSinCargar: [] as string[], facturasDeMas: 0, facturasRepetidas: 0, facturasSueltas: 0 };
     const d = { finalizado: false, conMovimiento: true, costoManoObraAproximado: false, faltantes: f, faltantesPrevisto: null };
     assert.equal(confianzaDatos(d).nivel, 'completo');
     assert.equal(confianzaDatos({ ...d, conMovimiento: false }).nivel, 'sin_movimiento');

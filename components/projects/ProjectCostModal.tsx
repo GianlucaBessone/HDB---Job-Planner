@@ -9,6 +9,7 @@ import PresupuestoVsReal from '@/components/projects/PresupuestoVsReal';
 import ValoresHoraDialog from '@/components/manoObra/ValoresHoraDialog';
 import RecargoCosto from '@/components/manoObra/RecargoCosto';
 import ResumenCuenta from '@/components/costos/ResumenCuenta';
+import FacturasProyecto from '@/components/costos/facturas/FacturasProyecto';
 import OtrosCostos from '@/components/costos/OtrosCostos';
 import CeldaImporte from '@/components/costos/CeldaImporte';
 import type { CostData } from '@/components/costos/tipos';
@@ -231,6 +232,8 @@ function Detalle({ data, conIva, onConIva, onEditarValores, onRecargar, onPrecio
             </Panel>
 
             <OtrosCostos data={data} onCambio={onRecargar} />
+
+            <FacturasProyecto data={data} onCambio={onRecargar} />
         </>
     );
 }

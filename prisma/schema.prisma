@@ -74,6 +74,7 @@ model Project {
   tarifasManoObra   ProyectoTarifa[]
   recargosCostoHora RecargoCostoHora[]
   costosReales      ProyectoCosto[]
+  facturas          FacturaAsignacion[]
   materialesCosto   ProyectoMaterialCosto[]
 
   @@index([qrToken])
@@ -1907,6 +1908,9 @@ model FacturaConsumo {
 
   // Órdenes de compra que factura (compras y recepción)
   ordenesCompra OrdenCompra[]
+
+  // Reparto entre proyectos (costos reales, fase 5)
+  asignaciones FacturaAsignacion[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -3887,6 +3891,7 @@ model Viaje {
   extensiones   ViajeExtension[]
   historial     ViajeHistorial[]
   comprobantes  ViajeComprobante[]
+  facturas      FacturaAsignacion[]
 
   @@index([estado])
   @@index([responsableId])
@@ -4816,11 +4821,38 @@ model ProyectoCosto {
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
 
-  project Project       @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  recurso RecursoCosto? @relation(fields: [recursoId], references: [id], onDelete: SetNull)
+  project  Project             @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  recurso  RecursoCosto?       @relation(fields: [recursoId], references: [id], onDelete: SetNull)
+  facturas FacturaAsignacion[]
 
   @@index([projectId])
   @@index([recursoId])
+}
+
+/// Parte de una factura de proveedor: a qué proyecto corresponde y si suma al costo o respalda algo ya cargado (fase 5).
+model FacturaAsignacion {
+  id              String   @id @default(cuid())
+  facturaId       String
+  orden           Int      @default(0)
+  modo            String // suma: nadie lo había cargado | respalda: ya está contado, no suma | general: no es de un proyecto
+  projectId       String?
+  rubro           String? // suma: materiales | vehiculo | equipo | subcontrato | viatico | otro. respalda sin costo ni viaje: materiales
+  proyectoCostoId String? // respalda este costo cargado
+  viajeId         String? // respalda gastos de este viaje
+  importe         Float // Sin IVA, siempre positivo: una nota de crédito resta por su tipo
+  creadoPorId     String?
+  creadoPorNombre String?
+  createdAt       DateTime @default(now())
+
+  factura       FacturaConsumo @relation(fields: [facturaId], references: [id], onDelete: Restrict)
+  project       Project?       @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  proyectoCosto ProyectoCosto? @relation(fields: [proyectoCostoId], references: [id], onDelete: Cascade)
+  viaje         Viaje?         @relation(fields: [viajeId], references: [id], onDelete: Cascade)
+
+  @@index([facturaId])
+  @@index([projectId])
+  @@index([proyectoCostoId])
+  @@index([viajeId])
 }
 
 // Costo unitario corregido a mano para un material del proyecto. Sin fila: el del catálogo.

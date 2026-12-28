@@ -54,6 +54,9 @@ export async function GET(req: NextRequest, { params: paramsPromise }: { params:
             viajes: c.viajes,
             /** null: faltan las tablas de costos cargados. */
             cargas: c.cargas,
+            /** null: falta la tabla de facturas asignadas. */
+            facturas: c.facturas,
+            contraste: c.contraste,
             resumen: {
                 horas: mo.horas,
                 horasExtra: mo.horasExtra,

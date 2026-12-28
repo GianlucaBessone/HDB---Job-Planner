@@ -1,4 +1,5 @@
 import type { Cuenta } from '@/lib/costos/calculo';
+import type { ContrasteProyecto } from '@/lib/costos/facturas';
 import type { OrigenTarifa } from '@/lib/manoObra/etiquetas';
 
 /** Respuesta de GET /api/projects/[id]/cost. */
@@ -31,6 +32,21 @@ export interface CargaProyecto {
 }
 
 export interface ViajeProyecto { id: string; codigo: string; motivo: string; estado: string; fechaInicio: string; fechaFin: string; km: number | null; total: number; combustible: number }
+
+/** Parte de una factura de proveedor asignada al proyecto. */
+export interface FacturaProyecto {
+    id: string;
+    facturaId: string;
+    numero: string;
+    proveedor: string;
+    fecha: string;
+    modo: string;
+    rubro: string | null;
+    proyectoCostoId: string | null;
+    viajeId: string | null;
+    /** Sin IVA. Negativo si es una nota de crédito. */
+    importe: number;
+}
 
 export interface MaterialCosto {
     id: string;
@@ -72,10 +88,13 @@ export interface CostData {
     viajes: ViajeProyecto[];
     /** null: falta aplicar la migración. */
     cargas: CargaProyecto[] | null;
+    /** null: falta aplicar la migración. */
+    facturas: FacturaProyecto[] | null;
+    contraste: ContrasteProyecto;
     resumen: { horas: number; horasExtra: number; horasDevolucion: number; horasOT: number; ventaManoObra: number; ventaMateriales: number };
     /** null sin permiso para ver el costo de mano de obra. */
     costoManoObra: CostoManoObra | null;
-    faltantes: { horasSinCosto: number; materialesSinCosto: number; materialesAproximados: number; viajesSinRendir: number; alquileresAbiertos: number; combustibleRepetido: number; rubrosSinCargar: string[] };
+    faltantes: { horasSinCosto: number; materialesSinCosto: number; materialesAproximados: number; viajesSinRendir: number; alquileresAbiertos: number; combustibleRepetido: number; rubrosSinCargar: string[]; facturasDeMas: number; facturasRepetidas: number; facturasSueltas: number };
     /** Lo que le falta al costo previsto del presupuesto. null si el proyecto no viene de uno. */
     faltantesPrevisto: { horasSinCosto: number; materialesSinCosto: number; adicionalesSinCosto: number } | null;
     finalizado: boolean;

@@ -3,4 +3,4 @@ import { errorJson, esTablaFaltante, responderError } from '@/lib/presupuestosSe
 
 /** Error de una ruta de costos: avisa si falta aplicar la migración. */
 export const fallaCostos = (e: unknown, contexto: string): NextResponse =>
-    esTablaFaltante(e) ? errorJson(503, 'Los costos de vehículos y equipos todavía no están instalados en la base de datos.') : responderError(e, contexto);
+    esTablaFaltante(e) ? errorJson(503, 'Falta actualizar la base de datos para usar esta parte de los costos.') : responderError(e, contexto);

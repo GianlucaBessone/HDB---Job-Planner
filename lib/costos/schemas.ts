@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { esFecha } from '@/lib/presupuestosServicio/calculos';
+import { RUBROS_FACTURA } from '@/lib/costos/facturas';
 import { CLASES_RECURSO, PROPIEDADES, RUBROS_COSTO, UNIDADES_COSTO, UNIDADES_RECURSO } from '@/lib/costos/calculo';
 
 const id = z.string().trim().min(1).max(64);
@@ -38,4 +39,22 @@ export const costoProyectoSchema = z.object({
 export const costoMaterialSchema = z.object({
     clave: z.string().trim().min(1).max(300),
     costoUnitario: z.number().min(0, 'El costo no puede ser negativo').max(10_000_000_000).nullable(),
+});
+
+const importeFactura = z.number().positive('El importe tiene que ser mayor a 0').max(10_000_000_000, 'El importe es demasiado alto');
+const proyectoFactura = z.string({ message: 'Elegí el proyecto' }).trim().min(1, 'Elegí el proyecto').max(64);
+/** Reparto completo de una factura: reemplaza al anterior. Vacío: queda sin asignar. */
+export const asignacionFacturaSchema = z.object({
+    lineas: z.array(z.discriminatedUnion('modo', [
+        z.object({ modo: z.literal('suma'), projectId: proyectoFactura, rubro: z.enum(RUBROS_FACTURA, { message: 'Elegí el rubro' }), importe: importeFactura }).strict(),
+        z.object({
+            modo: z.literal('respalda'), projectId: proyectoFactura, importe: importeFactura,
+            respalda: z.discriminatedUnion('tipo', [
+                z.object({ tipo: z.literal('carga'), id }).strict(),
+                z.object({ tipo: z.literal('viaje'), id }).strict(),
+                z.object({ tipo: z.literal('materiales') }).strict(),
+            ]),
+        }).strict(),
+        z.object({ modo: z.literal('general'), importe: importeFactura }).strict(),
+    ])).max(30, 'Hasta 30 partes por factura'),
 });
