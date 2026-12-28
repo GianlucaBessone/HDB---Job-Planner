@@ -263,7 +263,7 @@ export default function TechAssistantChat({ projectId, osId, user }: TechAssista
             <button
                 type="button"
                 onClick={() => setIsOpen(true)}
-                className="fixed bottom-5 right-5 z-[90] h-12 w-12 sm:w-auto sm:pl-4 sm:pr-5 btn btn-primary rounded-full shadow-lg safe-area-bottom"
+                className="fixed bottom-[calc(1.25rem+env(safe-area-inset-bottom,0px))] right-5 z-[90] h-12 w-12 sm:w-auto sm:pl-4 sm:pr-5 btn btn-primary rounded-full shadow-lg"
                 aria-label="Abrir asistente técnico"
             >
                 <Sparkles className="!w-5 !h-5" aria-hidden="true" />
