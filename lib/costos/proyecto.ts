@@ -1,5 +1,6 @@
 /**
- * La cuenta de un proyecto: lo que se cobra contra lo que cuesta, rubro por rubro y sin IVA.
+ * La cuenta de cada proyecto: lo que se cobra contra lo que cuesta, rubro por rubro y sin IVA. Se calcula por lote, así
+ * la ficha de un proyecto y el panel gerencial dan siempre los mismos números.
  *
  * Nada se carga dos veces: las horas salen del registro de tiempos, los viajes de Viajes y viáticos, los materiales
  * de la provisión (a costo de proveedor) y lo demás de los costos cargados en el proyecto.
@@ -8,15 +9,24 @@
 import { prisma } from '@/lib/prisma';
 import { esTablaFaltante } from '@/lib/presupuestosServicio/sesion';
 import { hoyArgentina } from '@/lib/presupuestosServicio/calculos';
-import { listaParaContexto } from '@/lib/ventas/precioMaterial';
 import { kmTotales, montoAprobadoGasto, toISODate } from '@/lib/viajes';
 import { r2 } from '@/lib/manoObra/costo';
-import { manoObraDeProyecto } from '@/lib/manoObra/proyecto';
+import { manoObraDeProyectos } from '@/lib/manoObra/proyecto';
 import { RUBROS_COSTO, RUBRO_LABEL, armarCuenta, costoMaterialEn, valorizarCarga, type FilaCuenta } from '@/lib/costos/calculo';
-import { productosPorCodigo } from '@/lib/costos/materiales';
-import { previstoDeProyecto } from '@/lib/presupuestosServicio/costoPrevisto';
+import { productosPorCodigo, type ProductoCosto } from '@/lib/costos/materiales';
+import { previstosDeProyectos, type Previsto } from '@/lib/presupuestosServicio/costoPrevisto';
 
-interface ProyectoCuenta { id: string; clientId: string | null; estado: string }
+export interface ProyectoCuenta { id: string; clientId: string | null; estado: string }
+
+const agrupar = <T>(filas: T[], clave: (f: T) => string) => {
+    const m = new Map<string, T[]>();
+    for (const f of filas) {
+        const lista = m.get(clave(f));
+        if (lista) lista.push(f);
+        else m.set(clave(f), [f]);
+    }
+    return m;
+};
 
 // ── Materiales ─────────────────────────────────────────────────────
 
@@ -36,19 +46,51 @@ export interface MaterialProyectoCuenta {
     aproximado: boolean;
 }
 
-async function materialesDeProyecto(project: ProyectoCuenta) {
-    const [filas, lista, manuales] = await Promise.all([
-        prisma.materialProyecto.findMany({ where: { proyectoId: project.id }, include: { usos: true, devoluciones: { select: { estado: true } } } }),
-        listaParaContexto(prisma, { proyectoId: project.id }),
-        prisma.proyectoMaterialCosto.findMany({ where: { projectId: project.id }, select: { clave: true, costoUnitario: true } }).catch((e) => {
+/** Proyectos cuya lista de precios trae el IVA incluido: la del proyecto, si no la del cliente, si no la predeterminada. */
+async function proyectosConIva(projects: ProyectoCuenta[]): Promise<Set<string>> {
+    const [propias, delCliente, predeterminada] = await Promise.all([
+        prisma.project.findMany({ where: { id: { in: projects.map((p) => p.id) }, listaPrecioId: { not: null } }, select: { id: true, listaPrecio: { select: { ivaDiscriminado: true } } } }),
+        prisma.hdbClient.findMany({
+            where: { id: { in: Array.from(new Set(projects.flatMap((p) => p.clientId ?? []))) }, listaPrecio: { activo: true } },
+            select: { id: true, listaPrecio: { select: { ivaDiscriminado: true } } },
+        }),
+        prisma.listaPrecio.findFirst({ where: { esPredeterminada: true, activo: true }, select: { ivaDiscriminado: true } }),
+    ]);
+    const proyecto = new Map(propias.map((p) => [p.id, p.listaPrecio]));
+    const cliente = new Map(delCliente.map((c) => [c.id, c.listaPrecio]));
+    return new Set(projects.filter((p) => {
+        const lista = proyecto.get(p.id) ?? cliente.get(p.clientId ?? '') ?? predeterminada;
+        return Boolean(lista && !lista.ivaDiscriminado);
+    }).map((p) => p.id));
+}
+
+const leerMateriales = (projectIds: string[]) => prisma.materialProyecto.findMany({
+    where: { proyectoId: { in: projectIds } },
+    include: { usos: true, devoluciones: { select: { estado: true } } },
+});
+
+async function materialesDeProyectos(projects: ProyectoCuenta[]) {
+    const ids = projects.map((p) => p.id);
+    const [filas, conIva, manuales] = await Promise.all([
+        leerMateriales(ids),
+        proyectosConIva(projects),
+        prisma.proyectoMaterialCosto.findMany({ where: { projectId: { in: ids } }, select: { projectId: true, clave: true, costoUnitario: true } }).catch((e) => {
             if (esTablaFaltante(e)) return [];
             throw e;
         }),
     ]);
     const productos = await productosPorCodigo(Array.from(new Set(filas.flatMap((m) => m.codigo ?? []))));
-    const manual = new Map<string, number>(manuales.map((m): [string, number] => [m.clave, m.costoUnitario]));
-    const preciosConIva = Boolean(lista && !lista.ivaDiscriminado);
+    const porProyecto = agrupar(filas, (m) => m.proyectoId);
+    const manualesPorProyecto = agrupar(manuales, (m) => m.projectId);
+    return (id: string) => calcularMateriales(
+        porProyecto.get(id) ?? [],
+        productos,
+        new Map((manualesPorProyecto.get(id) ?? []).map((m): [string, number] => [m.clave, m.costoUnitario])),
+        conIva.has(id)
+    );
+}
 
+function calcularMateriales(filas: Awaited<ReturnType<typeof leerMateriales>>, productos: Map<string, ProductoCosto>, manual: Map<string, number>, preciosConIva: boolean) {
     type Acum = MaterialProyectoCuenta & { sinCosto: number };
     const grupos = new Map<string, Acum>();
     for (const m of filas) {
@@ -103,43 +145,45 @@ async function materialesDeProyecto(project: ProyectoCuenta) {
 
 // ── Viajes ─────────────────────────────────────────────────────────
 
-/** Gastos de los viajes del proyecto: lo aprobado en la rendición o, si falta rendir, lo cargado. */
-async function viajesDeProyecto(projectId: string) {
+/** Gastos de los viajes de los proyectos: lo aprobado en la rendición o, si falta rendir, lo cargado. */
+async function viajesDeProyectos(projectIds: string[]) {
     const viajes = await prisma.viaje.findMany({
-        where: { projectId },
+        where: { projectId: { in: projectIds } },
         orderBy: { fechaInicio: 'asc' },
         select: {
+            projectId: true,
             id: true, codigo: true, motivo: true, estado: true, fechaInicio: true, fechaFin: true, kmIda: true, idaYVuelta: true,
             gastos: { select: { monto: true, medioPago: true, alcance: true, categoria: true, estadoVerificacion: true, montoAprobado: true } },
         },
     });
-    return viajes.map((v) => {
+    const calculados = viajes.map((v) => {
         const suma = (gs: typeof v.gastos) => r2(gs.reduce((a, g) => a + montoAprobadoGasto(g), 0));
         return {
-            id: v.id, codigo: v.codigo, motivo: v.motivo, estado: v.estado,
+            projectId: v.projectId!, id: v.id, codigo: v.codigo, motivo: v.motivo, estado: v.estado,
             fechaInicio: toISODate(v.fechaInicio), fechaFin: toISODate(v.fechaFin),
             km: v.kmIda ? r2(kmTotales(v.kmIda, v.idaYVuelta)) : null,
             total: suma(v.gastos),
             combustible: suma(v.gastos.filter((g) => g.categoria === 'combustible')),
         };
     }).filter((v) => v.estado !== 'cancelado' || v.total > 0);
+    return agrupar(calculados, (v) => v.projectId);
 }
 
 // ── Costos cargados ────────────────────────────────────────────────
 
 /** null si la migración de la fase 2 todavía no se aplicó. */
-async function cargasDeProyecto(projectId: string, hoy: string) {
+async function cargasDeProyectos(projectIds: string[], hoy: string) {
     try {
         const filas = await prisma.proyectoCosto.findMany({
-            where: { projectId },
+            where: { projectId: { in: projectIds } },
             orderBy: [{ fecha: 'desc' }, { createdAt: 'desc' }],
             include: { recurso: { select: { nombre: true, identificacion: true, propiedad: true } } },
         });
-        return filas.map((c) => ({
-            id: c.id, rubro: c.rubro, recursoId: c.recursoId, recurso: c.recurso, descripcion: c.descripcion, fecha: c.fecha, fechaHasta: c.fechaHasta,
+        return agrupar(filas.map((c) => ({
+            projectId: c.projectId, id: c.id, rubro: c.rubro, recursoId: c.recursoId, recurso: c.recurso, descripcion: c.descripcion, fecha: c.fecha, fechaHasta: c.fechaHasta,
             enCurso: c.enCurso, unidad: c.unidad, costoUnitario: c.costoUnitario, comprobante: c.comprobante, observaciones: c.observaciones,
             creadoPorNombre: c.creadoPorNombre, ...valorizarCarga(c, hoy),
-        }));
+        })), (c) => c.projectId);
     } catch (e) {
         if (esTablaFaltante(e)) return null;
         throw e;
@@ -148,11 +192,28 @@ async function cargasDeProyecto(projectId: string, hoy: string) {
 
 // ── Cuenta ─────────────────────────────────────────────────────────
 
-export async function cuentaDeProyecto(project: ProyectoCuenta) {
+export async function cuentasDeProyectos(projects: ProyectoCuenta[]): Promise<Map<string, CuentaProyecto>> {
     const hoy = hoyArgentina();
-    const [mo, mat, viajes, cargas, previsto] = await Promise.all([
-        manoObraDeProyecto(project), materialesDeProyecto(project), viajesDeProyecto(project.id), cargasDeProyecto(project.id, hoy), previstoDeProyecto(project.id),
+    const ids = projects.map((p) => p.id);
+    const [mo, mat, viajes, cargas, previstos] = await Promise.all([
+        manoObraDeProyectos(projects), materialesDeProyectos(projects), viajesDeProyectos(ids), cargasDeProyectos(ids, hoy), previstosDeProyectos(ids),
     ]);
+    return new Map(projects.map((p): [string, CuentaProyecto] => [
+        p.id,
+        calcularCuenta(p, hoy, mo.get(p.id)!, mat(p.id), viajes.get(p.id) ?? [], cargas && (cargas.get(p.id) ?? []), previstos.get(p.id) ?? null),
+    ]));
+}
+
+export const cuentaDeProyecto = async (project: ProyectoCuenta): Promise<CuentaProyecto> => (await cuentasDeProyectos([project])).get(project.id)!;
+
+type Valor<T> = T extends Map<string, infer V> ? V : never;
+type ManoObra = Valor<Awaited<ReturnType<typeof manoObraDeProyectos>>>;
+type Viajes = Valor<Awaited<ReturnType<typeof viajesDeProyectos>>>;
+type Cargas = Valor<NonNullable<Awaited<ReturnType<typeof cargasDeProyectos>>>>;
+export type CuentaProyecto = ReturnType<typeof calcularCuenta>;
+
+/** `cargas` en null: la migración de la fase 2 todavía no se aplicó. */
+function calcularCuenta(project: ProyectoCuenta, hoy: string, mo: ManoObra, mat: ReturnType<typeof calcularMateriales>, viajes: Viajes, cargas: Cargas | null, previsto: Previsto | null) {
     const totalViajes = r2(viajes.reduce((a, v) => a + v.total, 0));
     const porRubro = (rubro: string) => (cargas ?? []).filter((c) => c.rubro === rubro).reduce((a, c) => a + c.total, 0);
     const finalizado = project.estado === 'finalizado';

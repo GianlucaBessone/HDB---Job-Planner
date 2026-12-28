@@ -53,10 +53,9 @@ Los presupuestos cotizaban solo mano de obra y materiales, así que un elevador 
 
 ## Para empezar a usarla
 
-1. Mergear el PR (la migración ya está aplicada en producción).
-2. Completar los costos por posición y los vehículos y equipos, si faltan.
-3. Revisar los valores de referencia de Viajes y viáticos.
-4. Armar un presupuesto real y comparar el margen esperado con lo que suele dejar un trabajo parecido.
+1. Completar los costos por posición y los vehículos y equipos, si faltan.
+2. Revisar los valores de referencia de Viajes y viáticos.
+3. Armar un presupuesto real y comparar el margen esperado con lo que suele dejar un trabajo parecido.
 
 ## Pruebas
 

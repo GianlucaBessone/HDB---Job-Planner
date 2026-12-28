@@ -139,6 +139,7 @@ export const DEFAULT_VIEWS: ViewConfig[] = [
 
     // ─ Indicadores: cómo va el negocio ─
     { key: '/dashboard', label: 'Tablero general',          description: 'Proyectos, órdenes, servicios y personas', roles: R_GESTION,                    access: 'ambos', section: 'indicadores', iconName: 'LayoutDashboard', color: 'bg-cyan-600' },
+    { key: '/rentabilidad', label: 'Rentabilidad de proyectos', description: 'Costo, margen y desvíos de cada proyecto', roles: ['admin'], access: 'ambos', section: 'indicadores', iconName: 'CircleDollarSign', color: 'bg-emerald-700' },
     { key: '/informes-operativos', label: 'Informes operativos', description: 'Informes semanales y mensuales de producción, obras y personal', roles: R_GESTION, access: 'ambos', section: 'indicadores', iconName: 'FileChartColumn', color: 'bg-sky-700' },
     { key: '/okr-kpi',   label: 'Objetivos e indicadores',  description: 'OKR, KPI y planes de acción',              roles: ['admin', 'qa', 'supervisor'], access: 'ambos', section: 'indicadores', iconName: 'Target',          color: 'bg-emerald-600' },
 

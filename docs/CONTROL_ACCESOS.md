@@ -228,6 +228,8 @@ siembran con `scripts/seed-etiquetas-base.ts`, que solo crea las que faltan.
 | `costos.cargar` | admin, supervisor | `POST /api/projects/[id]/costos`, `PUT` y `DELETE /[costoId]`, `PUT /api/projects/[id]/cost/material-costo`; lectura de `GET /api/costos/recursos`. Lo cargado se ve con `proyectos.costos` |
 | `costos.recursos_gestionar` | admin | `/api/costos/recursos/**`: vehículos y equipos y su costo desde una fecha |
 
+**Rentabilidad de proyectos** (`/rentabilidad`, vista solo para admin): `GET /api/costos/panel` pide `proyectos.costos` y además `mano_obra.costos_ver` o `mano_obra.costos_gestionar`; el `PUT` (margen mínimo), `mano_obra.costos_gestionar`.
+
 **Costo previsto de un presupuesto** (no tiene función propia): el de vehículos, alquileres, viáticos y materiales se ve con `proyectos.costos` o `costos.cargar`; el de mano de obra y el margen esperado, además, con `mano_obra.costos_ver` o `mano_obra.costos_gestionar`. Quien arma presupuestos sin esas funciones puede cotizar esos rubros, pero la API no le envía los costos ni acepta los que mande.
 | `proyectos.finalizar` | admin, supervisor, qa | `POST /api/projects/[id]/finalize` (el responsable la pide por aviso) |
 | `provision.gestionar` | admin, supervisor, qa, vendedor | Altas, ediciones y bajas de `/api/materiales-proyecto`, `provision-materiales/importar` y `notificar-faltantes`, `POST /api/provision-proyectos/reparar` |

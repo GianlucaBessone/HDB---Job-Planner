@@ -39,14 +39,60 @@ export async function valorPorDefecto(db: Db = prisma): Promise<number> {
 
 export interface TarifaProyecto { categoriaId: string | null; operatorId: string | null; valorHora: number }
 
-/** Valores hora cargados en un proyecto. Sin la tabla (migración no aplicada) no hay ninguno. */
-export async function tarifasProyecto(projectId: string, db: Db = prisma): Promise<TarifaProyecto[]> {
+/** Valores hora cargados en varios proyectos. Sin la tabla (migración no aplicada) no hay ninguno. */
+async function tarifasDeProyectos(projectIds: string[], db: Db) {
+    if (!projectIds.length) return [];
     try {
-        return await db.proyectoTarifa.findMany({ where: { projectId }, select: { categoriaId: true, operatorId: true, valorHora: true } });
+        return await db.proyectoTarifa.findMany({ where: { projectId: { in: projectIds } }, select: { projectId: true, categoriaId: true, operatorId: true, valorHora: true } });
     } catch (e) {
         if (esTablaFaltante(e)) return [];
         throw e;
     }
+}
+
+export async function tarifasProyecto(projectId: string, db: Db = prisma): Promise<TarifaProyecto[]> {
+    return (await tarifasDeProyectos([projectId], db)).map(({ projectId: _, ...t }) => t);
+}
+
+/** `projectId` suma los valores propios del proyecto (los proyectos con presupuesto no tienen). */
+export interface DestinoTarifa { clienteId?: string | null; projectId?: string | null }
+
+/** Valor hora de varias personas para varios clientes o proyectos, en una sola pasada. */
+export async function cargarTarifas(operatorIds: string[], destinos: DestinoTarifa[], db: Db = prisma): Promise<(operatorId: string, d: DestinoTarifa) => Tarifa> {
+    const ids = Array.from(new Set(operatorIds.filter(Boolean)));
+    const clientes = Array.from(new Set(destinos.flatMap((d) => d.clienteId || [])));
+    const [personas, excepciones, defecto, delProyecto, delCliente] = await Promise.all([
+        db.operator.findMany({
+            where: { id: { in: ids } },
+            select: { id: true, manoObraCategoria: { select: { id: true, nombre: true, valorHora: true, activo: true } } },
+        }),
+        clientes.length
+            ? db.clientOperatorRate.findMany({ where: { clientId: { in: clientes }, operatorId: { in: ids }, activo: true }, select: { clientId: true, operatorId: true, valorHora: true } })
+            : Promise.resolve([]),
+        valorPorDefecto(db),
+        tarifasDeProyectos(Array.from(new Set(destinos.flatMap((d) => d.projectId || []))), db),
+        clientes.length
+            ? db.clienteTarifaCategoria.findMany({ where: { clientId: { in: clientes } }, select: { clientId: true, categoriaId: true, valorHora: true } })
+            : Promise.resolve([]),
+    ]);
+    const categorias = new Map(personas.map((p) => [p.id, p.manoObraCategoria]));
+    const excepcion = new Map(excepciones.map((e) => [`${e.clientId}|${e.operatorId}`, e.valorHora]));
+    const porCategoria = new Map(delCliente.map((t) => [`${t.clientId}|${t.categoriaId}`, t.valorHora]));
+    const propia = new Map(delProyecto.map((t) => [`${t.projectId}|${t.operatorId ? `p:${t.operatorId}` : `c:${t.categoriaId}`}`, t.valorHora]));
+
+    return (id, { clienteId, projectId }) => {
+        const cat = categorias.get(id) || null;
+        const categoria = cat?.nombre ?? null;
+        const candidatos: [number | undefined, OrigenTarifa][] = [
+            [propia.get(`${projectId}|p:${id}`), 'proyecto_persona'],
+            [cat ? propia.get(`${projectId}|c:${cat.id}`) : undefined, 'proyecto_categoria'],
+            [excepcion.get(`${clienteId}|${id}`), 'excepcion_persona'],
+            [cat ? porCategoria.get(`${clienteId}|${cat.id}`) : undefined, 'cliente_categoria'],
+            [cat && cat.activo && cat.valorHora > 0 ? cat.valorHora : undefined, 'categoria'],
+        ];
+        const [valorHora, origen] = candidatos.find(([v]) => v !== undefined) ?? [defecto, 'por_defecto' as const];
+        return { valorHora: valorHora!, origen, categoria };
+    };
 }
 
 /** Valor hora de varias personas para un cliente (o sin cliente), en una sola pasada. */
@@ -58,48 +104,10 @@ export async function tarifasHora(
     projectId?: string | null
 ): Promise<Map<string, Tarifa>> {
     const ids = Array.from(new Set(operatorIds.filter(Boolean)));
-    const res = new Map<string, Tarifa>();
-    if (!ids.length) return res;
-
-    const [personas, excepciones, defecto, delProyecto] = await Promise.all([
-        db.operator.findMany({
-            where: { id: { in: ids } },
-            select: { id: true, manoObraCategoria: { select: { id: true, nombre: true, valorHora: true, activo: true } } },
-        }),
-        clienteId
-            ? db.clientOperatorRate.findMany({ where: { clientId: clienteId, operatorId: { in: ids }, activo: true }, select: { operatorId: true, valorHora: true } })
-            : Promise.resolve([] as { operatorId: string; valorHora: number }[]),
-        valorPorDefecto(db),
-        projectId ? tarifasProyecto(projectId, db) : Promise.resolve([] as TarifaProyecto[]),
-    ]);
-    const categoriaIds = Array.from(new Set(personas.map(p => p.manoObraCategoria?.id).filter(Boolean) as string[]));
-    const delCliente = clienteId && categoriaIds.length
-        ? await db.clienteTarifaCategoria.findMany({ where: { clientId: clienteId, categoriaId: { in: categoriaIds } }, select: { categoriaId: true, valorHora: true } })
-        : [];
-
-    const excepcion = new Map(excepciones.map(e => [e.operatorId, e.valorHora]));
-    const porCategoria = new Map(delCliente.map(t => [t.categoriaId, t.valorHora]));
-
-    for (const id of ids) {
-        const cat = personas.find(p => p.id === id)?.manoObraCategoria || null;
-        const nombre = cat?.nombre ?? null;
-        const propiaPersona = delProyecto.find(t => t.operatorId === id);
-        const propiaPosicion = cat ? delProyecto.find(t => t.categoriaId === cat.id) : undefined;
-        if (propiaPersona) {
-            res.set(id, { valorHora: propiaPersona.valorHora, origen: 'proyecto_persona', categoria: nombre });
-        } else if (propiaPosicion) {
-            res.set(id, { valorHora: propiaPosicion.valorHora, origen: 'proyecto_categoria', categoria: nombre });
-        } else if (excepcion.has(id)) {
-            res.set(id, { valorHora: excepcion.get(id)!, origen: 'excepcion_persona', categoria: nombre });
-        } else if (cat && porCategoria.has(cat.id)) {
-            res.set(id, { valorHora: porCategoria.get(cat.id)!, origen: 'cliente_categoria', categoria: nombre });
-        } else if (cat && cat.activo && cat.valorHora > 0) {
-            res.set(id, { valorHora: cat.valorHora, origen: 'categoria', categoria: nombre });
-        } else {
-            res.set(id, { valorHora: defecto, origen: 'por_defecto', categoria: nombre });
-        }
-    }
-    return res;
+    if (!ids.length) return new Map();
+    const destino = { clienteId, projectId };
+    const tarifa = await cargarTarifas(ids, [destino], db);
+    return new Map(ids.map((id): [string, Tarifa] => [id, tarifa(id, destino)]));
 }
 
 /** Valor hora de una persona para un cliente. */

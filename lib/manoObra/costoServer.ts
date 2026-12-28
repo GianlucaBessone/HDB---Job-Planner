@@ -23,34 +23,49 @@ const agrupar = <T, K extends string>(filas: T[], clave: (f: T) => K) => {
     return m;
 };
 
-/** Todo lo que hace falta para costear a varias personas. null si la migración todavía no se aplicó. */
-export async function cargarTablaCostos(operatorIds: string[], destino: { clientId?: string | null; projectId?: string | null } = {}): Promise<TablaCostos | null> {
+export interface DestinoCosto { clientId?: string | null; projectId?: string | null }
+
+/**
+ * Todo lo que hace falta para costear a varias personas en varios proyectos o clientes, en una sola pasada. Devuelve la
+ * tabla de cada destino (con sus recargos), o null si la migración todavía no se aplicó.
+ */
+export async function cargarTablasCostos(operatorIds: string[], destinos: DestinoCosto[]): Promise<((d: DestinoCosto) => TablaCostos) | null> {
     const ids = Array.from(new Set(operatorIds));
+    const clientIds = Array.from(new Set(destinos.flatMap((d) => d.clientId || [])));
+    const projectIds = Array.from(new Set(destinos.flatMap((d) => d.projectId || [])));
     try {
         const [personas, condiciones, costos, recargos, factoresExtra] = await Promise.all([
             prisma.operator.findMany({ where: { id: { in: ids } }, select: { id: true, manoObraCategoriaId: true } }),
             prisma.operadorCondicion.findMany({ where: { operatorId: { in: ids } }, select: { operatorId: true, vigenteDesde: true, categoriaId: true, costoHora: true } }),
             prisma.costoHoraCategoria.findMany({ select: { categoriaId: true, vigenteDesde: true, costoHora: true } }),
-            destino.clientId || destino.projectId
+            clientIds.length || projectIds.length
                 ? prisma.recargoCostoHora.findMany({
-                    where: { OR: [...(destino.clientId ? [{ clientId: destino.clientId }] : []), ...(destino.projectId ? [{ projectId: destino.projectId }] : [])] },
-                    select: { projectId: true, vigenteDesde: true, porcentaje: true },
+                    where: { OR: [{ clientId: { in: clientIds } }, { projectId: { in: projectIds } }] },
+                    select: { clientId: true, projectId: true, vigenteDesde: true, porcentaje: true },
                 })
                 : Promise.resolve([]),
             prisma.factorCostoExtra.findMany({ select: { vigenteDesde: true, factor: true } }),
         ]);
-        return {
+        const comun = {
             posicionActual: new Map(personas.map((p) => [p.id, p.manoObraCategoriaId])),
             condiciones: agrupar(condiciones, (c) => c.operatorId),
             posiciones: agrupar(costos, (c) => c.categoriaId),
-            recargosProyecto: recargos.filter((r) => r.projectId),
-            recargosCliente: recargos.filter((r) => !r.projectId),
             factoresExtra,
         };
+        return (d) => ({
+            ...comun,
+            recargosProyecto: d.projectId ? recargos.filter((r) => r.projectId === d.projectId) : [],
+            recargosCliente: d.clientId ? recargos.filter((r) => !r.projectId && r.clientId === d.clientId) : [],
+        });
     } catch (e) {
         if (esTablaFaltante(e)) return null;
         throw e;
     }
+}
+
+/** Tabla de costos de un solo proyecto o cliente. null si la migración todavía no se aplicó. */
+export async function cargarTablaCostos(operatorIds: string[], destino: DestinoCosto = {}): Promise<TablaCostos | null> {
+    return (await cargarTablasCostos(operatorIds, [destino]))?.(destino) ?? null;
 }
 
 // ── Posición y costo propio de una persona ─────────────────────────

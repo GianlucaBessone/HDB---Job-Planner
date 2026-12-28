@@ -1,5 +1,5 @@
 /**
- * Mano de obra de un proyecto: quién trabajó, cuánto se cobra y cuánto costó.
+ * Mano de obra de uno o varios proyectos: quién trabajó, cuánto se cobra y cuánto costó.
  *
  * Venta: si el proyecto nació de un presupuesto aceptado, lo cotizado (copia congelada, neto). Si no, horas × valor
  * hora con la regla de lib/manoObra/tarifa.ts, empezando por los valores propios del proyecto.
@@ -10,68 +10,95 @@ import { hoyArgentina } from '@/lib/presupuestosServicio/calculos';
 import { ErrorNegocio, esTablaFaltante, type UsuarioSesion } from '@/lib/presupuestosServicio/sesion';
 import type { DatosSnapshot } from '@/lib/presupuestosServicio/servicio';
 import { logAudit } from '@/lib/audit';
-import { cargarTablaCostos } from '@/lib/manoObra/costoServer';
+import { cargarTablasCostos } from '@/lib/manoObra/costoServer';
 import { factorExtraEn, margen, recargoEn, resumirManoObra, type TablaCostos } from '@/lib/manoObra/costo';
-import { tarifasHora, tarifasProyecto } from '@/lib/manoObra/tarifa';
+import { cargarTarifas, tarifasHora, tarifasProyecto } from '@/lib/manoObra/tarifa';
 
 const SIN_COSTOS: TablaCostos = {
     condiciones: new Map(), posicionActual: new Map(), posiciones: new Map(), recargosCliente: [], recargosProyecto: [], factoresExtra: [],
 };
 
-/** Presupuesto aceptado del que nació el proyecto, o null. */
-export async function presupuestoDeOrigen(projectId: string): Promise<{ numero: string; manoObra: number; materiales: number; rubros: Record<string, number>; horas: number } | null> {
+export interface PresupuestoOrigen { numero: string; manoObra: number; materiales: number; rubros: Record<string, number>; horas: number }
+
+/** Presupuesto aceptado del que nació cada proyecto. Los que no vienen de uno no están en el resultado. */
+export async function presupuestosDeOrigen(projectIds: string[]): Promise<Map<string, PresupuestoOrigen>> {
     try {
-        const p = await prisma.presupuestoServicio.findUnique({ where: { proyectoId: projectId }, select: { numero: true, snapshot: { select: { datos: true } } } });
-        if (!p?.snapshot) return null;
-        const { totales } = p.snapshot.datos as unknown as DatosSnapshot;
-        return { numero: p.numero, manoObra: totales.netoManoObra, materiales: totales.netoMateriales || 0, rubros: totales.netoRubros ?? {}, horas: totales.horasTotales };
+        const filas = await prisma.presupuestoServicio.findMany({ where: { proyectoId: { in: projectIds } }, select: { proyectoId: true, numero: true, snapshot: { select: { datos: true } } } });
+        return new Map(filas.filter((p) => p.snapshot).map((p): [string, PresupuestoOrigen] => {
+            const { totales } = p.snapshot!.datos as unknown as DatosSnapshot;
+            return [p.proyectoId!, { numero: p.numero, manoObra: totales.netoManoObra, materiales: totales.netoMateriales || 0, rubros: totales.netoRubros ?? {}, horas: totales.horasTotales }];
+        }));
     } catch (e) {
-        if (esTablaFaltante(e)) return null;
+        if (esTablaFaltante(e)) return new Map();
         throw e;
     }
 }
 
-export async function manoObraDeProyecto(project: { id: string; clientId: string | null }) {
-    const [registros, presupuesto, ot] = await Promise.all([
-        prisma.timeEntry.findMany({
-            where: { projectId: project.id },
-            select: { operatorId: true, fecha: true, horasTrabajadas: true, isExtra: true, isDevolucion: true, operator: { select: { nombreCompleto: true } } },
-        }),
-        presupuestoDeOrigen(project.id),
-        prisma.otCicloOperador.aggregate({ where: { ciclo: { ordenTrabajo: { proyectoId: project.id } } }, _sum: { horas: true } }),
+export const presupuestoDeOrigen = async (projectId: string): Promise<PresupuestoOrigen | null> => (await presupuestosDeOrigen([projectId])).get(projectId) ?? null;
+
+interface ProyectoManoObra { id: string; clientId: string | null }
+
+const REGISTRO = { projectId: true, operatorId: true, fecha: true, horasTrabajadas: true, isExtra: true, isDevolucion: true, operator: { select: { nombreCompleto: true } } } as const;
+
+export async function manoObraDeProyectos(projects: ProyectoManoObra[]) {
+    const projectIds = projects.map((p) => p.id);
+    const [registros, presupuestos, ot] = await Promise.all([
+        prisma.timeEntry.findMany({ where: { projectId: { in: projectIds } }, select: REGISTRO }),
+        presupuestosDeOrigen(projectIds),
+        prisma.otCicloOperador.findMany({ where: { ciclo: { ordenTrabajo: { proyectoId: { in: projectIds } } } }, select: { horas: true, ciclo: { select: { ordenTrabajo: { select: { proyectoId: true } } } } } }),
     ]);
-    const nombres = new Map(registros.map((r) => [r.operatorId, r.operator?.nombreCompleto || 'Desconocido']));
-    const ids = Array.from(nombres.keys());
-    const [tarifas, tabla] = await Promise.all([
-        tarifasHora(ids, project.clientId, prisma, presupuesto ? null : project.id),
-        cargarTablaCostos(ids, { clientId: project.clientId, projectId: project.id }),
+    const destino = (p: ProyectoManoObra) => ({ clienteId: p.clientId, projectId: presupuestos.has(p.id) ? null : p.id });
+    const ids = registros.map((r) => r.operatorId);
+    const [tarifa, tablas] = await Promise.all([
+        cargarTarifas(ids, projects.map(destino)),
+        cargarTablasCostos(ids, projects.map((p) => ({ clientId: p.clientId, projectId: p.id }))),
     ]);
-    const resumen = resumirManoObra(
-        registros.map((r) => ({ operatorId: r.operatorId, fecha: r.fecha, horas: r.horasTrabajadas || 0, extra: r.isExtra, devolucion: r.isDevolucion })),
-        tabla ?? SIN_COSTOS,
-        (id) => tarifas.get(id)?.valorHora ?? 0
-    );
-    const venta = presupuesto ? presupuesto.manoObra : resumen.venta;
+    const porProyecto = new Map<string, typeof registros>();
+    for (const r of registros) {
+        const lista = porProyecto.get(r.projectId!);
+        if (lista) lista.push(r);
+        else porProyecto.set(r.projectId!, [r]);
+    }
+    const horasOT = new Map<string, number>();
+    for (const o of ot) {
+        const id = o.ciclo.ordenTrabajo.proyectoId!;
+        horasOT.set(id, (horasOT.get(id) || 0) + (o.horas || 0));
+    }
     const hoy = hoyArgentina();
-    return {
-        personas: resumen.personas.map((p) => ({ ...p, nombre: nombres.get(p.operatorId)!, tarifa: tarifas.get(p.operatorId)! })),
-        horas: resumen.horas,
-        horasExtra: resumen.horasExtra,
-        horasDevolucion: resumen.horasDevolucion,
-        /** Horas cargadas en las órdenes de trabajo del proyecto: van aparte y no se suman a nada. */
-        horasOT: Math.round((ot._sum.horas || 0) * 100) / 100,
-        presupuesto,
-        venta,
-        costo: {
-            disponible: tabla !== null,
-            total: resumen.costo,
-            margen: margen(venta, resumen.costo),
-            horasSinCosto: resumen.horasSinCosto,
-            aproximado: resumen.aproximado,
-            recargo: tabla ? recargoEn(tabla, hoy) : null,
-            factorExtra: factorExtraEn(tabla?.factoresExtra ?? [], hoy),
-        },
+
+    const calcular = (project: ProyectoManoObra) => {
+        const propios = porProyecto.get(project.id) ?? [];
+        const nombres = new Map(propios.map((r) => [r.operatorId, r.operator?.nombreCompleto || 'Desconocido']));
+        const presupuesto = presupuestos.get(project.id) ?? null;
+        const tabla = tablas?.({ clientId: project.clientId, projectId: project.id }) ?? null;
+        const d = destino(project);
+        const resumen = resumirManoObra(
+            propios.map((r) => ({ operatorId: r.operatorId, fecha: r.fecha, horas: r.horasTrabajadas || 0, extra: r.isExtra, devolucion: r.isDevolucion })),
+            tabla ?? SIN_COSTOS,
+            (id) => tarifa(id, d).valorHora
+        );
+        const venta = presupuesto ? presupuesto.manoObra : resumen.venta;
+        return {
+            personas: resumen.personas.map((p) => ({ ...p, nombre: nombres.get(p.operatorId)!, tarifa: tarifa(p.operatorId, d) })),
+            horas: resumen.horas,
+            horasExtra: resumen.horasExtra,
+            horasDevolucion: resumen.horasDevolucion,
+            /** Horas cargadas en las órdenes de trabajo del proyecto: van aparte y no se suman a nada. */
+            horasOT: Math.round((horasOT.get(project.id) || 0) * 100) / 100,
+            presupuesto,
+            venta,
+            costo: {
+                disponible: tabla !== null,
+                total: resumen.costo,
+                margen: margen(venta, resumen.costo),
+                horasSinCosto: resumen.horasSinCosto,
+                aproximado: resumen.aproximado,
+                recargo: tabla ? recargoEn(tabla, hoy) : null,
+                factorExtra: factorExtraEn(tabla?.factoresExtra ?? [], hoy),
+            },
+        };
     };
+    return new Map(projects.map((p): [string, ReturnType<typeof calcular>] => [p.id, calcular(p)]));
 }
 
 // ── Valor hora propio del proyecto (lo que se cobra) ───────────────
