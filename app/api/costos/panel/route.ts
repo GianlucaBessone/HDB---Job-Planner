@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { exigirAcceso } from '@/lib/permisosServer';
 import { filasPanel, guardarMargenMinimo, leerMargenMinimo } from '@/lib/costos/panelServer';
+import { facturasPendientes } from '@/lib/costos/facturasServer';
 import type { RespuestaPanel } from '@/lib/costos/panel';
 
 export const dynamic = 'force-dynamic';
@@ -17,12 +18,14 @@ export async function GET(req: Request) {
         return NextResponse.json({ error: SIN_PERMISO }, { status: 403, headers: SIN_CACHE });
     }
     try {
-        const margenMinimo = await leerMargenMinimo();
+        const veFacturas = acceso.puede('gastos.ver') || acceso.puede('gastos.gestionar');
+        const [margenMinimo, pendientes] = await Promise.all([leerMargenMinimo(), veFacturas ? facturasPendientes() : null]);
         const respuesta: RespuestaPanel = {
             filas: await filasPanel(margenMinimo),
             margenMinimo,
             puedeConfigurar: acceso.puede('mano_obra.costos_gestionar'),
             actualizado: new Date().toISOString(),
+            facturasPendientes: pendientes,
         };
         return NextResponse.json(respuesta, { headers: SIN_CACHE });
     } catch (error) {

@@ -27,6 +27,9 @@ function avisos(d: CostData): string[] {
         f.viajesSinRendir > 0 && `${plural(f.viajesSinRendir, 'viaje sin cerrar', 'viajes sin cerrar')}: el gasto puede cambiar al rendirlo.`,
         f.alquileresAbiertos > 0 && `${plural(f.alquileresAbiertos, 'alquiler sigue', 'alquileres siguen')} en curso en un proyecto finalizado y suma todos los días. Cargale la fecha de fin.`,
         f.combustibleRepetido > 0 && `Los viajes ya suman ${pesos(f.combustibleRepetido)} de combustible. Si el costo por km del vehículo lo incluye, está contado dos veces.`,
+        f.facturasDeMas > 0 && `${plural(f.facturasDeMas, 'costo está cargado', 'costos están cargados')} por menos de lo que se facturó: el costo real es mayor. Mirá Facturas de proveedores.`,
+        f.facturasRepetidas > 0 && `${plural(f.facturasRepetidas, 'factura suma', 'facturas suman')} como costo nuevo y se parece${f.facturasRepetidas === 1 ? '' : 'n'} a algo ya cargado. Si es lo mismo, está contado dos veces.`,
+        f.facturasSueltas > 0 && `${plural(f.facturasSueltas, 'factura asignada', 'facturas asignadas')} a un viaje o un costo que ya no está en este proyecto. Revisá la asignación.`,
         sinPrever.length > 0 && `Al costo previsto le falta el costo de ${sinPrever.join(', ')}.`,
     ].filter((x): x is string => Boolean(x));
 }

@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useMemo, useState } from 'react';
+import Link from 'next/link';
 import useSWR from 'swr';
 import { CircleDollarSign, FileSpreadsheet, SlidersHorizontal } from 'lucide-react';
 import ModuleHeader from '@/components/ModuleHeader';
@@ -185,6 +186,13 @@ export default function RentabilidadPage() {
                             onEvents={{ click: (p) => p.data?.clave && filtros.setValor('cliente', [p.data.clave]) }}
                         />
                     </div>
+
+                    {data.facturasPendientes && data.facturasPendientes.cantidad > 0 && (
+                        <p className="text-sm text-muted-foreground">
+                            {data.facturasPendientes.cantidad === 1 ? 'Hay 1 factura' : `Hay ${data.facturasPendientes.cantidad.toLocaleString('es-AR')} facturas`} de proveedores sin asignar, por {plata(data.facturasPendientes.importe)} sin IVA. Si alguna es de un proyecto, su costo puede estar incompleto.{' '}
+                            <Link href="/administracion/gastos?tab=proyectos" className="text-primary hover:underline">Asignar facturas</Link>
+                        </p>
+                    )}
 
                     <DataTable
                         etiqueta="Rentabilidad por proyecto"

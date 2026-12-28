@@ -1,16 +1,22 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import GastosDashboard from '@/app/administracion/gastos/components/GastosDashboard';
 import GastosPlanilla from '@/app/administracion/gastos/components/GastosPlanilla';
+import GastosProyectos from '@/app/administracion/gastos/components/GastosProyectos';
 import GastosAjustes from '@/app/administracion/gastos/components/GastosAjustes';
 import { useRouter } from 'next/navigation';
-import { Camera, LayoutDashboard, Settings, TableProperties, Plus, FileSpreadsheet } from 'lucide-react';
+import { Camera, LayoutDashboard, Settings, TableProperties, Plus, FileSpreadsheet, FolderKanban } from 'lucide-react';
 import ModuleHeader from '@/components/ModuleHeader';
 
 export default function GastosPage() {
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'planilla' | 'ajustes'>('dashboard');
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'planilla' | 'proyectos' | 'ajustes'>('dashboard');
   const router = useRouter();
+
+  // ?tab=proyectos: lo usa el aviso de facturas sin asignar de Rentabilidad
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get('tab') === 'proyectos') setActiveTab('proyectos');
+  }, []);
 
   return (
     <div className="flex flex-col h-full bg-background text-foreground">
@@ -23,7 +29,7 @@ export default function GastosPage() {
         
         {/* Actions & Tabs Header */}
         <div className="flex flex-col md:flex-row md:items-center justify-between mb-6 space-y-4 md:space-y-0">
-          <div className="flex space-x-1 bg-card text-card-foreground p-1 rounded-xl shadow-sm border border-slate-200 dark:border-slate-700">
+          <div className="flex max-w-full space-x-1 overflow-x-auto whitespace-nowrap bg-card text-card-foreground p-1 rounded-xl shadow-sm border border-slate-200 dark:border-slate-700">
             <button
               onClick={() => setActiveTab('dashboard')}
               className={`flex items-center px-4 py-2 text-sm font-medium rounded-lg transition-colors ${
@@ -45,6 +51,17 @@ export default function GastosPage() {
             >
               <TableProperties className="w-4 h-4 mr-2" />
               Planilla
+            </button>
+            <button
+              onClick={() => setActiveTab('proyectos')}
+              className={`flex items-center px-4 py-2 text-sm font-medium rounded-lg transition-colors ${
+                activeTab === 'proyectos'
+                  ? 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400'
+                  : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              <FolderKanban className="w-4 h-4 mr-2" />
+              Asignar a proyectos
             </button>
             <button
               onClick={() => setActiveTab('ajustes')}
@@ -88,6 +105,7 @@ export default function GastosPage() {
         <div className="flex-1 overflow-y-auto rounded-xl border border-slate-200 dark:border-slate-700 bg-card text-card-foreground shadow-sm relative">
           {activeTab === 'dashboard' && <GastosDashboard />}
           {activeTab === 'planilla' && <GastosPlanilla />}
+          {activeTab === 'proyectos' && <GastosProyectos />}
           {activeTab === 'ajustes' && <GastosAjustes />}
         </div>
         

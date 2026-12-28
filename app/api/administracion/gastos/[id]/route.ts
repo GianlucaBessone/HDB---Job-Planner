@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { exigirAcceso } from '@/lib/permisosServer';
+import { esTablaFaltante } from '@/lib/presupuestosServicio/sesion';
 
 export async function DELETE(req: NextRequest, { params: paramsPromise }: { params: Promise<{ id: string }> }) {
   const params = await paramsPromise;
@@ -13,6 +14,11 @@ export async function DELETE(req: NextRequest, { params: paramsPromise }: { para
     const existing = await prisma.facturaConsumo.findUnique({ where: { id } });
     if (!existing) {
       return NextResponse.json({ error: 'No encontrado' }, { status: 404 });
+    }
+
+    const asignada = await prisma.facturaAsignacion.count({ where: { facturaId: id } }).catch((e) => { if (esTablaFaltante(e)) return 0; throw e; });
+    if (asignada) {
+      return NextResponse.json({ error: 'La factura está asignada a proyectos. Quitá primero la asignación, en Asignar a proyectos.' }, { status: 409 });
     }
 
     // Hard delete

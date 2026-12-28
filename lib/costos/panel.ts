@@ -96,7 +96,7 @@ export interface DatosConfianza {
     finalizado: boolean;
     conMovimiento: boolean;
     costoManoObraAproximado: boolean;
-    faltantes: { horasSinCosto: number; materialesSinCosto: number; materialesAproximados: number; viajesSinRendir: number; alquileresAbiertos: number; combustibleRepetido: number; rubrosSinCargar: string[] };
+    faltantes: { horasSinCosto: number; materialesSinCosto: number; materialesAproximados: number; viajesSinRendir: number; alquileresAbiertos: number; combustibleRepetido: number; rubrosSinCargar: string[]; facturasDeMas: number; facturasRepetidas: number; facturasSueltas: number };
     faltantesPrevisto: { horasSinCosto: number; materialesSinCosto: number; adicionalesSinCosto: number } | null;
 }
 
@@ -118,6 +118,9 @@ export function confianzaDatos({ finalizado, conMovimiento, costoManoObraAproxim
         f.viajesSinRendir > 0 && `${cuantos(f.viajesSinRendir, 'viaje', 'viajes')} sin cerrar`,
         f.alquileresAbiertos > 0 && `${cuantos(f.alquileresAbiertos, 'alquiler', 'alquileres')} sin fecha de fin`,
         f.combustibleRepetido > 0 && 'El combustible puede estar contado dos veces',
+        f.facturasDeMas > 0 && `${cuantos(f.facturasDeMas, 'costo cargado', 'costos cargados')} por menos de lo facturado`,
+        f.facturasRepetidas > 0 && cuantos(f.facturasRepetidas, 'factura puede estar contada dos veces', 'facturas pueden estar contadas dos veces'),
+        f.facturasSueltas > 0 && `${cuantos(f.facturasSueltas, 'factura asignada', 'facturas asignadas')} a algo que ya no está en el proyecto`,
         previstoIncompleto(faltantesPrevisto) && 'Al costo previsto le faltan costos',
     ].filter((x): x is string => Boolean(x));
     return { nivel: faltan.length ? 'incompleto' : dudosos.length ? 'aproximado' : 'completo', motivos: [...faltan, ...dudosos] };
@@ -195,7 +198,10 @@ export interface FilaPanel {
     motivos: string[];
 }
 
-export interface RespuestaPanel { filas: FilaPanel[]; margenMinimo: number; puedeConfigurar: boolean; actualizado: string }
+export interface RespuestaPanel { filas: FilaPanel[]; margenMinimo: number; puedeConfigurar: boolean; actualizado: string;
+    /** Facturas de proveedores que nadie asignó todavía. null: sin permiso para verlas o falta la migración. */
+    facturasPendientes: { cantidad: number; importe: number } | null;
+}
 
 /** Un proyecto entra en el período si se trabajó en él en algún momento. Sin fechas, solo entra sin período. */
 export function enPeriodo(f: Pick<FilaPanel, 'desde' | 'hasta'>, desde: string, hasta: string): boolean {

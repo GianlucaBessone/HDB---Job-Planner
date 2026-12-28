@@ -57,7 +57,7 @@ La vista es solo para administradores. Para dársela a otra persona, por ejemplo
 ## Desventajas y límites
 
 - **Vale lo que valgan los costos cargados.** Sin costo por posición ni posición de cada persona, casi todos los proyectos van a figurar como incompletos.
-- **El sistema no detecta un costo que nadie cargó ni cotizó,** como un alquiler olvidado.
+- **El sistema no detecta un costo que nadie cargó ni cotizó,** como un alquiler olvidado. Desde la [fase 5](FASE-5-FACTURAS.md) aparece si su factura está cargada.
 - **La proyección supone que lo que falta rinde como lo hecho.** Depende de que se marquen las tareas terminadas.
 - **Los proyectos sin presupuesto** no tienen costo previsto: su margen compara valor hora contra costo hora y no muestra si se tardó de más. Para eso está la alerta de horas.
 - **El período elige proyectos, no recorta importes:** entra el que tuvo trabajo en esas fechas, con su cuenta completa.
@@ -66,10 +66,9 @@ La vista es solo para administradores. Para dársela a otra persona, por ejemplo
 
 ## Para empezar a usarlo
 
-1. Mergear el PR. No hay migración.
-2. Filtrar **Datos: Incompletos** y completar lo que falta, empezando por el costo por posición.
-3. Definir el margen mínimo.
-4. Revisar las alertas una vez por semana.
+1. Filtrar **Datos: Incompletos** y completar lo que falta, empezando por el costo por posición.
+2. Definir el margen mínimo.
+3. Revisar las alertas una vez por semana.
 
 ## Pruebas
 
