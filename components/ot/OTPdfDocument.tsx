@@ -248,7 +248,7 @@ export interface OTPdfDocumentProps {
 
 export function OTPdfDocument({ ot, mostrarMontos = true }: OTPdfDocumentProps) {
   const latestCycle = ot.ciclos[ot.ciclos.length - 1] || ot.ciclos[0];
-  const allOperators = ot.ciclos.flatMap((c) => c.operadores);
+  const allOperators = ot.ciclos.flatMap((c) => c.operadores).filter((o) => o.horas > 0);
   const allMaterials = ot.ciclos.flatMap((c) => c.materiales);
 
   const grandTotalHoras = ot.ciclos.reduce((s, c) => s + c.totalHoras, 0);

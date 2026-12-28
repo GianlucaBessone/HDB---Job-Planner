@@ -1,8 +1,9 @@
 /**
  * Mano de obra de uno o varios proyectos: quién trabajó, cuánto se cobra y cuánto costó.
  *
- * Venta: si el proyecto nació de un presupuesto aceptado, lo cotizado (copia congelada, neto). Si no, horas × valor
- * hora con la regla de lib/manoObra/tarifa.ts, empezando por los valores propios del proyecto.
+ * Venta: si el proyecto nació de un presupuesto aceptado, lo cotizado (copia congelada, neto). Si no, lo que cobran sus
+ * órdenes de trabajo más las horas que no están en ninguna × valor hora, con la regla de lib/manoObra/tarifa.ts,
+ * empezando por los valores propios del proyecto.
  * Costo: lib/manoObra/costo.ts, con lo que regía cada día. Quien llama decide si lo puede mostrar.
  */
 import { prisma } from '@/lib/prisma';
@@ -11,7 +12,9 @@ import { ErrorNegocio, esTablaFaltante, type UsuarioSesion } from '@/lib/presupu
 import type { DatosSnapshot } from '@/lib/presupuestosServicio/servicio';
 import { logAudit } from '@/lib/audit';
 import { cargarTablasCostos } from '@/lib/manoObra/costoServer';
-import { factorExtraEn, margen, recargoEn, resumirManoObra, type TablaCostos } from '@/lib/manoObra/costo';
+import { FACTOR_EXTRA_VENTA, factorExtraEn, margen, r2, recargoEn, resumirManoObra, type TablaCostos } from '@/lib/manoObra/costo';
+import { ordenDeRegistro, ventaConOrdenes } from '@/lib/ot/horas';
+import { primerasOrdenes } from '@/lib/ot/horasServer';
 import { cargarTarifas, tarifasHora, tarifasProyecto } from '@/lib/manoObra/tarifa';
 
 const SIN_COSTOS: TablaCostos = {
@@ -38,14 +41,20 @@ export const presupuestoDeOrigen = async (projectId: string): Promise<Presupuest
 
 interface ProyectoManoObra { id: string; clientId: string | null }
 
-const REGISTRO = { projectId: true, operatorId: true, fecha: true, horasTrabajadas: true, isExtra: true, isDevolucion: true, operator: { select: { nombreCompleto: true } } } as const;
+const REGISTRO = { projectId: true, operatorId: true, fecha: true, horasTrabajadas: true, isExtra: true, isDevolucion: true, ordenTrabajoId: true, sinOrdenTrabajo: true, operator: { select: { nombreCompleto: true } } } as const;
+
+const ORDEN = {
+    id: true, numeroOT: true, estado: true, proyectoId: true,
+    ciclos: { select: { estado: true, totalManoObra: true, totalMateriales: true, operadores: { select: { operadorId: true, horas: true, horasRegistradas: true, costoManoObra: true, operador: { select: { nombreCompleto: true } } } } } },
+} as const;
 
 export async function manoObraDeProyectos(projects: ProyectoManoObra[]) {
     const projectIds = projects.map((p) => p.id);
-    const [registros, presupuestos, ot] = await Promise.all([
+    const [registros, presupuestos, ordenes, primeras] = await Promise.all([
         prisma.timeEntry.findMany({ where: { projectId: { in: projectIds } }, select: REGISTRO }),
         presupuestosDeOrigen(projectIds),
-        prisma.otCicloOperador.findMany({ where: { ciclo: { ordenTrabajo: { proyectoId: { in: projectIds } } } }, select: { horas: true, ciclo: { select: { ordenTrabajo: { select: { proyectoId: true } } } } } }),
+        prisma.ordenTrabajo.findMany({ where: { proyectoId: { in: projectIds } }, orderBy: { createdAt: 'asc' }, select: ORDEN }),
+        primerasOrdenes(projectIds),
     ]);
     const destino = (p: ProyectoManoObra) => ({ clienteId: p.clientId, projectId: presupuestos.has(p.id) ? null : p.id });
     const ids = registros.map((r) => r.operatorId);
@@ -59,11 +68,8 @@ export async function manoObraDeProyectos(projects: ProyectoManoObra[]) {
         if (lista) lista.push(r);
         else porProyecto.set(r.projectId!, [r]);
     }
-    const horasOT = new Map<string, number>();
-    for (const o of ot) {
-        const id = o.ciclo.ordenTrabajo.proyectoId!;
-        horasOT.set(id, (horasOT.get(id) || 0) + (o.horas || 0));
-    }
+    const ordenesDe = new Map<string, typeof ordenes>();
+    for (const o of ordenes) ordenesDe.set(o.proyectoId, [...(ordenesDe.get(o.proyectoId) ?? []), o]);
     const hoy = hoyArgentina();
 
     const calcular = (project: ProyectoManoObra) => {
@@ -77,14 +83,49 @@ export async function manoObraDeProyectos(projects: ProyectoManoObra[]) {
             tabla ?? SIN_COSTOS,
             (id) => tarifa(id, d).valorHora
         );
-        const venta = presupuesto ? presupuesto.manoObra : resumen.venta;
+        const propiasOt = ordenesDe.get(project.id) ?? [];
+        const enOt = propiasOt.flatMap((o) => o.ciclos.flatMap((c) => c.operadores));
+        const cobro = ventaConOrdenes(
+            propios.map((r) => ({ operatorId: r.operatorId, horas: r.horasTrabajadas || 0, extra: r.isExtra, devolucion: r.isDevolucion, orden: ordenDeRegistro(r) })),
+            enOt.map((o) => ({ operatorId: o.operadorId, horas: o.horas, horasRegistradas: o.horasRegistradas, importe: o.costoManoObra })),
+            (id) => tarifa(id, d).valorHora,
+            FACTOR_EXTRA_VENTA
+        );
+        const venta = presupuesto ? presupuesto.manoObra : cobro.venta;
+        const desdeOt = primeras.get(project.id);
+        const pendientes = propios.filter((r) => desdeOt && r.fecha >= desdeOt && !r.isDevolucion && ordenDeRegistro(r) === 'sin_elegir');
+        const enRegistro = new Set(resumen.personas.map((p) => p.operatorId));
         return {
-            personas: resumen.personas.map((p) => ({ ...p, nombre: nombres.get(p.operatorId)!, tarifa: tarifa(p.operatorId, d) })),
+            personas: resumen.personas.map((p) => {
+                const c = cobro.personas.get(p.operatorId);
+                return { ...p, venta: r2((c?.enOt ?? 0) + (c?.fueraDeOt ?? 0)), horasEnOt: c?.horasEnOt ?? 0, nombre: nombres.get(p.operatorId)!, tarifa: tarifa(p.operatorId, d) };
+            }),
             horas: resumen.horas,
             horasExtra: resumen.horasExtra,
             horasDevolucion: resumen.horasDevolucion,
-            /** Horas cargadas en las órdenes de trabajo del proyecto: van aparte y no se suman a nada. */
-            horasOT: Math.round((horasOT.get(project.id) || 0) * 100) / 100,
+            /** Órdenes de trabajo del proyecto. null si no tiene. */
+            ordenes: propiasOt.length ? {
+                lista: propiasOt.map((o) => {
+                    const ops = o.ciclos.flatMap((c) => c.operadores);
+                    const suma = (f: (x: (typeof ops)[number]) => number) => r2(ops.reduce((a, x) => a + f(x), 0));
+                    return {
+                        id: o.id, numero: o.numeroOT, estado: o.estado, registradas: suma((x) => x.horasRegistradas), cobradas: suma((x) => x.horas),
+                        manoObra: r2(o.ciclos.reduce((a, c) => a + c.totalManoObra, 0)), materiales: r2(o.ciclos.reduce((a, c) => a + c.totalMateriales, 0)),
+                        firmado: r2(o.ciclos.filter((c) => c.estado === 'FIRMADO').reduce((a, c) => a + c.totalManoObra + c.totalMateriales, 0)),
+                    };
+                }),
+                manoObra: cobro.enOt,
+                /** Horas fuera de toda orden y lo que se estima cobrar por ellas. */
+                horasFuera: cobro.horasFuera,
+                ventaFuera: cobro.fueraDeOt,
+                /** Registradas desde la primera orden, sin elegir en cuál. */
+                horasSinElegir: r2(pendientes.reduce((a, r) => a + (r.horasTrabajadas || 0), 0)),
+                /** Cargadas a mano en una orden y también en el registro, sin vincular: no se cuentan dos veces. */
+                horasAMano: cobro.horasAMano,
+                /** Personas que se cobran en una orden y no tienen ninguna hora registrada en el proyecto. */
+                sinRegistro: Array.from(new Map(enOt.filter((o) => o.horas > 0 && !enRegistro.has(o.operadorId)).map((o) => [o.operadorId, o.operador.nombreCompleto])).entries())
+                    .map(([id, nombre]) => ({ id, nombre, horas: cobro.personas.get(id)!.horasEnOt, venta: cobro.personas.get(id)!.enOt })),
+            } : null,
             presupuesto,
             venta,
             costo: {

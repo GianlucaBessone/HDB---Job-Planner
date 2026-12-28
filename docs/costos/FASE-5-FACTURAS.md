@@ -57,10 +57,9 @@ Una factura asignada no se puede eliminar, ni tampoco un costo que tiene una fac
 
 ## Para empezar a usarla
 
-1. Mergear el PR. La migración `prisma/sql/20261228_facturas_proyecto` ya está aplicada en producción.
-2. Marcar juntas las que son gastos generales. Al 28/12/2026 hay 63 facturas cargadas.
-3. Asignar las de proyectos activos.
-4. Revisar las diferencias en Proyecto → Costos.
+1. Marcar juntas las que son gastos generales. Al 28/12/2026 hay 63 facturas cargadas.
+2. Asignar las de proyectos activos.
+3. Revisar las diferencias en Proyecto → Costos.
 
 ## Pruebas
 

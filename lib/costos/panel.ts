@@ -96,7 +96,7 @@ export interface DatosConfianza {
     finalizado: boolean;
     conMovimiento: boolean;
     costoManoObraAproximado: boolean;
-    faltantes: { horasSinCosto: number; materialesSinCosto: number; materialesAproximados: number; viajesSinRendir: number; alquileresAbiertos: number; combustibleRepetido: number; rubrosSinCargar: string[]; facturasDeMas: number; facturasRepetidas: number; facturasSueltas: number };
+    faltantes: { horasSinCosto: number; horasSinOrden: number; horasAMano: number; materialesSinCosto: number; materialesAproximados: number; viajesSinRendir: number; alquileresAbiertos: number; combustibleRepetido: number; rubrosSinCargar: string[]; facturasDeMas: number; facturasRepetidas: number; facturasSueltas: number };
     faltantesPrevisto: { horasSinCosto: number; materialesSinCosto: number; adicionalesSinCosto: number } | null;
 }
 
@@ -114,6 +114,8 @@ export function confianzaDatos({ finalizado, conMovimiento, costoManoObraAproxim
     ].filter((x): x is string => Boolean(x));
     const dudosos = [
         costoManoObraAproximado && 'Horas anteriores al primer costo de mano de obra cargado',
+        f.horasSinOrden > 0 && `${f.horasSinOrden.toLocaleString('es-AR')} h sin elegir orden de trabajo: lo que se cobra es estimado`,
+        f.horasAMano > 0 && `${f.horasAMano.toLocaleString('es-AR')} h cargadas a mano en órdenes de trabajo, sin vincular al registro`,
         f.materialesAproximados > 0 && `${cuantos(f.materialesAproximados, 'material', 'materiales')} con costo aproximado`,
         f.viajesSinRendir > 0 && `${cuantos(f.viajesSinRendir, 'viaje', 'viajes')} sin cerrar`,
         f.alquileresAbiertos > 0 && `${cuantos(f.alquileresAbiertos, 'alquiler', 'alquileres')} sin fecha de fin`,

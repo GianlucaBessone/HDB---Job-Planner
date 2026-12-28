@@ -15,6 +15,7 @@ import { MaterialSearchSelector, MaterialOption } from '@/components/os/Material
 import { EmptyState } from '@/components/ui/States';
 
 import PersonaSelect from '@/components/ui/PersonaSelect';
+import { horasSinRegistro } from '@/lib/ot/horas';
 const UNIDADES = ['Unidad', 'Metro', 'Kg', 'Litro', 'Otro'];
 
 interface Operator {
@@ -62,6 +63,7 @@ function GenerarOSContent() {
     const [project, setProject] = useState<any>(null);
     const [operators, setOperators] = useState<Operator[]>([]);
     const [existingHoras, setExistingHoras] = useState<TimeEntryGroup[]>([]);
+    const [horasOtrasOs, setHorasOtrasOs] = useState<{ operadorId: string; horas: number }[]>([]);
     const [listasPrecios, setListasPrecios] = useState<any[]>([]);
     const [selectedListaPrecioId, setSelectedListaPrecioId] = useState<string | null>(null);
 
@@ -91,6 +93,7 @@ function GenerarOSContent() {
                 safeApiRequest('/api/operators'),
                 safeApiRequest(`/api/time-entries?projectId=${projectId}`),
                 safeApiRequest('/api/ventas/listas-precios'),
+                safeApiRequest(`/api/ordenes-servicio?projectId=${projectId}`),
             ];
             if (editId) promises.push(safeApiRequest(`/api/ordenes-servicio/${editId}`));
 
@@ -104,12 +107,19 @@ function GenerarOSContent() {
             setOperators(operatorsData.filter((o: Operator) => o.role !== 'admin'));
             setListasPrecios(Array.isArray(listasData) ? listasData : []);
 
+            const otras = responses[4]?.ok ? await responses[4].json().catch(() => []) : [];
+            setHorasOtrasOs((Array.isArray(otras) ? otras : [])
+                .filter((o: any) => o.id !== editId && o.estado !== 'cancelada')
+                .flatMap((o: any) => (o.operadores || []).map((x: any) => ({ operadorId: x.operador?.id, horas: Number(x.horas) || 0 }))));
+
             let defaultOperadores: OperadorRow[] = [{ operadorId: '', nombreCompleto: '', horas: '', isExtra: false }];
 
             // Group time entries by operator AND isExtra category
             const grouped: Record<string, { nombre: string; horas: number }> = {};
             if (Array.isArray(entriesData)) {
                 for (const entry of entriesData) {
+                    // Las horas de una orden de trabajo se cobran ahí
+                    if (entry.ordenTrabajoId || entry.isDevolucion) continue;
                     const key = `${entry.operatorId}_${entry.isExtra ? 'extra' : 'normal'}`;
                     if (!grouped[key]) {
                         grouped[key] = {
@@ -141,8 +151,8 @@ function GenerarOSContent() {
             }
 
             // Pre-populate si está editando
-            if (editId && responses[4] && responses[4].ok) {
-                const osData = await responses[4].json();
+            if (editId && responses[5] && responses[5].ok) {
+                const osData = await responses[5].json();
                 if (osData.estado === 'firmada') setIsFirmada(true);
                 setReporte(osData.reporte || '');
                 setComentario(osData.comentario || '');
@@ -252,6 +262,14 @@ function GenerarOSContent() {
             return newMats;
         });
     };
+
+    // Se cobran, pero nadie las registró en este proyecto: su costo quedó en otro o no está en ninguno
+    const sinRegistro = isFirmada ? [] : horasSinRegistro(
+        operadores.map(o => ({ operadorId: o.operadorId, horas: parseFloat(o.horas) || 0 })),
+        horasOtrasOs,
+        existingHoras.map(g => ({ operadorId: g.operadorId, horas: g.totalHoras })),
+    );
+    const h = (n: number) => `${n.toLocaleString('es-AR')} h`;
 
     // Operadores
     const addOperador = () => setOperadores(prev => [...prev, { operadorId: '', nombreCompleto: '', horas: '', isExtra: false }]);
@@ -504,6 +522,23 @@ function GenerarOSContent() {
                             </div>
                         ))}
                     </div>
+
+                    {sinRegistro.length > 0 && (
+                        <div role="status" className="flex gap-2 rounded-lg border border-warning-200 bg-warning-50 px-3 py-2.5 text-sm text-warning-800 dark:border-warning-900 dark:bg-warning-950 dark:text-warning-200">
+                            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                            <div className="space-y-1">
+                                <p className="font-medium">Hay horas que se cobran y no están en el registro de tiempos de este proyecto</p>
+                                <ul className="space-y-0.5">
+                                    {sinRegistro.map(x => (
+                                        <li key={x.operadorId}>
+                                            {operators.find(o => o.id === x.operadorId)?.nombreCompleto || operadores.find(o => o.operadorId === x.operadorId)?.nombreCompleto || 'Sin nombre'}: faltan {h(x.faltan)} (se cobran {h(x.enEsta)}{x.otras > 0 ? `, más ${h(x.otras)} en otras OS` : ''}, y registró {h(x.registro)})
+                                        </li>
+                                    ))}
+                                </ul>
+                                <p>Podés guardar igual. Si las registró en otro proyecto, corregilo en Registro de tiempos para que el costo quede acá.</p>
+                            </div>
+                        </div>
+                    )}
                 </div>
             </section>
 

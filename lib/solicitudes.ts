@@ -198,8 +198,8 @@ export async function resolverSolicitud(acceso: AccesoSesion, id: string, accion
             const r = await prisma.timeEntry.findUnique({ where: { id: s.entidadId } });
             if (!r) throw new ErrorSolicitud('El registro de horas ya no existe', 409);
             const usuario = { id: acceso.userId, nombre: acceso.nombre };
-            if (s.tipo === 'horas_eliminar') await eliminarRegistro(r, usuario);
-            else await actualizarRegistro(r, (s.datos as CambiosRegistro) || {}, usuario);
+            if (s.tipo === 'horas_eliminar') await eliminarRegistro(r, usuario, true);
+            else await actualizarRegistro(r, (s.datos as CambiosRegistro) || {}, usuario, true);
         } catch (e) {
             // No se pudo aplicar: vuelve a pendiente
             await prisma.solicitud.update({ where: { id }, data: { estado: 'pendiente', resueltoPorId: null, resueltoAt: null, comentario: null } });

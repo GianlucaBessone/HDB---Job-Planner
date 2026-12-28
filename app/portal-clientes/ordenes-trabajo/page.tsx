@@ -158,6 +158,12 @@ export default function PortalOrdenesTrabajoPage() {
           otIds: selectedOtIds,
           tipoCierre,
           password,
+          // Lo que se está viendo: si las horas cambiaron mientras tanto, la firma se rechaza
+          totales: Object.fromEntries(
+            ots
+              .filter((ot) => selectedOtIds.includes(ot.id))
+              .map((ot) => [ot.id, ot.ciclos?.find((c: any) => c.estado !== 'FIRMADO')?.totalGeneral])
+          ),
         }),
       });
 
@@ -169,6 +175,7 @@ export default function PortalOrdenesTrabajoPage() {
         loadData();
       } else {
         setSignError(data.error || 'Error al procesar la firma');
+        if (res.status === 409) loadData();
       }
     } catch {
       setSignError('Error de red al procesar la firma');

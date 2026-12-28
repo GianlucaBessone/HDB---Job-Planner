@@ -43,13 +43,17 @@ export async function GET(req: NextRequest, { params: paramsPromise }: { params:
                 posicion: p.tarifa.categoria,
                 horas: p.horas,
                 horasExtra: p.horasExtra,
+                horasEnOt: p.horasEnOt,
                 // Con presupuesto, la venta es la cotizada: no hay valor hora por persona
                 valorHora: mo.presupuesto ? null : p.tarifa.valorHora,
                 origenTarifa: mo.presupuesto ? null : p.tarifa.origen,
                 venta: mo.presupuesto ? null : p.venta,
                 ...(veManoObra ? { costoHora: p.costoHora, costo: p.costo, origenCosto: p.origenCosto, horasSinCosto: p.horasSinCosto, aproximado: p.aproximado } : {}),
             })),
+            /** null: el proyecto no tiene órdenes de trabajo. */
+            ordenes: mo.ordenes,
             materials: mat.materiales,
+            materialesOt: mat.materialesOt,
             preciosConIva: mat.preciosConIva,
             viajes: c.viajes,
             /** null: faltan las tablas de costos cargados. */
@@ -61,7 +65,6 @@ export async function GET(req: NextRequest, { params: paramsPromise }: { params:
                 horas: mo.horas,
                 horasExtra: mo.horasExtra,
                 horasDevolucion: mo.horasDevolucion,
-                horasOT: mo.horasOT,
                 ventaManoObra: mo.venta,
                 ventaMateriales: mat.venta,
             },
