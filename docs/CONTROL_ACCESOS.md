@@ -222,7 +222,9 @@ siembran con `scripts/seed-etiquetas-base.ts`, que solo crea las que faltan.
 | `os.cobrar` | admin, supervisor | `PUT /api/ordenes-servicio/[id]/cobro` (el PDF del cobro: `os.cobrar` ∨ `os.gestionar`) |
 | `ot.editar_horas` | admin, supervisor (y el responsable de la OT, sobre la suya) | `PATCH` y `DELETE /api/ordenes-trabajo/[id]/operadores` (sumar, corregir o eliminar horas de un técnico ya cargado). Cargar horas nuevas sigue abierto |
 | `ot.ver_montos` | admin, supervisor | `GET /api/ordenes-trabajo` y `/[id]`, respuestas de `/[id]/operadores` y `/[id]/materiales`, export de `/cliente/[clientId]/export`. Sin la función, valor hora, mano de obra, precios, importes y totales van en `null` (o sin esas columnas) y la pantalla y el PDF no los muestran. Cargar horas y materiales sigue abierto |
-| `proyectos.costos` | admin, supervisor, qa | `/api/projects/[id]/cost`, `cost/materials`, `cost/sync-prices` |
+| `proyectos.costos` | admin, supervisor, qa | `/api/projects/[id]/cost`, `cost/materials`, `cost/sync-prices`, `/api/projects/[id]/valores-hora` (lo que se cobra) |
+| `mano_obra.costos_ver` | admin | `GET /api/mano-obra/costos` y `/recargos`; costo y margen en `/api/projects/[id]/cost` (sin la función van en `null`, también el total) |
+| `mano_obra.costos_gestionar` | admin | `POST` y `DELETE /api/mano-obra/costos`: costo por posición y persona, recargos, horas extra y aumentos. Incluye verlos |
 | `proyectos.finalizar` | admin, supervisor, qa | `POST /api/projects/[id]/finalize` (el responsable la pide por aviso) |
 | `provision.gestionar` | admin, supervisor, qa, vendedor | Altas, ediciones y bajas de `/api/materiales-proyecto`, `provision-materiales/importar` y `notificar-faltantes`, `POST /api/provision-proyectos/reparar` |
 | `demoras.gestionar` | admin, supervisor, qa | `PATCH/DELETE /api/delays`. Cargar está abierto a cualquier sesión, a nombre propio; con esta función se carga a nombre de otra persona |

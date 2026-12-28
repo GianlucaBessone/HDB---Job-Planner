@@ -5,6 +5,7 @@ import { logAudit } from '@/lib/audit';
 import { hashPin, isPinHashed } from '@/lib/pinAuth';
 import { crearChecklistsPorEtiqueta } from '@/lib/proyectos/checklistsPorEtiqueta';
 import { CAMPOS_CALCULADOS, ULTIMO_BLOQUEANTE, estadoManual, proyectoConSalud } from '@/lib/proyectos/salud';
+import { registrarCambioPosicion } from '@/lib/manoObra/costoServer';
 import { esTipoProyecto, tipoPorInterruptores } from '@/lib/proyectos/tipos';
 
 export { prisma };
@@ -486,6 +487,11 @@ export const dataLayer = {
         
         const oldOperator = await prisma.operator.findUnique({ where: { id } });
         const operator = await prisma.operator.update({ where: { id }, data: updateData });
+
+        // La posición cambia desde hoy: las horas anteriores se siguen costeando con la que tenía (lib/manoObra/costo.ts)
+        if (oldOperator && data.manoObraCategoriaId !== undefined && (data.manoObraCategoriaId || null) !== oldOperator.manoObraCategoriaId) {
+            await registrarCambioPosicion(id, oldOperator.manoObraCategoriaId, data.manoObraCategoriaId || null, actor?.nombre);
+        }
 
         await logAudit({
             ...autor(actor),

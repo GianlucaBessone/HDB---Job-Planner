@@ -65,8 +65,8 @@ async function main() {
         assert.ok(!(k in antes.listado), `el listado no suma el campo ${k}`);
         assert.ok(!(k in antes.detalle), `el detalle no suma el campo ${k}`);
     }
-    assert.equal(antes.costo.summary.totalHours, 6);
-    assert.equal(antes.costo.summary.totalMaterialsCost, 3500);
+    assert.equal(antes.costo.resumen.horas, 6);
+    assert.equal(antes.costo.resumen.ventaMateriales, 3500);
 
     // ── Fase A: usar todo el módulo sin crear proyectos ──
     const base = {

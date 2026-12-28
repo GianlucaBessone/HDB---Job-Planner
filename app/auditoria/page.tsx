@@ -119,6 +119,8 @@ const ENTITY_LABELS: Record<string, string> = {
     VERIFICACION_EFICACIA: 'Verificación de Eficacia',
     PRESUPUESTO_SERVICIO: 'Presupuesto de servicio',
     MANO_OBRA_CATEGORIA: 'Categoría de mano de obra',
+    COSTO_MANO_OBRA: 'Costo de mano de obra',
+    PROYECTO_TARIFA: 'Valor hora de proyecto',
     PROYECTO_TAREA: 'Tarea de proyecto',
     PROYECTO_ASIGNACION: 'Equipo del proyecto',
     VENTAS_PRODUCTO: 'Producto de ventas',

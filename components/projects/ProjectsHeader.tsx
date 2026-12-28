@@ -53,7 +53,7 @@ export default function ProjectsHeader({
                 { id: 'riesgos', label: 'Bloqueos' },
                 { id: 'documentacion', label: 'Documentación' },
                 { id: 'reportes', label: 'Reportes' },
-                ...(puede('config.administrar') ? [{ id: 'ajustes', label: 'Ajustes' }] : []),
+                ...(puede('config.administrar') || puede('mano_obra.costos_ver') || puede('mano_obra.costos_gestionar') ? [{ id: 'ajustes', label: 'Ajustes' }] : []),
             ]}
             activeTabId={activeTabId}
             onTabChange={handleTabChange}

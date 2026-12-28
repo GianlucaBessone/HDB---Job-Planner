@@ -1,44 +1,56 @@
 'use client';
 
-import { useState, useEffect } from 'react';
-import { X, Clock, Package, Activity, DollarSign, Building2, Calculator, AlertTriangle } from 'lucide-react';
+import { useState, useEffect, useCallback } from 'react';
+import { RefreshCw } from 'lucide-react';
 import { safeApiRequest } from '@/lib/offline';
-import { Tabs } from '@/components/ui';
+import { Badge, Button, Dialog, EmptyState, ErrorState, LoadingState, Panel, Stat, Switch, Tabs } from '@/components/ui';
+import { showToast } from '@/components/Toast';
 import PresupuestoVsReal from '@/components/projects/PresupuestoVsReal';
+import ValoresHoraDialog from '@/components/manoObra/ValoresHoraDialog';
+import RecargoCosto from '@/components/manoObra/RecargoCosto';
 import { ETIQUETA_ORIGEN_TARIFA, type OrigenTarifa } from '@/lib/manoObra/etiquetas';
 
+export interface CostoManoObra {
+    disponible: boolean;
+    total: number;
+    margen: { importe: number; porcentaje: number | null };
+    horasSinCosto: number;
+    aproximado: boolean;
+    recargo: { porcentaje: number; origen: 'proyecto' | 'cliente' } | null;
+    factorExtra: number;
+}
+
 interface CostData {
-    project: {
+    project: { id: string; nombre: string; codigoProyecto: string | null };
+    /** Presupuesto aceptado del que nació: su mano de obra es la venta. */
+    presupuesto: { numero: string; manoObra: number; horas: number } | null;
+    personas: {
         id: string;
         nombre: string;
-        codigoProyecto: string | null;
-    };
-    operators: {
-        name: string;
-        hours: number;
-        cost: number;
-        valorHora?: number;
-        origenTarifa?: OrigenTarifa;
-        categoria?: string | null;
+        posicion: string | null;
+        horas: number;
+        horasExtra: number;
+        valorHora: number | null;
+        origenTarifa: OrigenTarifa | null;
+        venta: number | null;
+        // Solo con permiso para ver costos
+        costoHora?: number | null;
+        costo?: number;
+        horasSinCosto?: number;
+        aproximado?: boolean;
     }[];
-    materials: {
-        id: string;
-        name: string;
-        codigo: string | null;
-        unidad: string;
-        cantidad: number;
-        precioUnitario: number;
-        costo: number;
-    }[];
-    summary: {
-        totalHours: number;
-        valorManoObra: number;
-        totalHoursCost: number;
-        totalMaterialsCost: number;
-        totalCost: number;
-    };
+    materials: { id: string; name: string; codigo: string | null; unidad: string; cantidad: number; precioUnitario: number; costo: number }[];
+    resumen: { horas: number; horasExtra: number; horasDevolucion: number; horasOT: number; ventaManoObra: number; ventaMateriales: number };
+    /** null sin permiso para ver costos. */
+    costoManoObra: CostoManoObra | null;
+    finalizado: boolean;
     hasPendingReturns?: boolean;
 }
+
+const formatCurrency = (n: number) =>
+    new Intl.NumberFormat('es-AR', { style: 'currency', currency: 'ARS', minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n);
+const horas = (n: number) => `${n.toLocaleString('es-AR')} h`;
+const porcentaje = (n: number) => `${(n * 100).toLocaleString('es-AR', { maximumFractionDigits: 1 })} %`;
 
 export default function ProjectCostModal({
     projectId,
@@ -53,6 +65,7 @@ export default function ProjectCostModal({
     const [data, setData] = useState<CostData | null>(null);
     const [loading, setLoading] = useState(true);
     const [conIva, setConIva] = useState(false);
+    const [editarValores, setEditarValores] = useState(false);
     // Presupuestado vs. real: solo para proyectos creados desde un presupuesto de servicio.
     const [pvr, setPvr] = useState<any>(null);
     const [tab, setTab] = useState<string>(tabInicial);
@@ -64,91 +77,45 @@ export default function ProjectCostModal({
             .catch(() => setPvr(null));
     }, [projectId]);
 
-    const fetchCost = async () => {
-        setLoading(true);
+    const fetchCost = useCallback(async () => {
         try {
             const res = await safeApiRequest(`/api/projects/${projectId}/cost`);
-            if (res.ok) {
-                setData(await res.json());
-            }
+            if (res.ok) setData(await res.json());
         } catch (e) {
             console.error(e);
         } finally {
             setLoading(false);
         }
-    };
-
-    useEffect(() => {
-        fetchCost();
     }, [projectId]);
 
+    useEffect(() => { fetchCost(); }, [fetchCost]);
+
     const handleUpdatePrice = async (codigo: string | null, id: string, name: string, newPrice: number) => {
-        try {
-            const res = await safeApiRequest(`/api/projects/${projectId}/cost/materials`, {
-                method: 'PATCH',
-                body: JSON.stringify({ codigo, id, nombre: name, precioUnitario: newPrice })
-            });
-            if (res.ok) {
-                await fetchCost();
-            }
-        } catch (e) {
-            console.error(e);
-        }
+        const res = await safeApiRequest(`/api/projects/${projectId}/cost/materials`, {
+            method: 'PATCH',
+            body: JSON.stringify({ codigo, id, nombre: name, precioUnitario: newPrice }),
+        }).catch(() => null);
+        if (res?.ok) await fetchCost();
+        else showToast('No se pudo guardar el precio', 'error');
     };
 
     const handleSyncPrices = async () => {
-        try {
-            const res = await safeApiRequest(`/api/projects/${projectId}/cost/sync-prices`, { method: 'POST' });
-            if (res.ok) {
-                await fetchCost();
-            }
-        } catch (e) {
-            console.error(e);
-        }
-    };
-
-    const formatCurrency = (amount: number) => {
-        return new Intl.NumberFormat('es-AR', {
-            style: 'currency',
-            currency: 'ARS',
-            minimumFractionDigits: 2,
-            maximumFractionDigits: 2,
-        }).format(amount);
+        const res = await safeApiRequest(`/api/projects/${projectId}/cost/sync-prices`, { method: 'POST' }).catch(() => null);
+        if (res?.ok) await fetchCost();
+        else showToast('No se pudieron actualizar los precios', 'error');
     };
 
     return (
-        <div className="fixed inset-0 z-[110] flex items-end md:items-center justify-center p-0 md:p-4 bg-slate-950/50 animate-in fade-in duration-200">
-            <div className="bg-card text-card-foreground w-full max-w-4xl rounded-t-3xl md:rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-700 animate-in slide-in-from-bottom-2 md:zoom-in-95 duration-200 max-h-[90vh] overflow-hidden flex flex-col">
-                
-                {/* Header */}
-                <div className="p-6 md:p-8 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between shrink-0">
-                    <div className="space-y-1">
-                        <div className="flex items-center gap-3">
-                            <div className="bg-amber-500 p-2 rounded-xl shadow-lg dark:shadow-none">
-                                <DollarSign className="w-5 h-5 text-white" />
-                            </div>
-                            <div>
-                                <h3 className="text-2xl font-bold text-slate-800 dark:text-slate-100 tracking-tight flex items-center gap-2">
-                                    Costo de Proyecto
-                                </h3>
-                                {data?.project && (
-                                    <p className="text-sm text-slate-500 dark:text-slate-400 font-medium mt-1">
-                                        {data.project.codigoProyecto ? (
-                                            <span className="text-primary font-mono mr-1">{data.project.codigoProyecto} |</span>
-                                        ) : ''}
-                                        {data.project.nombre}
-                                    </p>
-                                )}
-                            </div>
-                        </div>
-                    </div>
-                    <button onClick={onClose} className="btn-icon-inline p-3 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-full text-slate-400 dark:text-slate-500 transition-all">
-                        <X className="w-6 h-6" />
-                    </button>
-                </div>
-
-                {/* Content */}
-                <div className="flex-1 overflow-y-auto p-6 md:p-8 space-y-6 bg-slate-50/50 dark:bg-slate-900/20">
+        <>
+            <Dialog
+                open
+                onClose={onClose}
+                size="xl"
+                title="Costos del proyecto"
+                description={data ? [data.project.codigoProyecto, data.project.nombre].filter(Boolean).join(' · ') : undefined}
+                footer={<Button variant="secondary" onClick={onClose}>Cerrar</Button>}
+            >
+                <div className="space-y-4">
                     {pvr && (
                         <Tabs
                             label="Vistas de costos"
@@ -158,194 +125,152 @@ export default function ProjectCostModal({
                         />
                     )}
                     {pvr && tab === 'pvr' ? (
-                        <PresupuestoVsReal data={pvr} />
+                        <PresupuestoVsReal data={pvr} costoManoObra={data?.costoManoObra ?? null} />
                     ) : loading ? (
-                        <div className="flex flex-col items-center justify-center py-20 space-y-4">
-                            <Activity className="w-12 h-12 text-primary animate-spin" />
-                            <p className="text-slate-400 dark:text-slate-500 font-bold uppercase tracking-wider text-xs">Calculando costos...</p>
-                        </div>
-                    ) : data ? (
-                        <div className="space-y-6">
-                            
-                            {/* IVA Switch Toggle */}
-                            <div className="flex justify-end items-center gap-3 bg-card text-card-foreground border border-slate-200/60 dark:border-slate-700/80 px-5 py-3.5 rounded-3xl shadow-sm">
-                                <span className="text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider">Mostrar Costos con IVA (21%)</span>
-                                <button
-                                    onClick={() => setConIva(!conIva)}
-                                    className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${conIva ? 'bg-emerald-500' : 'bg-slate-200 dark:bg-slate-700'}`}
-                                >
-                                    <span
-                                        className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${conIva ? 'translate-x-5' : 'translate-x-0'}`}
-                                    />
-                                </button>
-                            </div>
-
-                            {/* Resumen Total */}
-                            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                                <div className="bg-card text-card-foreground border border-slate-200 dark:border-slate-700 p-5 rounded-3xl shadow-sm">
-                                    <div className="flex items-center gap-2 text-indigo-500 mb-2">
-                                        <Clock className="w-4 h-4" />
-                                        <h4 className="text-xs font-semibold uppercase tracking-wider">Mano de Obra</h4>
-                                    </div>
-                                    <p className="text-2xl font-bold text-slate-800 dark:text-slate-100">
-                                        {formatCurrency(conIva ? data.summary.totalHoursCost * 1.21 : data.summary.totalHoursCost)}
-                                    </p>
-                                    <p className="text-xs font-bold text-slate-400 mt-1">
-                                        {data.summary.totalHours} horas · valor hora según la tarifa de cada persona {conIva && '(IVA incluido)'}
-                                    </p>
-                                </div>
-                                <div className="bg-card text-card-foreground border border-slate-200 dark:border-slate-700 p-5 rounded-3xl shadow-sm">
-                                    <div className="flex items-center gap-2 text-amber-500 mb-2">
-                                        <Package className="w-4 h-4" />
-                                        <h4 className="text-xs font-semibold uppercase tracking-wider">Materiales</h4>
-                                    </div>
-                                    <p className="text-2xl font-bold text-slate-800 dark:text-slate-100">
-                                        {formatCurrency(conIva ? data.summary.totalMaterialsCost * 1.21 : data.summary.totalMaterialsCost)}
-                                    </p>
-                                    <p className="text-xs font-bold text-slate-400 mt-1">
-                                        {data.materials.length} materiales utilizados {conIva && '(IVA incluido)'}
-                                    </p>
-                                </div>
-                                <div className="bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-200 dark:border-emerald-800 p-5 rounded-3xl shadow-sm">
-                                    <div className="flex items-center gap-2 text-emerald-600 dark:text-emerald-400 mb-2">
-                                        <Calculator className="w-4 h-4" />
-                                        <h4 className="text-xs font-semibold uppercase tracking-wider">Costo Total</h4>
-                                    </div>
-                                    <p className="text-3xl font-bold text-emerald-700 dark:text-emerald-400">
-                                        {formatCurrency(conIva ? data.summary.totalCost * 1.21 : data.summary.totalCost)}
-                                    </p>
-                                    <p className="text-xs font-bold text-emerald-600/70 dark:text-emerald-500 mt-1">
-                                        {conIva ? 'Costo final del proyecto (IVA incluido)' : 'Costo final del proyecto'}
-                                    </p>
-                                </div>
-                            </div>
-
-                            {/* Horas del Proyecto */}
-                            <section className="bg-card text-card-foreground rounded-3xl border border-slate-200 dark:border-slate-700 shadow-sm overflow-hidden">
-                                <div className="px-6 py-4 border-b border-slate-50 dark:border-slate-700 flex items-center gap-2">
-                                    <Clock className="w-4 h-4 text-indigo-500" />
-                                    <h2 className="text-sm font-semibold text-slate-700 dark:text-slate-200 uppercase tracking-wide">Desglose de Mano de Obra</h2>
-                                </div>
-                                <div className="overflow-x-auto">
-                                    <table className="w-full text-left">
-                                        <thead>
-                                            <tr className="bg-background text-foreground border-b border-slate-100 dark:border-slate-800">
-                                                <th className="px-6 py-3 text-[11px] font-semibold text-slate-400 dark:text-slate-500 uppercase tracking-wider">Operador</th>
-                                                <th className="px-6 py-3 text-[11px] font-semibold text-slate-400 dark:text-slate-500 uppercase tracking-wider text-right">Horas</th>
-                                                <th className="px-6 py-3 text-[11px] font-semibold text-slate-400 dark:text-slate-500 uppercase tracking-wider text-right">Valor hora</th>
-                                                <th className="px-6 py-3 text-[11px] font-semibold text-slate-400 dark:text-slate-500 uppercase tracking-wider text-right">Costo</th>
-                                            </tr>
-                                        </thead>
-                                        <tbody className="divide-y divide-slate-50 dark:divide-slate-800/50">
-                                            {data.operators.length === 0 ? (
-                                                <tr>
-                                                    <td colSpan={4} className="px-6 py-8 text-center text-slate-400 text-xs font-bold uppercase tracking-wider">Sin horas registradas</td>
-                                                </tr>
-                                            ) : data.operators.map((op, idx) => (
-                                                <tr key={idx} className="hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors">
-                                                    <td className="px-6 py-3">
-                                                        <div className="font-bold text-slate-700 dark:text-slate-200 text-sm">{op.name}</div>
-                                                    </td>
-                                                    <td className="px-6 py-3 text-right">
-                                                        <span className="font-bold text-slate-600 dark:text-slate-300">{op.hours}h</span>
-                                                    </td>
-                                                    <td className="px-6 py-3 text-right">
-                                                        <span className="text-sm text-slate-600 dark:text-slate-300 tabular-nums">{formatCurrency(op.valorHora ?? data.summary.valorManoObra)}</span>
-                                                        {op.origenTarifa && <span className="block text-[11px] text-muted-foreground">{ETIQUETA_ORIGEN_TARIFA[op.origenTarifa] || ''}{op.categoria ? ` · ${op.categoria}` : ''}</span>}
-                                                    </td>
-                                                    <td className="px-6 py-3 text-right">
-                                                        <span className="font-bold text-indigo-600 dark:text-indigo-400">{formatCurrency(op.cost)}</span>
-                                                    </td>
-                                                </tr>
-                                            ))}
-                                        </tbody>
-                                    </table>
-                                </div>
-                            </section>
-
-                            {/* Materiales */}
-                            <section className="bg-card text-card-foreground rounded-3xl border border-slate-200 dark:border-slate-700 shadow-sm overflow-hidden">
-                                <div className="px-6 py-4 border-b border-slate-50 dark:border-slate-700 flex items-center justify-between">
-                                    <div className="flex items-center gap-2 flex-wrap">
-                                        <Package className="w-4 h-4 text-amber-500" />
-                                        <h2 className="text-sm font-semibold text-slate-700 dark:text-slate-200 uppercase tracking-wide">Materiales Utilizados</h2>
-                                        {data?.hasPendingReturns && (
-                                            <span className="flex items-center gap-1.5 px-2.5 py-1 bg-rose-50 dark:bg-rose-950/30 text-rose-600 dark:text-rose-400 rounded-xl text-xs font-bold animate-pulse border border-rose-100 dark:border-rose-900/50">
-                                                <AlertTriangle className="w-3.5 h-3.5 text-rose-500" />
-                                                <span>Devoluciones Pendientes</span>
-                                            </span>
-                                        )}
-                                    </div>
-                                    <button 
-                                        onClick={handleSyncPrices}
-                                        className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-xs font-bold text-slate-600 dark:text-slate-300 rounded-lg transition-colors"
-                                    >
-                                        <Activity className="w-3.5 h-3.5" />
-                                        Actualizar Precios
-                                    </button>
-                                </div>
-                                <div className="overflow-x-auto">
-                                    <table className="w-full text-left">
-                                        <thead>
-                                            <tr className="bg-background text-foreground border-b border-slate-100 dark:border-slate-800">
-                                                <th className="px-6 py-3 text-[11px] font-semibold text-slate-400 dark:text-slate-500 uppercase tracking-wider">Código</th>
-                                                <th className="px-6 py-3 text-[11px] font-semibold text-slate-400 dark:text-slate-500 uppercase tracking-wider">Material</th>
-                                                <th className="px-6 py-3 text-[11px] font-semibold text-slate-400 dark:text-slate-500 uppercase tracking-wider text-right">Cant.</th>
-                                                <th className="px-6 py-3 text-[11px] font-semibold text-slate-400 dark:text-slate-500 uppercase tracking-wider text-right">P. Unitario</th>
-                                                <th className="px-6 py-3 text-[11px] font-semibold text-slate-400 dark:text-slate-500 uppercase tracking-wider text-right">Subtotal</th>
-                                            </tr>
-                                        </thead>
-                                        <tbody className="divide-y divide-slate-50 dark:divide-slate-800/50">
-                                            {data.materials.length === 0 ? (
-                                                <tr>
-                                                    <td colSpan={5} className="px-6 py-8 text-center text-slate-400 text-xs font-bold uppercase tracking-wider">Sin materiales utilizados</td>
-                                                </tr>
-                                            ) : data.materials.map(m => (
-                                                <tr key={m.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors">
-                                                    <td className="px-6 py-3">
-                                                        <span className="font-mono text-xs text-slate-500 dark:text-slate-400">{m.codigo || '-'}</span>
-                                                    </td>
-                                                    <td className="px-6 py-3">
-                                                        <div className="font-bold text-slate-700 dark:text-slate-200 text-sm">{m.name}</div>
-                                                    </td>
-                                                    <td className="px-6 py-3 text-right">
-                                                        <span className="font-bold text-slate-600 dark:text-slate-300">{m.cantidad} {m.unidad}</span>
-                                                    </td>
-                                                    <td className="px-6 py-3 text-right">
-                                                        <EditablePriceCell 
-                                                            value={m.precioUnitario} 
-                                                            onSave={(val) => handleUpdatePrice(m.codigo, m.id, m.name, val)} 
-                                                            formatCurrency={formatCurrency}
-                                                        />
-                                                    </td>
-                                                    <td className="px-6 py-3 text-right">
-                                                        <span className="font-bold text-amber-600 dark:text-amber-500">{formatCurrency(m.costo)}</span>
-                                                    </td>
-                                                </tr>
-                                            ))}
-                                        </tbody>
-                                    </table>
-                                </div>
-                            </section>
-
-                        </div>
+                        <LoadingState label="Calculando costos…" />
+                    ) : !data ? (
+                        <ErrorState title="No se pudieron cargar los costos" onRetry={fetchCost} />
                     ) : (
-                        <div className="text-center text-slate-500 py-10">Error al cargar datos</div>
+                        <Detalle
+                            data={data}
+                            conIva={conIva}
+                            onConIva={setConIva}
+                            onEditarValores={() => setEditarValores(true)}
+                            onRecargar={fetchCost}
+                            onPrecio={handleUpdatePrice}
+                            onSincronizar={handleSyncPrices}
+                        />
                     )}
                 </div>
+            </Dialog>
+            {editarValores && (
+                <ValoresHoraDialog projectId={projectId} onClose={() => setEditarValores(false)} onGuardado={() => { setEditarValores(false); fetchCost(); }} />
+            )}
+        </>
+    );
+}
 
-                {/* Footer */}
-                <div className="p-6 border-t border-slate-100 dark:border-slate-800 bg-card text-card-foreground shrink-0">
-                    <button
-                        onClick={onClose}
-                        className="w-full py-4 bg-muted text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-2xl font-bold text-base transition-all flex items-center justify-center gap-2"
-                    >
-                        Cerrar
-                    </button>
-                </div>
+function Detalle({ data, conIva, onConIva, onEditarValores, onRecargar, onPrecio, onSincronizar }: {
+    data: CostData;
+    conIva: boolean;
+    onConIva: (v: boolean) => void;
+    onEditarValores: () => void;
+    onRecargar: () => void;
+    onPrecio: (codigo: string | null, id: string, name: string, precio: number) => void;
+    onSincronizar: () => void;
+}) {
+    const { resumen: r, presupuesto, costoManoObra: costo, personas } = data;
+    // El IVA es de lo que se cobra: el costo y el margen van siempre netos
+    const venta = (n: number) => formatCurrency(conIva ? n * 1.21 : n);
+    const veCosto = Boolean(costo?.disponible);
+    const sinNingunCosto = veCosto && r.horas > 0 && costo!.horasSinCosto >= r.horas;
 
+    return (
+        <>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+                <Switch checked={conIva} onChange={onConIva} label="Mostrar lo que se cobra con IVA (21 %)" />
+                {!presupuesto && <Button variant="secondary" size="sm" onClick={onEditarValores}>Valores hora del proyecto</Button>}
             </div>
-        </div>
+
+            <div className={`grid grid-cols-1 gap-3 sm:grid-cols-2 ${veCosto ? 'lg:grid-cols-4' : 'lg:grid-cols-3'}`}>
+                <Stat
+                    label={presupuesto ? 'Mano de obra cotizada' : 'Mano de obra a cobrar'}
+                    value={venta(r.ventaManoObra)}
+                    hint={presupuesto ? `${presupuesto.numero} · ${horas(presupuesto.horas)} cotizadas, ${horas(r.horas)} trabajadas` : `${horas(r.horas)}${r.horasExtra ? ` (${horas(r.horasExtra)} extra, cobradas dobles)` : ''}`}
+                />
+                {veCosto && (
+                    <>
+                        <Stat label="Costo de mano de obra" value={sinNingunCosto ? 'Sin cargar' : formatCurrency(costo!.total)} hint={sinNingunCosto ? 'Cargalo en Proyectos → Ajustes' : costo!.aproximado ? 'Aproximado: hay horas anteriores al primer costo cargado' : 'Según lo que costaba cada persona ese día'} />
+                        <Stat
+                            label={data.finalizado ? 'Margen de mano de obra' : 'Margen a la fecha'}
+                            value={sinNingunCosto || costo!.margen.porcentaje === null ? '—' : porcentaje(costo!.margen.porcentaje)}
+                            tone={sinNingunCosto ? 'neutral' : costo!.margen.importe < 0 ? 'danger' : 'success'}
+                            hint={sinNingunCosto ? undefined : `${formatCurrency(costo!.margen.importe)} netos${presupuesto && !data.finalizado ? '. Baja a medida que se cargan horas' : ''}`}
+                        />
+                    </>
+                )}
+                <Stat label="Materiales" value={venta(r.ventaMateriales)} hint={`${data.materials.length === 1 ? '1 material' : `${data.materials.length} materiales`}, a precio de venta`} />
+                {!veCosto && !presupuesto && <Stat label="Total a cobrar" value={venta(r.ventaManoObra + r.ventaMateriales)} hint="Mano de obra y materiales" />}
+            </div>
+
+            {veCosto && !sinNingunCosto && costo!.horasSinCosto > 0 && (
+                <p role="status" className="rounded-lg border border-warning-200 bg-warning-50 px-3 py-2 text-sm text-warning-800 dark:border-warning-800 dark:bg-warning-900/20 dark:text-warning-200">
+                    {horas(costo!.horasSinCosto)} de personas sin costo cargado no están sumadas: el costo real es mayor y el margen, menor.
+                </p>
+            )}
+            {costo && !costo.disponible && <p className="text-sm text-muted-foreground">Los costos de mano de obra todavía no están instalados en la base de datos.</p>}
+
+            <RecargoCosto tipo="proyecto" id={data.project.id} nombre={data.project.nombre} onCambio={onRecargar} />
+
+            <Panel title="Mano de obra" padded={false}>
+                {personas.length === 0 ? <EmptyState title="Sin horas registradas" /> : (
+                    <div className="overflow-x-auto">
+                        <table className="w-full text-left text-sm">
+                            <thead>
+                                <tr>
+                                    <th scope="col">Persona</th>
+                                    <th scope="col" className="text-right">Horas</th>
+                                    {!presupuesto && <th scope="col" className="text-right">Se cobra por hora</th>}
+                                    {!presupuesto && <th scope="col" className="text-right">A cobrar</th>}
+                                    {veCosto && <th scope="col" className="text-right">Costo por hora</th>}
+                                    {veCosto && <th scope="col" className="text-right">Costo</th>}
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {personas.map((p) => (
+                                    <tr key={p.id}>
+                                        <td>{p.nombre}<span className="block text-xs text-muted-foreground">{p.posicion || 'Sin posición'}</span></td>
+                                        <td className="text-right tabular-nums">{horas(p.horas)}{p.horasExtra > 0 && <span className="block text-xs text-muted-foreground">{horas(p.horasExtra)} extra</span>}</td>
+                                        {!presupuesto && (
+                                            <td className="text-right tabular-nums">
+                                                {formatCurrency(p.valorHora ?? 0)}
+                                                {p.origenTarifa && <span className="block text-xs text-muted-foreground">{ETIQUETA_ORIGEN_TARIFA[p.origenTarifa]}</span>}
+                                            </td>
+                                        )}
+                                        {!presupuesto && <td className="text-right tabular-nums">{venta(p.venta ?? 0)}</td>}
+                                        {veCosto && <td className="text-right tabular-nums">{p.costoHora === null || p.costoHora === undefined ? <Badge tone="warning">Sin costo</Badge> : formatCurrency(p.costoHora)}</td>}
+                                        {veCosto && <td className="text-right tabular-nums">{p.costoHora === null || p.costoHora === undefined ? '—' : formatCurrency(p.costo ?? 0)}</td>}
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    </div>
+                )}
+                {(veCosto || r.horasDevolucion > 0 || r.horasOT > 0) && (
+                    <div className="space-y-1 border-t border-border px-4 py-3 text-xs text-muted-foreground">
+                        {veCosto && <p>Costo por hora: promedio de lo que regía cada día{costo!.recargo ? `, con el recargo (hoy ${costo!.recargo.porcentaje.toLocaleString('es-AR')} %)` : ''}. Las horas extra cuestan × {costo!.factorExtra.toLocaleString('es-AR')}.</p>}
+                        {r.horasDevolucion > 0 && <p>{horas(r.horasDevolucion)} de devolución no se cobran ni se costean.</p>}
+                        {r.horasOT > 0 && <p>{horas(r.horasOT)} cargadas en órdenes de trabajo van aparte y no están sumadas.</p>}
+                    </div>
+                )}
+            </Panel>
+
+            <Panel
+                title={<>Materiales utilizados {data.hasPendingReturns && <Badge tone="danger" className="ml-2">Devoluciones pendientes</Badge>}</>}
+                description="A precio de venta"
+                actions={<Button variant="ghost" size="sm" icon={<RefreshCw />} onClick={onSincronizar}>Actualizar precios</Button>}
+                padded={false}
+            >
+                {data.materials.length === 0 ? <EmptyState title="Sin materiales utilizados" /> : (
+                    <div className="overflow-x-auto">
+                        <table className="w-full text-left text-sm">
+                            <thead><tr><th scope="col">Código</th><th scope="col">Material</th><th scope="col" className="text-right">Cantidad</th><th scope="col" className="text-right">Precio unitario</th><th scope="col" className="text-right">Subtotal</th></tr></thead>
+                            <tbody>
+                                {data.materials.map((m) => (
+                                    <tr key={m.id}>
+                                        <td className="font-mono text-xs text-muted-foreground">{m.codigo || '—'}</td>
+                                        <td>{m.name}</td>
+                                        <td className="text-right tabular-nums">{m.cantidad.toLocaleString('es-AR')} {m.unidad}</td>
+                                        <td className="text-right"><EditablePriceCell value={m.precioUnitario} onSave={(v) => onPrecio(m.codigo, m.id, m.name, v)} formatCurrency={formatCurrency} /></td>
+                                        <td className="text-right tabular-nums">{formatCurrency(m.costo)}</td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    </div>
+                )}
+            </Panel>
+        </>
     );
 }
 

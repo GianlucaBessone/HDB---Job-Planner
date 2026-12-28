@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { exigirAcceso } from '@/lib/permisosServer';
-import { tarifasHora, valorPorDefecto } from '@/lib/manoObra/tarifa';
+import { manoObraDeProyecto } from '@/lib/manoObra/proyecto';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -23,40 +23,9 @@ export async function GET(req: NextRequest, { params: paramsPromise }: { params:
             return NextResponse.json({ error: 'Proyecto no encontrado' }, { status: 404 });
         }
 
-        // Valor hora de cada persona con la regla única de tarifas (P20), para el cliente del proyecto
-        const valorManoObra = await valorPorDefecto();
-
-        // Fetch time entries
-        const timeEntries = await prisma.timeEntry.findMany({
-            where: { projectId: id },
-            include: {
-                operator: true
-            }
-        });
-
-        const operatorHoursMap = new Map<string, { name: string; hours: number }>();
-        let totalHours = 0;
-
-        for (const entry of timeEntries) {
-            const opId = entry.operatorId;
-            const opName = entry.operator?.nombreCompleto || 'Desconocido';
-            const hours = entry.horasTrabajadas || 0;
-
-            if (!operatorHoursMap.has(opId)) {
-                operatorHoursMap.set(opId, { name: opName, hours: 0 });
-            }
-            operatorHoursMap.get(opId)!.hours += hours;
-            totalHours += hours;
-        }
-
-        const tarifas = await tarifasHora(Array.from(operatorHoursMap.keys()), project.clientId);
-        const operators = Array.from(operatorHoursMap.entries()).map(([opId, o]) => {
-            const t = tarifas.get(opId);
-            const valorHora = t?.valorHora ?? valorManoObra;
-            return { name: o.name, hours: o.hours, valorHora, origenTarifa: t?.origen ?? 'por_defecto', categoria: t?.categoria ?? null, cost: o.hours * valorHora };
-        });
-
-        const totalHoursCost = operators.reduce((a, o) => a + o.cost, 0);
+        // Mano de obra: lo que se cobra y, solo con `mano_obra.costos_ver`, lo que costó
+        const mo = await manoObraDeProyecto(project);
+        const veCostos = acceso.puede('mano_obra.costos_ver') || acceso.puede('mano_obra.costos_gestionar');
 
         // Fetch materials
         const materialesProyecto = await prisma.materialProyecto.findMany({
@@ -119,25 +88,38 @@ export async function GET(req: NextRequest, { params: paramsPromise }: { params:
                 return a.name.localeCompare(b.name);
             });
 
-        const totalCost = totalHoursCost + totalMaterialsCost;
-
         return NextResponse.json({
             project: {
                 id: project.id,
                 nombre: project.nombre,
                 codigoProyecto: project.codigoProyecto
             },
-            operators,
+            presupuesto: mo.presupuesto,
+            personas: mo.personas.map(p => ({
+                id: p.operatorId,
+                nombre: p.nombre,
+                posicion: p.tarifa.categoria,
+                horas: p.horas,
+                horasExtra: p.horasExtra,
+                // Con presupuesto, la venta es la cotizada: no hay valor hora por persona
+                valorHora: mo.presupuesto ? null : p.tarifa.valorHora,
+                origenTarifa: mo.presupuesto ? null : p.tarifa.origen,
+                venta: mo.presupuesto ? null : p.venta,
+                ...(veCostos ? { costoHora: p.costoHora, costo: p.costo, origenCosto: p.origenCosto, horasSinCosto: p.horasSinCosto, aproximado: p.aproximado } : {}),
+            })),
             materials,
-            summary: {
-                totalHours,
-                valorManoObra,
-                totalHoursCost,
-                totalMaterialsCost,
-                totalCost
+            resumen: {
+                horas: mo.horas,
+                horasExtra: mo.horasExtra,
+                horasDevolucion: mo.horasDevolucion,
+                horasOT: mo.horasOT,
+                ventaManoObra: mo.venta,
+                ventaMateriales: totalMaterialsCost,
             },
+            costoManoObra: veCostos ? mo.costo : null,
+            finalizado: project.estado === 'finalizado',
             hasPendingReturns
-        });
+        }, { headers: { 'Cache-Control': 'private, no-store' } });
     } catch (e) {
         console.error('Error fetching project cost:', e);
         return NextResponse.json({ error: 'Error interno del servidor' }, { status: 500 });
