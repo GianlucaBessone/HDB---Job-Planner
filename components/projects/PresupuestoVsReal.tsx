@@ -28,8 +28,11 @@ export default function PresupuestoVsReal({ data, costos = null }: {
     const veCosto = Boolean(cuenta);
     const costoDe = (id: string) => { const c = fila(id)?.costo; return c === null || c === undefined ? '—' : pesos(c, 0); };
     const margenDe = (id: string) => { const f = fila(id); return !f || f.costo === null ? '—' : pesos((f.venta ?? 0) - f.costo, 0); };
-    // Lo que no se cotizó aparte: vehículos, equipos, viajes y subcontratos
-    const otros = (cuenta?.filas ?? []).filter((f) => f.id !== 'mano_obra' && f.id !== 'materiales').reduce((a, f) => a + (f.costo ?? 0), 0);
+    const previstoDe = (id: string) => { const c = fila(id)?.previsto; return c === null || c === undefined ? '—' : pesos(c, 0); };
+    // Vehículos, equipos, viajes, subcontratos y otros
+    const filasOtros = (cuenta?.filas ?? []).filter((f) => f.id !== 'mano_obra' && f.id !== 'materiales');
+    const otros = filasOtros.reduce((a, f) => a + (f.costo ?? 0), 0);
+    const otrosPrevisto = filasOtros.reduce((a, f) => a + (f.previsto ?? 0), 0);
     const { horas, materiales, monto, presupuesto } = data;
     const alertaHoras = horas.avance > 0 && horas.porcentajeConsumido - horas.avance > 0.1;
 
@@ -43,7 +46,7 @@ export default function PresupuestoVsReal({ data, costos = null }: {
                 <div><Stat label="Horas consumidas" value={<>{horas.consumidas} <span className="text-sm font-normal text-slate-500">de {horas.presupuestadas} h</span></>} hint={`${pct(horas.porcentajeConsumido)} · el proyecto estima ${horasTxt(horas.proyecto)}`} /><Barra valor={horas.porcentajeConsumido} /></div>
                 <div><Stat label="Avance de tareas" value={pct(horas.avance)} hint="Tareas hechas, ponderadas por horas" /><Barra valor={horas.avance} /></div>
                 <div><Stat label="Materiales usados" value={pesos(materiales.real, 0)} hint={`${materiales.presupuestado > 0 ? pct(materiales.real / materiales.presupuestado) : '—'} de ${pesos(materiales.presupuestado, 0)}`} /><Barra valor={materiales.presupuestado > 0 ? materiales.real / materiales.presupuestado : 0} /></div>
-                <div><Stat label="Monto valorizado (neto)" value={pesos(monto.real.total, 0)} hint={`${monto.presupuestado.total > 0 ? pct(monto.real.total / monto.presupuestado.total) : '—'} de ${pesos(monto.presupuestado.total, 0)}`} /><Barra valor={monto.presupuestado.total > 0 ? monto.real.total / monto.presupuestado.total : 0} /></div>
+                <div><Stat label="Monto valorizado (neto)" value={pesos(monto.real.total, 0)} hint={`${monto.presupuestado.total > 0 ? pct(monto.real.total / monto.presupuestado.total) : '—'} de ${pesos(monto.presupuestado.total, 0)}, mano de obra y materiales`} /><Barra valor={monto.presupuestado.total > 0 ? monto.real.total / monto.presupuestado.total : 0} /></div>
             </div>
 
             {alertaHoras && (
@@ -107,18 +110,18 @@ export default function PresupuestoVsReal({ data, costos = null }: {
             <Panel title="Monto (neto, sin IVA)" bodyClassName="p-0">
                 <div className="overflow-x-auto">
                 <table className="w-full">
-                    <thead><tr><th className="text-left !pl-4">Concepto</th><th className="text-right">Presupuestado</th><th className="text-right">Real valorizado</th>{veCosto && <th className="text-right">Costo real</th>}{veCosto && <th className="text-right">Margen</th>}</tr></thead>
+                    <thead><tr><th className="text-left !pl-4">Concepto</th><th className="text-right">Presupuestado</th><th className="text-right">Real valorizado</th>{veCosto && <th className="text-right">Costo previsto</th>}{veCosto && <th className="text-right">Costo real</th>}{veCosto && <th className="text-right">Margen</th>}</tr></thead>
                     <tbody>
-                        <tr><td className="!pl-4">Mano de obra <span className="text-xs text-slate-500">· {horas.presupuestadas} h → {horas.consumidas} h</span></td><td className="text-right tabular-nums">{pesos(monto.presupuestado.manoObra, 0)}</td><td className="text-right tabular-nums">{pesos(monto.real.manoObra, 0)}</td>{veCosto && <td className="text-right tabular-nums">{costoDe('mano_obra')}</td>}{veCosto && <td className="text-right tabular-nums">{margenDe('mano_obra')}</td>}</tr>
-                        <tr><td className="!pl-4">Materiales</td><td className="text-right tabular-nums">{pesos(monto.presupuestado.materiales, 0)}</td><td className="text-right tabular-nums">{pesos(monto.real.materiales, 0)}</td>{veCosto && <td className="text-right tabular-nums">{costoDe('materiales')}</td>}{veCosto && <td className="text-right tabular-nums">{margenDe('materiales')}</td>}</tr>
-                        {veCosto && <tr><td className="!pl-4">Vehículos, equipos, viajes y otros</td><td className="text-right">—</td><td className="text-right">—</td><td className="text-right tabular-nums">{pesos(otros, 0)}</td><td className="text-right tabular-nums">{pesos(-otros, 0)}</td></tr>}
-                        <tr className="font-semibold"><td className="!pl-4">Total</td><td className="text-right tabular-nums">{pesos(monto.presupuestado.total, 0)}</td><td className="text-right tabular-nums">{pesos(monto.real.total, 0)}</td>{veCosto && <td className="text-right tabular-nums">{cuenta!.costo === null ? '—' : pesos(cuenta!.costo, 0)}</td>}{veCosto && <td className="text-right tabular-nums">{cuenta!.margen ? pesos(cuenta!.margen.importe, 0) : '—'}</td>}</tr>
+                        <tr><td className="!pl-4">Mano de obra <span className="text-xs text-slate-500">· {horas.presupuestadas} h → {horas.consumidas} h</span></td><td className="whitespace-nowrap text-right tabular-nums">{pesos(monto.presupuestado.manoObra, 0)}</td><td className="whitespace-nowrap text-right tabular-nums">{pesos(monto.real.manoObra, 0)}</td>{veCosto && <td className="whitespace-nowrap text-right tabular-nums">{previstoDe('mano_obra')}</td>}{veCosto && <td className="whitespace-nowrap text-right tabular-nums">{costoDe('mano_obra')}</td>}{veCosto && <td className="whitespace-nowrap text-right tabular-nums">{margenDe('mano_obra')}</td>}</tr>
+                        <tr><td className="!pl-4">Materiales</td><td className="whitespace-nowrap text-right tabular-nums">{pesos(monto.presupuestado.materiales, 0)}</td><td className="whitespace-nowrap text-right tabular-nums">{pesos(monto.real.materiales, 0)}</td>{veCosto && <td className="whitespace-nowrap text-right tabular-nums">{previstoDe('materiales')}</td>}{veCosto && <td className="whitespace-nowrap text-right tabular-nums">{costoDe('materiales')}</td>}{veCosto && <td className="whitespace-nowrap text-right tabular-nums">{margenDe('materiales')}</td>}</tr>
+                        {(veCosto || monto.presupuestado.adicionales > 0) && <tr><td className="!pl-4">Vehículos, equipos, viajes y otros</td><td className="whitespace-nowrap text-right tabular-nums">{monto.presupuestado.adicionales > 0 ? pesos(monto.presupuestado.adicionales, 0) : '—'}</td><td className="text-right">—</td>{veCosto && <td className="whitespace-nowrap text-right tabular-nums">{pesos(otrosPrevisto, 0)}</td>}{veCosto && <td className="whitespace-nowrap text-right tabular-nums">{pesos(otros, 0)}</td>}{veCosto && <td className="whitespace-nowrap text-right tabular-nums">{pesos(monto.presupuestado.adicionales - otros, 0)}</td>}</tr>}
+                        <tr className="font-semibold"><td className="!pl-4">Total</td><td className="whitespace-nowrap text-right tabular-nums">{pesos(monto.presupuestado.cotizado, 0)}</td><td className="whitespace-nowrap text-right tabular-nums">{monto.presupuestado.adicionales > 0 ? '—' : pesos(monto.real.total, 0)}</td>{veCosto && <td className="whitespace-nowrap text-right tabular-nums">{cuenta!.previsto ? pesos(cuenta!.previsto.costo, 0) : '—'}</td>}{veCosto && <td className="whitespace-nowrap text-right tabular-nums">{cuenta!.costo === null ? '—' : pesos(cuenta!.costo, 0)}</td>}{veCosto && <td className="whitespace-nowrap text-right tabular-nums">{cuenta!.margen ? pesos(cuenta!.margen.importe, 0) : '—'}</td>}</tr>
                     </tbody>
                 </table>
                 </div>
                 <p className="px-4 py-3 text-xs text-slate-500 dark:text-slate-400">
                     Real valorizado: las horas consumidas al valor hora promedio del presupuesto ({pesos(monto.valorHoraPromedio, 0)}/h, extras ×2).
-                    {veCosto && ' Costo real: lo que le costó a la empresa. El margen es lo cotizado menos ese costo.'}
+                    {veCosto && ' Costo previsto: con los costos del día del envío. Costo real: lo que le costó a la empresa. El margen es lo cotizado menos ese costo.'}
                     {costos && costos.faltantes.horasSinCosto + costos.faltantes.materialesSinCosto > 0 && ' Faltan costos: mirá los avisos en Costo real.'}
                 </p>
             </Panel>

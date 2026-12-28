@@ -4,6 +4,8 @@
  */
 import { z } from 'zod';
 import { esFecha } from './calculos';
+import { UNIDADES_ADICIONAL } from './adicionales';
+import { RUBROS_COSTO } from '@/lib/costos/calculo';
 
 const textoOpcional = (max: number) =>
     z.string().trim().max(max, `Máximo ${max} caracteres`).optional().nullable().transform((v) => (v ? v : null));
@@ -45,6 +47,20 @@ export const materialSchema = z.object({
     ivaPorcentaje: numero(0, 100, 'IVA inválido').default(21),
 });
 
+export const adicionalSchema = z.object({
+    /** Línea ya guardada: sirve para conservar su costo cuando quien edita no lo puede ver. */
+    id: z.string().trim().max(64).optional().nullable().transform((v) => v || null),
+    rubro: z.enum(RUBROS_COSTO),
+    recursoId: z.string().trim().max(64).optional().nullable().transform((v) => v || null),
+    descripcion: z.string().trim().min(2, 'Cada vehículo, alquiler o viático necesita una descripción').max(300),
+    unidad: z.enum(UNIDADES_ADICIONAL),
+    cantidad: numero(0.0001, 1e9, 'La cantidad de cada vehículo, alquiler o viático tiene que ser mayor a 0'),
+    /** Previsto, sin IVA. null: sin cargar. */
+    costoUnitario: numero(0, 1e12, 'El costo no puede ser negativo').optional().nullable().transform((v) => v ?? null),
+    precioUnitario: numero(0, 1e12, 'El precio no puede ser negativo').default(0),
+    ivaPorcentaje: numero(0, 100, 'IVA inválido').default(21),
+});
+
 export const contenidoPresupuestoSchema = z
     .object({
         clienteId: z.string().trim().max(64).optional().nullable().transform((v) => v || null),
@@ -62,6 +78,8 @@ export const contenidoPresupuestoSchema = z
         notaRevision: textoOpcional(500),
         tareas: z.array(tareaSchema).max(200).default([]),
         materiales: z.array(materialSchema).max(500).default([]),
+        /** Ausente al editar: se conservan los que ya estaban. */
+        adicionales: z.array(adicionalSchema).max(100).optional(),
     })
     .refine((d) => Boolean(d.clienteId || d.clienteNombre), { message: 'Elegí el cliente', path: ['clienteId'] })
     .refine((d) => !(d.fechaInicioTentativa && d.fechaFinTentativa) || d.fechaFinTentativa >= d.fechaInicioTentativa, {
@@ -97,4 +115,12 @@ export const manoObraCategoriaSchema = z.object({
     ivaPorcentaje: numero(0, 100, 'IVA inválido').default(21),
     orden: z.coerce.number().int().min(0).max(1000).default(0),
     activo: z.boolean().default(true),
+});
+
+/** Datos para calcular el costo previsto de un borrador, sin guardar. */
+export const costoPrevistoSchema = z.object({
+    presupuestoId: z.string().trim().max(64).optional().nullable().transform((v) => v || null),
+    clienteId: z.string().trim().max(64).optional().nullable().transform((v) => v || null),
+    manoObra: z.array(z.object({ categoriaId: z.string().trim().max(64).nullable(), horas: numero(0, 1e6, 'Horas inválidas') })).max(6000),
+    materiales: z.array(z.object({ productoId: z.string().trim().max(64).nullable(), cantidad: numero(0, 1e9, 'Cantidad inválida') })).max(500),
 });

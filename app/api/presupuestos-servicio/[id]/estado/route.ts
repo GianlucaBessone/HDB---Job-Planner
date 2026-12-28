@@ -3,6 +3,7 @@ import { sesion, leerBody, responderError, errorJson } from '@/lib/presupuestosS
 import { accionEstadoSchema } from '@/lib/presupuestosServicio/schemas';
 import { enviarPresupuesto, aceptarPresupuesto, rechazarPresupuesto } from '@/lib/presupuestosServicio/servicio';
 import type { OpcionesDocumento } from '@/lib/presupuestosServicio/calculos';
+import { presentarPresupuesto } from '@/lib/presupuestosServicio/costosPermiso';
 
 export const dynamic = 'force-dynamic';
 
@@ -23,15 +24,15 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         if (d.accion === 'enviar') {
             if (!s.acceso.puede('presupuestos.gestionar')) return errorJson(403, 'No tenés permiso para enviar presupuestos');
             const p = await enviarPresupuesto(id, d.opcionesDocumento as OpcionesDocumento | undefined, s.usuario);
-            return NextResponse.json({ presupuesto: p, message: `Presupuesto ${p.numero} enviado` });
+            return NextResponse.json({ presupuesto: presentarPresupuesto(p, s.acceso), message: `Presupuesto ${p.numero} enviado` });
         }
         if (!s.acceso.puede('presupuestos.aprobar')) return errorJson(403, 'No tenés permiso para registrar la respuesta del cliente');
         if (d.accion === 'aceptar') {
             const p = await aceptarPresupuesto(id, { fechaAceptacion: d.fechaAceptacion, referenciaCliente: d.referenciaCliente, comentario: d.comentario }, s.usuario);
-            return NextResponse.json({ presupuesto: p, message: `Aceptación de ${p.numero} registrada` });
+            return NextResponse.json({ presupuesto: presentarPresupuesto(p, s.acceso), message: `Aceptación de ${p.numero} registrada` });
         }
         const p = await rechazarPresupuesto(id, d.motivo, s.usuario);
-        return NextResponse.json({ presupuesto: p, message: `Rechazo de ${p.numero} registrado` });
+        return NextResponse.json({ presupuesto: presentarPresupuesto(p, s.acceso), message: `Rechazo de ${p.numero} registrado` });
     } catch (e) {
         return responderError(e, 'presupuestos-servicio/[id]/estado');
     }

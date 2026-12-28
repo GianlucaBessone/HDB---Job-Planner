@@ -22,10 +22,12 @@ import {
     type ResultadoCalculo,
 } from './calculos';
 import type { ContenidoPresupuestoInput } from './schemas';
-import { ErrorNegocio, type UsuarioSesion } from './sesion';
+import { ErrorNegocio, esTablaFaltante, type UsuarioSesion } from './sesion';
+import { vigenteEn } from '@/lib/manoObra/costo';
 
 const ENTIDAD = 'PRESUPUESTO_SERVICIO';
-export const ESQUEMA_SNAPSHOT = '1.0';
+/** 1.1: suma los adicionales (vehículos, equipos, viáticos…). Las copias 1.0 no los tienen y siguen siendo válidas. */
+export const ESQUEMA_SNAPSHOT = '1.1';
 
 type Tx = Prisma.TransactionClient;
 
@@ -33,6 +35,62 @@ export const includeVersion = {
     tareas: { orderBy: { orden: 'asc' as const }, include: { manoObra: { orderBy: { orden: 'asc' as const } } } },
     materiales: { orderBy: { orden: 'asc' as const } },
 } satisfies Prisma.PresupuestoServicioVersionInclude;
+
+// ── Adicionales (vehículos, equipos, viáticos y otros rubros) ──────
+
+export type AdicionalGuardado = Prisma.PresupuestoServicioAdicionalGetPayload<object>;
+
+/**
+ * Agrega a cada versión sus adicionales. Van en una consulta aparte (y no en includeVersion) para que los presupuestos
+ * sigan funcionando si el código llega antes que la migración: en ese caso no hay ninguno.
+ */
+export async function conAdicionales<V extends { id: string }>(versiones: V[]): Promise<(V & { adicionales: AdicionalGuardado[] })[]> {
+    let filas: AdicionalGuardado[] = [];
+    try {
+        filas = await prisma.presupuestoServicioAdicional.findMany({ where: { versionId: { in: versiones.map((v) => v.id) } }, orderBy: { orden: 'asc' } });
+    } catch (e) {
+        if (!esTablaFaltante(e)) throw e;
+    }
+    return versiones.map((v) => ({ ...v, adicionales: filas.filter((f) => f.versionId === v.id) }));
+}
+
+async function hayTablaAdicionales(): Promise<boolean> {
+    try {
+        await prisma.presupuestoServicioAdicional.findFirst({ select: { id: true } });
+        return true;
+    } catch (e) {
+        if (esTablaFaltante(e)) return false;
+        throw e;
+    }
+}
+
+/** Quita los costos previstos de un presupuesto para quien no los puede ver. Toda ruta que devuelve uno pasa por acá. */
+export function sinCostosPrevistos<P extends { versiones: { adicionales: AdicionalGuardado[] }[] }>(p: P): P {
+    return { ...p, versiones: p.versiones.map((v) => ({ ...v, adicionales: v.adicionales.map(({ costoUnitario: _c, ...a }) => a as AdicionalGuardado) })) };
+}
+
+type AdicionalPreparado = NonNullable<ContenidoPresupuestoInput['adicionales']>[number];
+
+/**
+ * Valida los vínculos y completa los costos. Sin permiso para verlos, lo que mande el navegador no cuenta: se conserva
+ * el costo que ya tenía la línea o se toma el vigente del vehículo o equipo.
+ */
+async function prepararAdicionales(lineas: AdicionalPreparado[], opciones: { veCostos: boolean; anteriores?: AdicionalGuardado[] }): Promise<AdicionalPreparado[]> {
+    if (!lineas.length) return [];
+    if (!(await hayTablaAdicionales())) throw new ErrorNegocio('Los vehículos, alquileres y viáticos todavía no están instalados en la base de datos.', 503);
+    const ids = lineas.flatMap((l) => l.recursoId ?? []);
+    const recursos = new Map((ids.length ? await prisma.recursoCosto.findMany({ where: { id: { in: ids } }, select: { id: true, unidad: true, costos: { select: { vigenteDesde: true, costo: true } } } }) : []).map((r) => [r.id, r]));
+    const hoy = hoyArgentina();
+    return lineas.map((l) => {
+        const recurso = l.recursoId ? recursos.get(l.recursoId) : undefined;
+        let costoUnitario = l.costoUnitario ?? null;
+        if (!opciones.veCostos) {
+            const previa = l.id ? opciones.anteriores?.find((a) => a.id === l.id && a.recursoId === (l.recursoId ?? null) && a.unidad === l.unidad) : undefined;
+            costoUnitario = previa ? previa.costoUnitario : recurso && recurso.unidad === l.unidad ? vigenteEn(recurso.costos, hoy)?.costo ?? null : null;
+        }
+        return { ...l, recursoId: recurso ? l.recursoId : null, cantidad: l.unidad === 'total' ? 1 : l.cantidad, costoUnitario };
+    });
+}
 
 // ── Lista de precios e IVA ─────────────────────────────────────────
 
@@ -63,11 +121,12 @@ interface ContenidoPreparado {
     titulo: string;
     version: Omit<Prisma.PresupuestoServicioVersionUncheckedCreateInput, 'presupuestoId' | 'version' | 'estado' | 'tareas' | 'materiales'>;
     calculo: ResultadoCalculo;
+    adicionales: AdicionalPreparado[];
 }
 
-async function prepararContenido(input: ContenidoPresupuestoInput, usuario: UsuarioSesion): Promise<ContenidoPreparado> {
-    if (input.tareas.length === 0 && input.materiales.length === 0) {
-        throw new ErrorNegocio('Cargá al menos una tarea o un material');
+async function prepararContenido(input: ContenidoPresupuestoInput, usuario: UsuarioSesion, opciones: { veCostos: boolean; anteriores?: AdicionalGuardado[] }): Promise<ContenidoPreparado> {
+    if (input.tareas.length === 0 && input.materiales.length === 0 && !input.adicionales?.length) {
+        throw new ErrorNegocio('Cargá al menos una tarea, un material o un vehículo, alquiler o viático');
     }
     for (const t of input.tareas) {
         if (t.manoObra.length === 0) throw new ErrorNegocio(`La tarea "${t.descripcion}" no tiene mano de obra`);
@@ -96,8 +155,11 @@ async function prepararContenido(input: ContenidoPresupuestoInput, usuario: Usua
         categoriaIds.length ? (await prisma.manoObraCategoria.findMany({ where: { id: { in: categoriaIds } }, select: { id: true } })).map((c) => c.id) : []
     );
 
+    const adicionales = await prepararAdicionales(input.adicionales || [], opciones);
+
     const calculo = calcularPresupuesto({
         ivaDiscriminado,
+        adicionales,
         descuentoPorcentaje: input.descuentoPorcentaje,
         tareas: input.tareas.map((t) => ({
             descripcion: t.descripcion,
@@ -112,6 +174,7 @@ async function prepararContenido(input: ContenidoPresupuestoInput, usuario: Usua
         clienteNombre,
         titulo: input.titulo,
         calculo,
+        adicionales,
         version: {
             alcance: input.alcance,
             condiciones: input.condiciones,
@@ -139,7 +202,16 @@ async function prepararContenido(input: ContenidoPresupuestoInput, usuario: Usua
 }
 
 /** Crea tareas, líneas de mano de obra y materiales de una versión. */
-async function crearDetalle(tx: Tx, versionId: string, calculo: ResultadoCalculo) {
+async function crearDetalle(tx: Tx, versionId: string, calculo: ResultadoCalculo, adicionales: AdicionalPreparado[]) {
+    if (adicionales.length) {
+        await tx.presupuestoServicioAdicional.createMany({
+            data: adicionales.map((a, i) => ({
+                versionId, orden: i + 1, rubro: a.rubro, recursoId: a.recursoId || null, descripcion: a.descripcion, unidad: a.unidad,
+                cantidad: a.cantidad, costoUnitario: a.costoUnitario ?? null, precioUnitario: a.precioUnitario, ivaPorcentaje: a.ivaPorcentaje,
+                subtotal: calculo.adicionales[i].subtotal,
+            })),
+        });
+    }
     for (let i = 0; i < calculo.tareas.length; i++) {
         const t = calculo.tareas[i];
         await tx.presupuestoServicioTarea.create({
@@ -283,15 +355,19 @@ export async function obtenerPresupuesto(id: string) {
     if (!p) throw new ErrorNegocio('Presupuesto no encontrado', 404);
     return {
         ...p,
+        versiones: await conAdicionales(p.versiones),
         snapshot: p.snapshot ? { ...p.snapshot, integra: verificarSnapshot(p.snapshot) } : null,
     };
 }
 
 // ── Escritura ──────────────────────────────────────────────────────
 
-/** `origen.pliegoId`: el presupuesto se armó desde el análisis de ese pliego (P36). */
-export async function crearPresupuesto(input: ContenidoPresupuestoInput, usuario: UsuarioSesion, origen?: { pliegoId?: string | null }) {
-    const prep = await prepararContenido(input, usuario);
+/**
+ * `origen.pliegoId`: el presupuesto se armó desde el análisis de ese pliego (P36).
+ * `origen.veCostos`: quien crea puede cargar costos previstos; si no, salen del listado de vehículos y equipos.
+ */
+export async function crearPresupuesto(input: ContenidoPresupuestoInput, usuario: UsuarioSesion, origen?: { pliegoId?: string | null; veCostos?: boolean }) {
+    const prep = await prepararContenido(input, usuario, { veCostos: Boolean(origen?.veCostos) });
     const creado = await prisma.$transaction(
         async (tx) => {
             const numero = await generarNumero(tx);
@@ -311,7 +387,7 @@ export async function crearPresupuesto(input: ContenidoPresupuestoInput, usuario
             const v = await tx.presupuestoServicioVersion.create({
                 data: { ...prep.version, presupuestoId: p.id, version: 1, estado: 'borrador', opcionesDocumento: OPCIONES_DOCUMENTO_DEFECTO as any },
             });
-            await crearDetalle(tx, v.id, prep.calculo);
+            await crearDetalle(tx, v.id, prep.calculo, prep.adicionales);
             return p;
         },
         { maxWait: 15000, timeout: 30000 }
@@ -328,7 +404,7 @@ export async function crearPresupuesto(input: ContenidoPresupuestoInput, usuario
 }
 
 /** Edita la revisión vigente. Solo mientras el presupuesto está en borrador. */
-export async function actualizarPresupuesto(id: string, input: ContenidoPresupuestoInput, usuario: UsuarioSesion) {
+export async function actualizarPresupuesto(id: string, input: ContenidoPresupuestoInput, usuario: UsuarioSesion, opciones: { veCostos?: boolean } = {}) {
     const actual = await prisma.presupuestoServicio.findUnique({
         where: { id },
         include: { versiones: { orderBy: { version: 'desc' }, take: 1 } },
@@ -338,14 +414,20 @@ export async function actualizarPresupuesto(id: string, input: ContenidoPresupue
     if (actual.estado !== 'borrador' || !vigente || vigente.estado !== 'borrador') {
         throw new ErrorNegocio('Solo se puede editar un presupuesto en borrador. Para cambiar uno enviado, abrí una nueva revisión.', 409);
     }
-    const prep = await prepararContenido(input, usuario);
+    const [{ adicionales: anteriores }] = await conAdicionales([vigente]);
+    const prep = await prepararContenido(
+        input.adicionales ? input : { ...input, adicionales: anteriores as unknown as AdicionalPreparado[] },
+        usuario,
+        { veCostos: Boolean(opciones.veCostos) || !input.adicionales, anteriores }
+    );
     await prisma.$transaction(
         async (tx) => {
             await tx.presupuestoServicioTarea.deleteMany({ where: { versionId: vigente.id } });
             await tx.presupuestoServicioMaterial.deleteMany({ where: { versionId: vigente.id } });
+            if (anteriores.length) await tx.presupuestoServicioAdicional.deleteMany({ where: { versionId: vigente.id } });
             const { creadoPorId: _c, creadoPorNombre: _n, ...datosVersion } = prep.version;
             await tx.presupuestoServicioVersion.update({ where: { id: vigente.id }, data: datosVersion });
-            await crearDetalle(tx, vigente.id, prep.calculo);
+            await crearDetalle(tx, vigente.id, prep.calculo, prep.adicionales);
             await tx.presupuestoServicio.update({
                 where: { id },
                 data: { clienteId: prep.clienteId, clienteNombre: prep.clienteNombre, titulo: prep.titulo },
@@ -381,7 +463,7 @@ export async function crearRevision(id: string, nota: string | null, usuario: Us
             409
         );
     }
-    const v = actual.versiones[0];
+    const [v] = await conAdicionales(actual.versiones);
     const nueva = v.version + 1;
 
     await prisma.$transaction(
@@ -450,6 +532,9 @@ export async function crearRevision(id: string, nota: string | null, usuario: Us
                     })),
                 });
             }
+            if (v.adicionales.length) {
+                await tx.presupuestoServicioAdicional.createMany({ data: v.adicionales.map(({ id: _id, versionId: _v, ...a }) => ({ ...a, versionId: copia.id })) });
+            }
         },
         { maxWait: 15000, timeout: 30000 }
     );
@@ -513,7 +598,7 @@ export async function guardarOpcionesDocumento(id: string, opciones: OpcionesDoc
 
 // ── Aceptación y copia congelada ───────────────────────────────────
 
-type VersionCompleta = Prisma.PresupuestoServicioVersionGetPayload<{ include: typeof includeVersion }>;
+type VersionCompleta = Prisma.PresupuestoServicioVersionGetPayload<{ include: typeof includeVersion }> & { adicionales: AdicionalGuardado[] };
 
 /** Contenido canónico de la copia congelada. Lo que entra acá no se puede modificar después. */
 export function construirDatosSnapshot(
@@ -536,6 +621,7 @@ export function construirDatosSnapshot(
             productoId: m.productoId, sku: m.sku, descripcion: m.descripcion, unidad: m.unidad,
             cantidad: m.cantidad, precioUnitario: m.precioUnitario, ivaPorcentaje: m.ivaPorcentaje,
         })),
+        adicionales: v.adicionales,
     });
     return {
         esquemaVersion: ESQUEMA_SNAPSHOT,
@@ -569,6 +655,11 @@ export function construirDatosSnapshot(
             orden: m.orden, productoId: m.productoId, sku: m.sku, descripcion: m.descripcion, unidad: m.unidad,
             cantidad: r2(m.cantidad), precioUnitario: r2(m.precioUnitario), ivaPorcentaje: r2(m.ivaPorcentaje), subtotal: r2(m.subtotal),
         })),
+        // Solo lo que aceptó el cliente: el costo previsto y lo que no se cobra aparte son internos y no van en la copia
+        adicionales: calculo.adicionales.filter((a) => a.subtotal > 0).map((a, i) => ({
+            orden: i + 1, rubro: a.rubro, descripcion: a.descripcion, unidad: a.unidad,
+            cantidad: r2(a.cantidad), precioUnitario: r2(a.precioUnitario), ivaPorcentaje: r2(a.ivaPorcentaje), subtotal: r2(a.subtotal),
+        })),
         totales: {
             horasTotales: calculo.horasTotales,
             subtotalManoObra: calculo.subtotalManoObra,
@@ -578,6 +669,8 @@ export function construirDatosSnapshot(
             neto: calculo.neto,
             netoManoObra: calculo.netoManoObra,
             netoMateriales: calculo.netoMateriales,
+            netoAdicionales: calculo.netoAdicionales,
+            netoRubros: calculo.netoRubros,
             impuestos: calculo.impuestos,
             total: calculo.total,
         },
@@ -614,7 +707,7 @@ export async function aceptarPresupuesto(
     if (!['enviado', 'vencido'].includes(actual.estado)) {
         throw new ErrorNegocio(actual.estado === 'aceptado' ? 'El presupuesto ya fue aceptado' : 'Solo se registra la aceptación de un presupuesto enviado', 409);
     }
-    const v = actual.versiones[0];
+    const [v] = await conAdicionales(actual.versiones);
     if (datos.fechaAceptacion > hoyArgentina()) throw new ErrorNegocio('La fecha de aceptación no puede ser futura');
 
     const snapshotDatos = construirDatosSnapshot(actual, v, {
@@ -693,7 +786,7 @@ export async function duplicarPresupuesto(id: string, usuario: UsuarioSesion) {
         include: { versiones: { orderBy: { version: 'desc' }, take: 1, include: includeVersion } },
     });
     if (!origen) throw new ErrorNegocio('Presupuesto no encontrado', 404);
-    const v = origen.versiones[0];
+    const [v] = await conAdicionales(origen.versiones);
     const creado = await crearPresupuesto(
         {
             clienteId: origen.clienteId,
@@ -721,8 +814,10 @@ export async function duplicarPresupuesto(id: string, usuario: UsuarioSesion) {
                 productoId: m.productoId, sku: m.sku, descripcion: m.descripcion, unidad: m.unidad, cantidad: m.cantidad,
                 precioUnitario: m.precioUnitario, precioModificado: m.precioModificado, ivaPorcentaje: m.ivaPorcentaje,
             })),
+            adicionales: v.adicionales as unknown as AdicionalPreparado[],
         },
-        usuario
+        usuario,
+        { veCostos: true }
     );
     return creado;
 }

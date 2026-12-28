@@ -160,7 +160,8 @@ export async function presupuestadoVsReal(projectId: string) {
         },
         monto: {
             valorHoraPromedio: r2(valorHoraPromedio),
-            presupuestado: { manoObra: d.totales.netoManoObra, materiales: d.totales.netoMateriales, total: d.totales.neto },
+            // `total` es mano de obra + materiales, lo comparable con lo real valorizado; `cotizado` suma los adicionales
+            presupuestado: { manoObra: d.totales.netoManoObra, materiales: d.totales.netoMateriales, total: r2(d.totales.neto - (d.totales.netoAdicionales || 0)), adicionales: d.totales.netoAdicionales || 0, cotizado: d.totales.neto },
             real: { manoObra: manoObraReal, materiales: matRealNeto, total: r2(manoObraReal + matRealNeto) },
         },
     };

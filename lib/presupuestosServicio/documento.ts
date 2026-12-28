@@ -4,10 +4,12 @@
  *
  *   1 Detallado: materiales con cantidad, precio unitario y subtotal; mano de obra por tarea y categoría.
  *   2 Por tarea: una línea por tarea; materiales con cantidad e importe.
+ *   (en 1 y 2, los vehículos, equipos y demás rubros que se cobran van en su propia sección)
  *   3 Subtotales: subtotal de materiales y de mano de obra (+ listados sin precios opcionales).
  *   4 Total: alcance y total.
  */
 import { calcularPresupuesto, contarDiasHabiles, diasHabilesEstimados, r2, type OpcionesDocumento } from './calculos';
+import { unidadDocumento } from './adicionales';
 
 export interface VersionDocumento {
     version: number;
@@ -28,7 +30,12 @@ export interface VersionDocumento {
         manoObra: { categoriaNombre: string; modo: string; horas: number; valorHora: number; importe: number; ivaPorcentaje: number }[];
     }[];
     materiales: { sku: string | null; descripcion: string; unidad: string | null; cantidad: number; precioUnitario: number; ivaPorcentaje: number }[];
+    /** Vehículos, equipos, viáticos y otros rubros. Ausente en lo anterior a ese campo. */
+    adicionales?: { rubro: string; descripcion: string; unidad: string; cantidad: number; precioUnitario: number; ivaPorcentaje: number }[];
 }
+
+/** Título de la sección de adicionales en el documento que ve el cliente. */
+export const TITULO_ADICIONALES = 'Equipos, traslados y servicios';
 
 export interface FilaDoc {
     descripcion: string;
@@ -68,7 +75,21 @@ export function armarDocumento(v: VersionDocumento, o: OpcionesDocumento): Docum
             manoObra: t.manoObra.map((l) => ({ ...l, modo: (['manual', 'costo', 'tiempo'].includes(l.modo) ? l.modo : 'manual') as any })),
         })),
         materiales: v.materiales,
+        adicionales: v.adicionales,
     });
+    // Lo que no se cobra aparte es un dato interno: el cliente no lo ve
+    const adicionales = calc.adicionales.filter((a) => a.subtotal > 0);
+    const seccionAdicionales = (unitario: boolean) => {
+        if (!adicionales.length) return;
+        secciones.push({
+            titulo: TITULO_ADICIONALES,
+            columnas: { horas: false, cantidad: true, unitario, importe: true, codigo: false },
+            filas: adicionales.map((a) => ({
+                descripcion: a.descripcion, cantidad: a.unidad === 'total' ? null : a.cantidad, unidad: unidadDocumento(a.unidad, a.cantidad),
+                unitario: unitario ? a.precioUnitario : null, importe: a.subtotal,
+            })),
+        });
+    };
 
     const secciones: SeccionDoc[] = [];
     const resumen: { descripcion: string; importe: number }[] = [];
@@ -92,6 +113,7 @@ export function armarDocumento(v: VersionDocumento, o: OpcionesDocumento): Docum
                 filas: calc.materiales.map((m) => ({ descripcion: m.descripcion, codigo: m.sku, cantidad: m.cantidad, unidad: m.unidad, unitario: m.precioUnitario, importe: m.subtotal })),
             });
         }
+        seccionAdicionales(true);
     } else if (o.nivel === 2) {
         if (calc.tareas.length) {
             secciones.push({
@@ -107,6 +129,7 @@ export function armarDocumento(v: VersionDocumento, o: OpcionesDocumento): Docum
                 filas: calc.materiales.map((m) => ({ descripcion: m.descripcion, cantidad: m.cantidad, unidad: m.unidad, importe: m.subtotal })),
             });
         }
+        seccionAdicionales(false);
     } else {
         if (o.cantidades && calc.materiales.length) {
             secciones.push({
@@ -120,12 +143,13 @@ export function armarDocumento(v: VersionDocumento, o: OpcionesDocumento): Docum
             if (calc.tareas.length) {
                 resumen.push({ descripcion: horas ? `Mano de obra · ${fmtNum(calc.horasTotales)} h` : 'Mano de obra', importe: calc.subtotalManoObra });
             }
+            if (adicionales.length) resumen.push({ descripcion: TITULO_ADICIONALES, importe: calc.subtotalAdicionales });
         }
     }
 
     const totales: { etiqueta: string; importe: number; destacado?: boolean }[] = [];
     if (calc.descuentoMonto > 0) {
-        totales.push({ etiqueta: 'Subtotal', importe: r2(calc.subtotalManoObra + calc.subtotalMateriales) });
+        totales.push({ etiqueta: 'Subtotal', importe: r2(calc.subtotalManoObra + calc.subtotalMateriales + calc.subtotalAdicionales) });
         totales.push({ etiqueta: `Descuento ${fmtNum(calc.descuentoPorcentaje)} %`, importe: -calc.descuentoMonto });
     }
     if (v.ivaDiscriminado) {

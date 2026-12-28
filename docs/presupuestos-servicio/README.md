@@ -29,6 +29,11 @@ borrador ──enviar──▶ enviado ──aceptar──▶ aceptado ──con
 - **Mano de obra**: categorías (oficial, medio oficial, ayudante…) con valor hora en
   *Presupuestos de servicios › Mano de obra* (admin y supervisor). Cada línea tiene tres modos,
   siempre editables: manual, costo según tiempo, tiempo según costo.
+- **Vehículos, alquileres y viáticos**: se eligen del listado de *Proyectos › Ajustes › Vehículos y equipos*, se
+  calculan con los valores de referencia de Viajes o se escriben a mano. Cada línea tiene costo (interno, sin IVA)
+  y precio. Con precio 0 no aparece en el documento, pero su costo cuenta en el margen esperado.
+- **Costo previsto**: panel interno con el costo por rubro y el margen esperado. Nunca sale en el documento, el PDF
+  ni la copia congelada. Detalle en `docs/costos/FASE-3-PRESUPUESTOS-COMPLETOS.md`.
 - **IVA**: discriminado o incluido según la configuración de la lista de precios de Ventas y
   Comercial. Los totales usan el mismo cálculo que las ventas (hay un test de paridad).
 - **Documento**: vista en vivo con un deslizador de agrupamiento (Detallado → Por tarea →
@@ -63,7 +68,8 @@ Pestaña en *Costo del proyecto* para proyectos con presupuesto. Compara contra 
   tiempos (por registro `ceil(horas)`, extras ×2, sin devoluciones); generar una OS no lo cambia y
   no se edita a mano. Para alinear datos viejos: `scripts/recalcular-horas-consumidas.ts`.
 - **Materiales**: lo usado, o lo entregado si no hay usos (igual que *Costo real*).
-- **Monto neto**: valorizado con los precios del presupuesto.
+- **Monto neto**: valorizado con los precios del presupuesto. Vehículos, alquileres y viáticos van en una fila aparte.
+- **Costo previsto y real** por rubro, para quien puede ver costos.
 
 **Horas reales por tarea** (fase 2): el registro de horas puede indicar la tarea del proyecto (`TimeEntry.proyectoTareaId`); la tabla suma la columna "Reales" y una fila "Sin tarea indicada".
 Los proyectos sin presupuesto no muestran nada nuevo y sus KPI no cambian.
@@ -110,5 +116,9 @@ DATABASE_URL=<base de prueba> npx tsx scripts/test-proyectos-wizard-integracion.
 DATABASE_URL=<base de prueba> npx tsx scripts/test-regresion-proyectos-sin-presupuesto.ts
 ```
 
-La última comprueba que un proyecto sin presupuesto se lista, se edita y se reporta igual (listado,
+```bash
+DATABASE_URL=<base de prueba> npx tsx scripts/test-presupuestos-costos.ts
+```
+
+`test-regresion-proyectos-sin-presupuesto.ts` comprueba que un proyecto sin presupuesto se lista, se edita y se reporta igual (listado,
 detalle, costo, dashboard) antes y después de usar todo el módulo.

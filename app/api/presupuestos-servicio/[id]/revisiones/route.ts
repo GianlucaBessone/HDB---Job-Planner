@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { sesion, leerBody, responderError } from '@/lib/presupuestosServicio/sesion';
 import { crearRevision } from '@/lib/presupuestosServicio/servicio';
+import { presentarPresupuesto } from '@/lib/presupuestosServicio/costosPermiso';
 
 export const dynamic = 'force-dynamic';
 
@@ -16,7 +17,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     try {
         const { id } = await params;
         const p = await crearRevision(id, body.data.nota, s.usuario);
-        return NextResponse.json({ presupuesto: p, message: `Revisión ${p.versionActual} creada` }, { status: 201 });
+        return NextResponse.json({ presupuesto: presentarPresupuesto(p, s.acceso), message: `Revisión ${p.versionActual} creada` }, { status: 201 });
     } catch (e) {
         return responderError(e, 'presupuestos-servicio/[id]/revisiones');
     }

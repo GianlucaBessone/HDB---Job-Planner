@@ -7,8 +7,8 @@ Se centraliza **el cálculo y la vista**, no toda la carga: lo que ya se registr
 | Fase | Contenido | Estado |
 |---|---|---|
 | 1. Mano de obra | Posiciones, costo hora, recargos, valor hora por proyecto y margen | [Hecha y publicada](FASE-1-MANO-DE-OBRA.md) |
-| 2. Costos reales | Vehículos y equipos propios o alquilados, carga por proyecto, viajes automáticos, materiales a costo | [Hecha](FASE-2-COSTOS-REALES.md), base aplicada en producción, falta mergear el PR |
-| 3. Presupuestos completos | Cotizar vehículos, alquileres y viáticos con su costo previsto | Pendiente |
+| 2. Costos reales | Vehículos y equipos propios o alquilados, carga por proyecto, viajes automáticos, materiales a costo | [Hecha y publicada](FASE-2-COSTOS-REALES.md) |
+| 3. Presupuestos completos | Cotizar vehículos, alquileres y viáticos con su costo previsto | [Hecha](FASE-3-PRESUPUESTOS-COMPLETOS.md), base aplicada en producción, falta mergear el PR |
 | 4. Panel gerencial | Comparación de proyectos, desvíos, alertas de margen bajo y Excel | Pendiente |
 | 5. Facturas | Asignarlas a proyectos y contrastarlas con lo cargado, sin sumar dos veces | Pendiente |
 

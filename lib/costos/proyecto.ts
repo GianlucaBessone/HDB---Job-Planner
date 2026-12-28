@@ -12,46 +12,13 @@ import { listaParaContexto } from '@/lib/ventas/precioMaterial';
 import { kmTotales, montoAprobadoGasto, toISODate } from '@/lib/viajes';
 import { r2 } from '@/lib/manoObra/costo';
 import { manoObraDeProyecto } from '@/lib/manoObra/proyecto';
-import { RUBROS_COSTO, RUBRO_LABEL, armarCuenta, costoMaterialEn, valorizarCarga, type CambioCosto, type FilaCuenta } from '@/lib/costos/calculo';
+import { RUBROS_COSTO, RUBRO_LABEL, armarCuenta, costoMaterialEn, valorizarCarga, type FilaCuenta } from '@/lib/costos/calculo';
+import { productosPorCodigo } from '@/lib/costos/materiales';
+import { previstoDeProyecto } from '@/lib/presupuestosServicio/costoPrevisto';
 
 interface ProyectoCuenta { id: string; clientId: string | null; estado: string }
 
 // ── Materiales ─────────────────────────────────────────────────────
-
-/** Formas de escribir un mismo código: exacto, en mayúsculas, sin ceros a la izquierda y con 5 dígitos. */
-function variantes(codigo: string): string[] {
-    const limpio = codigo.trim();
-    const sinCeros = limpio.replace(/^0+/, '') || '0';
-    return Array.from(new Set([limpio, limpio.toUpperCase(), sinCeros, sinCeros.padStart(5, '0')]));
-}
-
-interface ProductoCosto { costo: number; iva: number; cambios: CambioCosto[] }
-
-/** Costo de proveedor y su historial para varios códigos de material. */
-async function productosPorCodigo(codigos: string[]): Promise<Map<string, ProductoCosto>> {
-    const res = new Map<string, ProductoCosto>();
-    if (!codigos.length) return res;
-    const productos = await prisma.producto.findMany({
-        where: { sku: { in: Array.from(new Set(codigos.flatMap(variantes))) } },
-        select: {
-            sku: true,
-            iva: { select: { porcentaje: true } },
-            proveedores: { orderBy: [{ esPrincipal: 'desc' }, { orden: 'asc' }], take: 1, select: { costo: true } },
-            historial: { where: { campo: 'costo' }, select: { createdAt: true, valorAnterior: true } },
-        },
-    });
-    const porSku = new Map(productos.map((p) => [p.sku, p]));
-    for (const c of codigos) {
-        const p = variantes(c).map((v) => porSku.get(v)).find(Boolean);
-        if (!p) continue;
-        res.set(c, {
-            costo: Number(p.proveedores[0]?.costo) || 0,
-            iva: p.iva?.porcentaje ?? 21,
-            cambios: p.historial.map((h) => ({ en: h.createdAt.toISOString(), anterior: Number(h.valorAnterior) || 0 })),
-        });
-    }
-    return res;
-}
 
 export interface MaterialProyectoCuenta {
     id: string;
@@ -183,23 +150,30 @@ async function cargasDeProyecto(projectId: string, hoy: string) {
 
 export async function cuentaDeProyecto(project: ProyectoCuenta) {
     const hoy = hoyArgentina();
-    const [mo, mat, viajes, cargas] = await Promise.all([
-        manoObraDeProyecto(project), materialesDeProyecto(project), viajesDeProyecto(project.id), cargasDeProyecto(project.id, hoy),
+    const [mo, mat, viajes, cargas, previsto] = await Promise.all([
+        manoObraDeProyecto(project), materialesDeProyecto(project), viajesDeProyecto(project.id), cargasDeProyecto(project.id, hoy), previstoDeProyecto(project.id),
     ]);
     const totalViajes = r2(viajes.reduce((a, v) => a + v.total, 0));
     const porRubro = (rubro: string) => (cargas ?? []).filter((c) => c.rubro === rubro).reduce((a, c) => a + c.total, 0);
     const finalizado = project.estado === 'finalizado';
 
+    const rubros = RUBROS_COSTO.map((r) => ({ id: r, costo: r2(porRubro(r) + (r === 'viatico' ? totalViajes : 0)) }));
     const filas = (veManoObra: boolean): FilaCuenta[] => [
-        { id: 'mano_obra', label: 'Mano de obra', venta: mo.venta, costo: veManoObra ? mo.costo.total : null },
+        { id: 'mano_obra', label: 'Mano de obra', venta: mo.venta, costo: veManoObra ? mo.costo.total : null, previsto: previsto && (veManoObra ? previsto.manoObra.costo : null) },
         // Con presupuesto aceptado la venta es la cotizada, no lo que se usó
-        { id: 'materiales', label: 'Materiales', venta: mo.presupuesto ? mo.presupuesto.materiales : mat.venta, costo: mat.costo },
-        ...RUBROS_COSTO.map((r) => ({ id: r, label: RUBRO_LABEL[r], venta: null, costo: r2(porRubro(r) + (r === 'viatico' ? totalViajes : 0)) })),
+        { id: 'materiales', label: 'Materiales', venta: mo.presupuesto ? mo.presupuesto.materiales : mat.venta, costo: mat.costo, previsto: previsto && previsto.materiales.costo },
+        ...rubros.map((r) => ({ ...r, label: RUBRO_LABEL[r.id], venta: mo.presupuesto?.rubros[r.id] || null, previsto: previsto && previsto.adicionales.porRubro[r.id] })),
     ];
 
     return {
         hoy, mo, mat, viajes, cargas, finalizado,
-        cuenta: (veManoObra: boolean) => armarCuenta(filas(veManoObra)),
+        cuenta: (veManoObra: boolean) => armarCuenta(filas(veManoObra), previsto !== null),
+        /** Lo que le falta al costo previsto del presupuesto. null si el proyecto no viene de uno. */
+        faltantesPrevisto: previsto && {
+            horasSinCosto: previsto.manoObra.horasSinCosto,
+            materialesSinCosto: previsto.materiales.sinCosto,
+            adicionalesSinCosto: previsto.adicionales.sinCosto,
+        },
         /** Datos que faltan o conviene revisar para que la cuenta sea confiable. */
         faltantes: {
             horasSinCosto: mo.costo.horasSinCosto,
@@ -207,6 +181,8 @@ export async function cuentaDeProyecto(project: ProyectoCuenta) {
             materialesAproximados: mat.aproximados,
             viajesSinRendir: viajes.filter((v) => v.estado !== 'cerrado' && v.estado !== 'cancelado').length,
             alquileresAbiertos: finalizado ? (cargas ?? []).filter((c) => c.enCurso).length : 0,
+            /** Rubros cotizados o previstos que todavía no tienen ningún costo cargado. */
+            rubrosSinCargar: previsto ? rubros.filter((r) => !r.costo && (previsto.adicionales.porRubro[r.id] > 0 || (mo.presupuesto?.rubros[r.id] ?? 0) > 0)).map((r) => RUBRO_LABEL[r.id]) : [],
             /** Combustible de los viajes, si además hay vehículos cargados: el costo por km puede incluirlo. */
             combustibleRepetido: porRubro('vehiculo') > 0 ? r2(viajes.reduce((a, v) => a + v.combustible, 0)) : 0,
         },

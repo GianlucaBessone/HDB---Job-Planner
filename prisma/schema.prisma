@@ -73,8 +73,8 @@ model Project {
   // Mano de obra (relaciones inversas: no agregan columnas a Project)
   tarifasManoObra   ProyectoTarifa[]
   recargosCostoHora RecargoCostoHora[]
-  costosReales ProyectoCosto[]
-  materialesCosto ProyectoMaterialCosto[]
+  costosReales      ProyectoCosto[]
+  materialesCosto   ProyectoMaterialCosto[]
 
   @@index([qrToken])
 }
@@ -2017,52 +2017,52 @@ model AreaOrganizacional {
 }
 
 model Kpi {
-  id                   String    @id @default(uuid())
-  codigoKpi            String    @unique // KPI-001
+  id                   String              @id @default(uuid())
+  codigoKpi            String              @unique // KPI-001
   // Objetivo al que aporta. Opcional desde la fase 6: un indicador operativo de un área no necesita un objetivo.
   okrId                String?
-  okr                  Okr?      @relation(fields: [okrId], references: [id], onDelete: Restrict)
+  okr                  Okr?                @relation(fields: [okrId], references: [id], onDelete: Restrict)
   areaId               String?
   area                 AreaOrganizacional? @relation("KpiArea", fields: [areaId], references: [id], onDelete: SetNull)
   sectorId             String?
   sector               AreaOrganizacional? @relation("KpiSector", fields: [sectorId], references: [id], onDelete: SetNull)
   categoriaId          String?
-  categoria            KpiCategoria? @relation(fields: [categoriaId], references: [id], onDelete: SetNull)
+  categoria            KpiCategoria?       @relation(fields: [categoriaId], references: [id], onDelete: SetNull)
   nombre               String
-  descripcion          String?   @db.Text
-  formulaCalculo       String?   @db.Text
+  descripcion          String?             @db.Text
+  formulaCalculo       String?             @db.Text
   unidadMedida         String?
   valorObjetivo        Float
   // Mayor: umbral de riesgo. Rango: límite inferior (lib/okr/indicadores.ts).
   valorMinimoAceptable Float?
   // Menor: umbral de riesgo. Rango: límite superior.
   valorMaximoEsperado  Float?
-  sentido              String    @default("mayor") // mayor | menor | rango
-  tipoValor            String    @default("numero") // numero | porcentaje | entero | moneda | horas
+  sentido              String              @default("mayor") // mayor | menor | rango
+  tipoValor            String              @default("numero") // numero | porcentaje | entero | moneda | horas
   frecuenciaMedicion   String? // Diario | Semanal | Mensual | Trimestral | Semestral | Anual
   responsableCargaId   String?
-  responsableCarga     Operator? @relation("KpiResponsableCarga", fields: [responsableCargaId], references: [id])
+  responsableCarga     Operator?           @relation("KpiResponsableCarga", fields: [responsableCargaId], references: [id])
   fuenteDatos          String?
-  estado               String    @default("Activo") // Activo | Inactivo
+  estado               String              @default("Activo") // Activo | Inactivo
   // Objetivo de calidad del SGI (ISO 9001): reemplaza a ObjetivoCalidad (P30)
-  esSgi                Boolean   @default(false)
+  esSgi                Boolean             @default(false)
   // ISO 9001 §6.2.2 (fase 9): quién responde, cuándo rige y se finaliza, qué se hará y con qué recursos.
   // Para un objetivo de calidad, responsable y vigencia son obligatorios (lib/okr/esquemas.ts).
   responsableId        String?
-  responsable          Operator? @relation("KpiResponsableObjetivo", fields: [responsableId], references: [id], onDelete: SetNull)
-  vigenciaDesde        DateTime? @db.Date
-  vigenciaHasta        DateTime? @db.Date
-  accionesPrevistas    String?   @db.Text
-  recursos             String?   @db.Text
+  responsable          Operator?           @relation("KpiResponsableObjetivo", fields: [responsableId], references: [id], onDelete: SetNull)
+  vigenciaDesde        DateTime?           @db.Date
+  vigenciaHasta        DateTime?           @db.Date
+  accionesPrevistas    String?             @db.Text
+  recursos             String?             @db.Text
 
   // Tipo de registro y fuente de datos
-  tipoRegistro      String   @default("Manual") // Manual | Dataset
+  tipoRegistro        String    @default("Manual") // Manual | Dataset
   // Un automático acepta una carga manual solo si esto está activo (con observación obligatoria).
-  permiteCargaManual Boolean @default(false)
-  datasetId         String?
-  dataset           Dataset? @relation("KpiDataset", fields: [datasetId], references: [id], onDelete: SetNull)
-  campoValor        String? // Columna del resultado del Dataset a usar como valor
-  funcionAgregacion String? // SUM | AVG | MIN | MAX | LAST | COUNT | COUNT_DISTINCT | null (primer valor)
+  permiteCargaManual  Boolean   @default(false)
+  datasetId           String?
+  dataset             Dataset?  @relation("KpiDataset", fields: [datasetId], references: [id], onDelete: SetNull)
+  campoValor          String? // Columna del resultado del Dataset a usar como valor
+  funcionAgregacion   String? // SUM | AVG | MIN | MAX | LAST | COUNT | COUNT_DISTINCT | null (primer valor)
   // Actualización automática (fase 8): qué período calcula y cómo salió la última vez.
   periodoCalculo      String    @default("anterior") // anterior | en_curso
   ultimaActualizacion DateTime? // última que terminó bien
@@ -2125,15 +2125,15 @@ model KpiHistorico {
 
   // Período según la frecuencia del KPI ("2026-11", "2026-W47", "2026-T4"…, lib/okr/periodos.ts).
   periodo          String?
-  periodoInicio    DateTime? @db.Date
-  periodoFin       DateTime? @db.Date
-  origen           String    @default("manual") // manual | automatico | importacion
+  periodoInicio    DateTime?         @db.Date
+  periodoFin       DateTime?         @db.Date
+  origen           String            @default("manual") // manual | automatico | importacion
   // Un solo registro vigente por KPI y período (índice único parcial en la migración bi_kpi_v2). Corregir un
   // valor no lo pisa: el anterior queda "reemplazado" por el nuevo, que dice quién y cuándo.
-  estado           String    @default("vigente") // vigente | reemplazado
+  estado           String            @default("vigente") // vigente | reemplazado
   reemplazadoPorId String?
-  reemplazadoPor   KpiHistorico?  @relation("KpiHistoricoReemplazo", fields: [reemplazadoPorId], references: [id], onDelete: SetNull)
-  reemplaza        KpiHistorico[] @relation("KpiHistoricoReemplazo")
+  reemplazadoPor   KpiHistorico?     @relation("KpiHistoricoReemplazo", fields: [reemplazadoPorId], references: [id], onDelete: SetNull)
+  reemplaza        KpiHistorico[]    @relation("KpiHistoricoReemplazo")
   ejecucionId      String?
   ejecucion        DatasetEjecucion? @relation(fields: [ejecucionId], references: [id], onDelete: SetNull)
   planesAccion     Tarea[]           @relation("TareaKpiRegistro")
@@ -2244,9 +2244,9 @@ model Dataset {
   eliminadoPorId    String?
   motivoEliminacion String?   @db.Text
 
-  historico         DatasetEjecucion[]
-  suscripciones     DatasetSuscripcion[]
-  kpisAsociados     Kpi[]                @relation("KpiDataset")
+  historico     DatasetEjecucion[]
+  suscripciones DatasetSuscripcion[]
+  kpisAsociados Kpi[]                @relation("KpiDataset")
 
   @@index([estado])
   @@index([responsableId])
@@ -2945,7 +2945,7 @@ model ProveedorVentas {
   productos      ProductoProveedorVentas[]
   facturas       FacturaConsumo[]
   ordenesCompra  OrdenCompra[]
-  recursosCosto RecursoCosto[]
+  recursosCosto  RecursoCosto[]
 
   @@index([codigo])
   @@index([razonSocial])
@@ -4317,40 +4317,41 @@ model PresupuestoServicio {
 
 // Una fila por revisión. Solo la última, en borrador, se puede editar.
 model PresupuestoServicioVersion {
-  id                   String                        @id @default(cuid())
+  id                   String                         @id @default(cuid())
   presupuestoId        String
-  presupuesto          PresupuestoServicio           @relation(fields: [presupuestoId], references: [id], onDelete: Cascade)
+  presupuesto          PresupuestoServicio            @relation(fields: [presupuestoId], references: [id], onDelete: Cascade)
   version              Int
-  estado               String                        @default("borrador") // borrador | enviada | reemplazada | aceptada | rechazada
-  alcance              String?                       @db.Text
+  estado               String                         @default("borrador") // borrador | enviada | reemplazada | aceptada | rechazada
+  alcance              String?                        @db.Text
   fechaInicioTentativa String? // YYYY-MM-DD
   fechaFinTentativa    String? // YYYY-MM-DD
-  operariosSimultaneos Int                           @default(1)
-  horasDia             Float                         @default(8) // jornada de trabajo para estimar el plazo
-  validezDias          Int                           @default(15)
+  operariosSimultaneos Int                            @default(1)
+  horasDia             Float                          @default(8) // jornada de trabajo para estimar el plazo
+  validezDias          Int                            @default(15)
   listaPrecioId        String?
-  listaPrecio          ListaPrecio?                  @relation(fields: [listaPrecioId], references: [id], onDelete: SetNull)
+  listaPrecio          ListaPrecio?                   @relation(fields: [listaPrecioId], references: [id], onDelete: SetNull)
   listaPrecioNombre    String?
-  ivaDiscriminado      Boolean                       @default(true)
-  descuentoPorcentaje  Float                         @default(0)
-  horasTotales         Float                         @default(0)
-  subtotalManoObra     Float                         @default(0)
-  subtotalMateriales   Float                         @default(0)
-  descuentoMonto       Float                         @default(0)
-  neto                 Float                         @default(0)
-  impuestos            Float                         @default(0)
-  total                Float                         @default(0)
-  condiciones          String?                       @db.Text
+  ivaDiscriminado      Boolean                        @default(true)
+  descuentoPorcentaje  Float                          @default(0)
+  horasTotales         Float                          @default(0)
+  subtotalManoObra     Float                          @default(0)
+  subtotalMateriales   Float                          @default(0)
+  descuentoMonto       Float                          @default(0)
+  neto                 Float                          @default(0)
+  impuestos            Float                          @default(0)
+  total                Float                          @default(0)
+  condiciones          String?                        @db.Text
   opcionesDocumento    Json? // { nivel: 1-4, cantidades, horas, tareas, plazo, condiciones }
   notaRevision         String?
   creadoPorId          String?
   creadoPorNombre      String?
   enviadaEn            DateTime?
   enviadaPorId         String?
-  createdAt            DateTime                      @default(now())
-  updatedAt            DateTime                      @updatedAt
+  createdAt            DateTime                       @default(now())
+  updatedAt            DateTime                       @updatedAt
   tareas               PresupuestoServicioTarea[]
   materiales           PresupuestoServicioMaterial[]
+  adicionales          PresupuestoServicioAdicional[]
   snapshot             PresupuestoServicioSnapshot?
 
   @@unique([presupuestoId, version])
@@ -4410,6 +4411,27 @@ model PresupuestoServicioMaterial {
 
   @@index([versionId])
   @@index([productoId])
+}
+
+/// Vehículos, equipos, viáticos y otros rubros cotizados. El costo es interno: no va al documento ni a la copia congelada.
+model PresupuestoServicioAdicional {
+  id             String                     @id @default(cuid())
+  versionId      String
+  version        PresupuestoServicioVersion @relation(fields: [versionId], references: [id], onDelete: Cascade)
+  orden          Int                        @default(0)
+  rubro          String // vehiculo | equipo | subcontrato | viatico | otro
+  recursoId      String?
+  recurso        RecursoCosto?              @relation(fields: [recursoId], references: [id], onDelete: SetNull)
+  descripcion    String
+  unidad         String // km | hora | dia | semana | mes | unidad | total
+  cantidad       Float                      @default(1)
+  costoUnitario  Float? // previsto, sin IVA; null = sin cargar
+  precioUnitario Float                      @default(0) // con o sin IVA según la lista; 0 = no se cobra aparte
+  ivaPorcentaje  Float                      @default(21)
+  subtotal       Float                      @default(0)
+
+  @@index([versionId])
+  @@index([recursoId])
 }
 
 // Copia congelada de la versión aceptada. Solo INSERT: un trigger rechaza UPDATE y DELETE.
@@ -4752,9 +4774,10 @@ model RecursoCosto {
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
 
-  proveedor ProveedorVentas?       @relation(fields: [proveedorId], references: [id], onDelete: SetNull)
+  proveedor ProveedorVentas?               @relation(fields: [proveedorId], references: [id], onDelete: SetNull)
   costos    RecursoCostoVigencia[]
   cargas    ProyectoCosto[]
+  cotizados PresupuestoServicioAdicional[]
 
   @@index([proveedorId])
 }

@@ -64,6 +64,7 @@ export async function GET(req: NextRequest, { params: paramsPromise }: { params:
             },
             costoManoObra: veManoObra ? mo.costo : null,
             faltantes: { ...c.faltantes, horasSinCosto: veManoObra ? c.faltantes.horasSinCosto : 0 },
+            faltantesPrevisto: c.faltantesPrevisto && { ...c.faltantesPrevisto, horasSinCosto: veManoObra ? c.faltantesPrevisto.horasSinCosto : 0 },
             finalizado: c.finalizado,
             hasPendingReturns: mat.devolucionesPendientes
         }, { headers: { 'Cache-Control': 'private, no-store' } });

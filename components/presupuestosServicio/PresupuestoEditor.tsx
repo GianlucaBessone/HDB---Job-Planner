@@ -20,6 +20,10 @@ import {
 import { contenidoPresupuestoSchema } from '@/lib/presupuestosServicio/schemas';
 import { api, pesos, horasTxt, numCampo, reemplazarAlEditar } from './cliente';
 import BuscadorMateriales, { type ProductoBuscado } from './BuscadorMateriales';
+import SeccionAdicionales from './SeccionAdicionales';
+import CostoPrevistoPanel from './CostoPrevistoPanel';
+import type { DatosCotizables, FormAdicional } from './adicionalesForm';
+import { useAcceso } from '@/lib/store/useAccessStore';
 
 // ── Tipos del formulario (los números se editan como texto) ────────
 
@@ -61,6 +65,7 @@ export interface FormPresupuesto {
     notaRevision: string;
     tareas: FormTarea[];
     materiales: FormMaterial[];
+    adicionales: FormAdicional[];
 }
 
 interface Categoria { id: string; nombre: string; valorHora: number; ivaPorcentaje: number; activo: boolean }
@@ -135,12 +140,24 @@ function desdeApi(p: any): FormPresupuesto {
             precioModificado: Boolean(m.precioModificado),
             ivaPorcentaje: m.ivaPorcentaje,
         })),
+        adicionales: (v?.adicionales || []).map((a: any) => ({
+            key: nuevaKey(),
+            id: a.id,
+            rubro: a.rubro,
+            recursoId: a.recursoId,
+            descripcion: a.descripcion,
+            unidad: a.unidad,
+            cantidad: txt(a.cantidad),
+            costoUnitario: txt(a.costoUnitario),
+            precioUnitario: txt(a.precioUnitario),
+            ivaPorcentaje: a.ivaPorcentaje,
+        })),
     };
 }
 
 const FORM_VACIO: FormPresupuesto = {
     clienteId: '', clienteNombre: '', titulo: '', alcance: '', condiciones: '', fechaInicioTentativa: '', fechaFinTentativa: '',
-    operariosSimultaneos: '2', horasDia: '8', validezDias: '15', listaPrecioId: '', descuentoPorcentaje: '', notaRevision: '', tareas: [], materiales: [],
+    operariosSimultaneos: '2', horasDia: '8', validezDias: '15', listaPrecioId: '', descuentoPorcentaje: '', notaRevision: '', tareas: [], materiales: [], adicionales: [],
 };
 
 function aPayload(f: FormPresupuesto) {
@@ -181,6 +198,17 @@ function aPayload(f: FormPresupuesto) {
             precioModificado: m.precioModificado,
             ivaPorcentaje: m.ivaPorcentaje,
         })),
+        adicionales: f.adicionales.map((a) => ({
+            id: a.id,
+            rubro: a.rubro,
+            recursoId: a.recursoId,
+            descripcion: a.descripcion,
+            unidad: a.unidad,
+            cantidad: a.unidad === 'total' ? 1 : num(a.cantidad),
+            costoUnitario: num(a.costoUnitario) > 0 ? num(a.costoUnitario) : null,
+            precioUnitario: num(a.precioUnitario),
+            ivaPorcentaje: a.ivaPorcentaje,
+        })),
     };
 }
 
@@ -205,6 +233,9 @@ const PresupuestoEditor = forwardRef<PresupuestoEditorHandle, Props>(function Pr
     const [listas, setListas] = useState<Lista[]>([]);
     const [categorias, setCategorias] = useState<Categoria[]>([]);
     const [etiquetas, setEtiquetas] = useState<string[]>([]);
+    const [cotizables, setCotizables] = useState<DatosCotizables | null>(null);
+    const { puede } = useAcceso();
+    const veCostos = puede('proyectos.costos') || puede('costos.cargar');
     const [intentoGuardar, setIntentoGuardar] = useState(false);
     const [guardando, setGuardando] = useState(false);
     const base = useRef(JSON.stringify(aPayload(inicial ? desdeApi(inicial) : FORM_VACIO)));
@@ -232,6 +263,10 @@ const PresupuestoEditor = forwardRef<PresupuestoEditorHandle, Props>(function Pr
         })();
     }, []);
 
+    useEffect(() => {
+        if (!soloLectura) api<DatosCotizables>('/api/presupuestos-servicio/recursos').then(setCotizables).catch(() => setCotizables(null));
+    }, [soloLectura]);
+
     const dirty = useMemo(() => JSON.stringify(aPayload(form)) !== base.current, [form]);
     useEffect(() => onCambio?.(dirty), [dirty, onCambio]);
     useEffect(() => {
@@ -250,7 +285,7 @@ const PresupuestoEditor = forwardRef<PresupuestoEditorHandle, Props>(function Pr
 
     const calculo = useMemo(() => {
         const p = aPayload(form);
-        return calcularPresupuesto({ ivaDiscriminado, descuentoPorcentaje: p.descuentoPorcentaje, tareas: p.tareas, materiales: p.materiales });
+        return calcularPresupuesto({ ivaDiscriminado, descuentoPorcentaje: p.descuentoPorcentaje, tareas: p.tareas, materiales: p.materiales, adicionales: p.adicionales });
     }, [form, ivaDiscriminado]);
 
     const validacion = useMemo(() => contenidoPresupuestoSchema.safeParse(aPayload(form)), [form]);
@@ -260,7 +295,7 @@ const PresupuestoEditor = forwardRef<PresupuestoEditorHandle, Props>(function Pr
             const k = i.path.join('.');
             if (!e[k]) e[k] = i.message;
         }
-        if (form.tareas.length === 0 && form.materiales.length === 0) e['contenido'] = 'Cargá al menos una tarea o un material';
+        if (form.tareas.length === 0 && form.materiales.length === 0 && form.adicionales.length === 0) e['contenido'] = 'Cargá al menos una tarea, un material o un vehículo, alquiler o viático';
         form.tareas.forEach((t, i) => { if (t.manoObra.length === 0) e[`tareas.${i}.manoObra`] = 'Agregá al menos una categoría de mano de obra'; });
         return e;
     }, [validacion, form]);
@@ -291,6 +326,13 @@ const PresupuestoEditor = forwardRef<PresupuestoEditorHandle, Props>(function Pr
                 }),
             })),
         }));
+        // Adicionales: mismo precio neto, expresado con o sin IVA según la nueva lista.
+        if (nueva.ivaDiscriminado !== ivaDiscriminado) {
+            setForm((f) => ({
+                ...f,
+                adicionales: f.adicionales.map((a) => ({ ...a, precioUnitario: txt(num(a.precioUnitario) * (nueva.ivaDiscriminado ? 1 / (1 + a.ivaPorcentaje / 100) : 1 + a.ivaPorcentaje / 100)) })),
+            }));
+        }
         // Precios de materiales del catálogo (salvo los modificados a mano).
         const aActualizar = form.materiales.filter((m) => m.productoId && m.sku && !m.precioModificado);
         if (aActualizar.length === 0) return;
@@ -304,7 +346,7 @@ const PresupuestoEditor = forwardRef<PresupuestoEditorHandle, Props>(function Pr
         const mapa = new Map(precios.filter(Boolean).map((x) => [x!.key, x!.precio]));
         setForm((f) => ({ ...f, materiales: f.materiales.map((m) => (mapa.has(m.key) ? { ...m, precioUnitario: txt(mapa.get(m.key)!) } : m)) }));
         if (!silencioso) showToast(`Precios actualizados a la lista ${nueva.nombre}`, 'info');
-    }, [listas, categorias, form.materiales]);
+    }, [listas, categorias, form.materiales, ivaDiscriminado]);
 
     // ── Tareas y mano de obra ──
     const lineaNueva = (catId?: string): FormLinea => {
@@ -475,7 +517,7 @@ const PresupuestoEditor = forwardRef<PresupuestoEditorHandle, Props>(function Pr
                                             </span>
                                             {!ro && <Button variant="danger-ghost" size="icon-sm" icon={<Trash2 />} aria-label={`Quitar la tarea ${ti + 1}`} onClick={() => quitarTarea(t.key)} />}
                                         </div>
-                                        <div className="overflow-x-auto">
+                                        <div className="relative overflow-x-auto">
                                             <table className="w-full min-w-[640px]">
                                                 <thead>
                                                     <tr>
@@ -553,7 +595,7 @@ const PresupuestoEditor = forwardRef<PresupuestoEditorHandle, Props>(function Pr
                     {form.materiales.length === 0 ? (
                         <p className="px-4 pb-4 text-sm text-slate-500 dark:text-slate-400">Sin materiales.</p>
                     ) : (
-                        <div className="overflow-x-auto">
+                        <div className="relative overflow-x-auto">
                             <table className="w-full min-w-[760px]">
                                 <thead>
                                     <tr>
@@ -598,6 +640,20 @@ const PresupuestoEditor = forwardRef<PresupuestoEditorHandle, Props>(function Pr
                     )}
                     <p className="px-4 py-3 field-hint !mt-0">Precios de la lista {lista?.nombre || '—'}. Si cambiás la lista se recalculan, salvo los precios modificados a mano.</p>
                 </Panel>
+
+                <SeccionAdicionales
+                    lineas={form.adicionales}
+                    subtotales={calculo.adicionales.map((a) => a.subtotal)}
+                    datos={cotizables}
+                    veCostos={veCostos}
+                    ivaDiscriminado={ivaDiscriminado}
+                    soloLectura={ro}
+                    error={(c) => err(`adicionales.${c}`)}
+                    personas={Math.max(1, num(form.operariosSimultaneos))}
+                    dias={diasElegidos || diasEstimados || 1}
+                    nuevaKey={nuevaKey}
+                    onChange={(fn) => setForm((f) => ({ ...f, adicionales: fn(f.adicionales) }))}
+                />
 
                 <Panel title="Plazo, validez y condiciones">
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -681,6 +737,7 @@ const PresupuestoEditor = forwardRef<PresupuestoEditorHandle, Props>(function Pr
                     <dl className="text-sm space-y-2 tabular-nums">
                         <div className="flex justify-between gap-3"><dt className="text-slate-500 dark:text-slate-400">Mano de obra · {horasTxt(calculo.horasTotales)}</dt><dd>{pesos(calculo.subtotalManoObra)}</dd></div>
                         <div className="flex justify-between gap-3"><dt className="text-slate-500 dark:text-slate-400">Materiales · {form.materiales.length}</dt><dd>{pesos(calculo.subtotalMateriales)}</dd></div>
+                        {form.adicionales.length > 0 && <div className="flex justify-between gap-3"><dt className="text-slate-500 dark:text-slate-400">Vehículos, alquileres y viáticos</dt><dd className="whitespace-nowrap">{pesos(calculo.subtotalAdicionales)}</dd></div>}
                         <div className="flex justify-between gap-3 items-center">
                             <dt className="text-slate-500 dark:text-slate-400">Descuento</dt>
                             <dd className="flex items-center gap-1">
@@ -694,6 +751,14 @@ const PresupuestoEditor = forwardRef<PresupuestoEditorHandle, Props>(function Pr
                     </dl>
                     {diasEstimados > 0 && <p className="field-hint">Plazo estimado: {diasEstimados} {diasEstimados === 1 ? 'día hábil' : 'días hábiles'} con {Math.max(1, num(form.operariosSimultaneos))} {Math.max(1, num(form.operariosSimultaneos)) === 1 ? 'operario' : 'operarios'} de {horasTxt(horasDia)} por día.</p>}
                 </Panel>
+                {veCostos && (
+                    <CostoPrevistoPanel
+                        presupuestoId={presupuestoId}
+                        clienteId={form.clienteId || null}
+                        calculo={calculo}
+                        costos={form.adicionales.map((a) => (num(a.costoUnitario) > 0 ? num(a.costoUnitario) : null))}
+                    />
+                )}
             </aside>
         </div>
     );
