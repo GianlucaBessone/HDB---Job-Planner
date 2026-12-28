@@ -23,7 +23,9 @@ diferencias contra el esquema que correspondía en ninguno de los pasos.
 
 ## Despliegue
 
-> **Estado: sin aplicar en producción.** Requiere autorización del responsable.
+> **Estado: aplicada en producción el 28/12/2026 a las 18:58 UTC**, con autorización del responsable. La estructura quedó
+> idéntica a la probada en local y no cambió ningún dato (2299 registros de horas, 11 filas de OT). Punto de
+> restauración: 18:57 UTC, disponible durante 6 horas.
 
 1. **Respaldo**: anotar la hora para la restauración puntual (o rama de Neon desde `production`).
 2. **Ida**, con `DATABASE_URL` de producción por la URL directa (sin `-pooler`):

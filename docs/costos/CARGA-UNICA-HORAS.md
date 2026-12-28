@@ -49,7 +49,7 @@ El cliente no ve las horas registradas ni los motivos de los ajustes.
 
 ## Para empezar a usarla
 
-1. Aplicar la migración `prisma/sql/20261228_ot_horas_registro`. **Tiene que ir antes que el código.**
+1. Migración `prisma/sql/20261228_ot_horas_registro`: ya aplicada en producción.
 2. Mergear el PR.
 3. En cada OT existente, abrir **Horas del registro**, elegir las horas que le corresponden y dejar marcado «Reemplazar las horas cargadas a mano».
 4. Revisar las horas sin orden del proyecto: traerlas a una orden o marcarlas sin orden.
