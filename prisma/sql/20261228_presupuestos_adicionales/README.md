@@ -22,7 +22,7 @@ diferencias contra el esquema que correspondía en ninguno de los pasos.
 > `production`, en una transacción. Estructura idéntica a la probada en local (12 columnas, índices y restricciones, misma
 > huella `58fad373…`). Antes y después: 1 presupuesto, 1 versión y 141 proyectos.
 > Punto para la restauración puntual de Neon: 17:10 UTC (se conserva 6 horas).
-> **No volver a ejecutar `up.sql`**: falta solo desplegar el código (paso 4).
+> **No volver a ejecutar `up.sql`**: ya está aplicado y el código está publicado.
 
 El orden recomendado es primero la base y después el código. Si el código llega antes, los presupuestos sin adicionales
 funcionan igual y agregar uno avisa que todavía no está instalado.

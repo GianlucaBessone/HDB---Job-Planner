@@ -1,5 +1,7 @@
 'use client';
 
+import Link from 'next/link';
+import { useAcceso } from '@/lib/store/useAccessStore';
 import { showToast } from '@/components/Toast';
 import { useState } from 'react';
 import ProjectsHeader from '@/components/projects/ProjectsHeader';
@@ -10,6 +12,8 @@ import * as XLSX from 'xlsx';
 
 export default function ReportesPage() {
     const [isExporting, setIsExporting] = useState(false);
+    const { puede } = useAcceso();
+    const verRentabilidad = puede('proyectos.costos') && (puede('mano_obra.costos_ver') || puede('mano_obra.costos_gestionar'));
 
     const handleExport = async () => {
         setIsExporting(true);
@@ -75,7 +79,7 @@ export default function ReportesPage() {
                 </div>
                 <h2 className="text-xl font-bold text-slate-800 dark:text-slate-100">Centro de Reportes</h2>
                 <p className="text-sm text-slate-500 mt-2 text-center max-w-md mb-8">
-                    Genera reportes gerenciales con el estado actual del portfolio de proyectos, incluyendo métricas de rentabilidad y tiempos.
+                    Descargá un Excel con el estado, las horas y las fechas de todos los proyectos.{verRentabilidad && <> Para ver costos y márgenes, andá a <Link href="/rentabilidad" className="font-medium text-primary hover:underline">Rentabilidad de proyectos</Link>.</>}
                 </p>
 
                 <button
