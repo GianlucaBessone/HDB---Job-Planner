@@ -155,7 +155,7 @@ export default function ImprimirEstadoCuentaModal({
         </div>
 
         {/* Footer */}
-        <footer className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2 px-5 py-4 border-t border-border safe-area-bottom print:hidden">
+        <footer className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2 px-5 pt-4 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] border-t border-border print:hidden">
           <Button variant="secondary" onClick={onClose}>
             Cerrar
           </Button>

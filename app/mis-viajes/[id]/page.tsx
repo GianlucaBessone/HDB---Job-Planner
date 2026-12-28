@@ -307,7 +307,7 @@ export default function MiViajeDetallePage() {
 
             {/* Barra de acción fija (celular) */}
             {editable && (
-                <div className="md:hidden fixed inset-x-0 bottom-0 z-40 bg-card border-t border-border px-4 pt-3 pb-3 safe-area-bottom shadow-xl">
+                <div className="md:hidden fixed inset-x-0 bottom-0 z-40 bg-card border-t border-border px-4 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))] shadow-xl">
                     <div className="flex gap-2 max-w-3xl mx-auto">
                         {viaje.estado === 'planificado' ? (
                             <Button size="lg" className="flex-1" icon={<Play />} onClick={() => setIniciarOpen(true)}>Iniciar viaje</Button>
