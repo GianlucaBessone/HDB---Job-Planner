@@ -589,7 +589,6 @@
 
 /* Safe Area para equipos con notch */
 .safe-area-top { padding-top: env(safe-area-inset-top, 0px); }
-.safe-area-bottom { padding-bottom: env(safe-area-inset-bottom, 0px); }
 
 @media (max-width: 768px) {
   /* Evita el zoom de iOS al enfocar campos de texto */
