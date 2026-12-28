@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ShieldCheck, ShieldAlert, FileDown } from 'lucide-react';
 import { Badge, Panel, EmptyState } from '@/components/ui';
+import { cantidadTxt } from '@/lib/costos/calculo';
 import { api, pesos, horasTxt, fechaCorta, fechaHora, EstadoVersionBadge } from './cliente';
 
 interface Props {
@@ -58,6 +59,17 @@ export function diferencias(a: any, b: any): Cambio[] {
         }
     }
     for (const [k, m] of Array.from(mA.entries())) if (!mB.has(k)) c.push({ que: `Material quitado: ${m.descripcion}`, antes: `${n2(m.cantidad)} ${m.unidad || ''}`, despues: '—' });
+
+    const claveAd = (x: any) => `${x.rubro}|${x.descripcion.trim().toLowerCase()}`;
+    const adTxt = (x: any) => `${x.unidad === 'total' ? 'Importe único' : cantidadTxt(n2(x.cantidad), x.unidad)} · ${pesos(x.subtotal, 0)}`;
+    const adA = new Map<string, any>((a.adicionales || []).map((x: any) => [claveAd(x), x]));
+    const adB = new Map<string, any>((b.adicionales || []).map((x: any) => [claveAd(x), x]));
+    for (const [k, x] of Array.from(adB.entries())) {
+        const prev = adA.get(k);
+        if (!prev) c.push({ que: `Agregado: ${x.descripcion}`, antes: '—', despues: adTxt(x) });
+        else if (adTxt(prev) !== adTxt(x)) c.push({ que: x.descripcion, antes: adTxt(prev), despues: adTxt(x) });
+    }
+    for (const [k, x] of Array.from(adA.entries())) if (!adB.has(k)) c.push({ que: `Quitado: ${x.descripcion}`, antes: adTxt(x), despues: '—' });
 
     if (n2(a.total) !== n2(b.total)) {
         const pct = a.total > 0 ? ((b.total - a.total) / a.total) * 100 : 0;

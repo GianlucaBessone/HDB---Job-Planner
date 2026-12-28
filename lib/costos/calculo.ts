@@ -105,6 +105,8 @@ export interface FilaCuenta {
     venta: number | null;
     /** null: sin permiso para verlo. */
     costo: number | null;
+    /** Costo previsto en el presupuesto. null o ausente: no hay o no se puede ver. */
+    previsto?: number | null;
 }
 
 export interface Cuenta {
@@ -114,12 +116,21 @@ export interface Cuenta {
     costo: number | null;
     costoVisible: number;
     margen: { importe: number; porcentaje: number | null } | null;
+    /** Costo previsto y margen esperado al cotizar. null si no hay presupuesto o hay un costo que no se puede ver. */
+    previsto: { costo: number; margen: { importe: number; porcentaje: number | null } } | null;
 }
 
-/** Suma las filas. Con algún costo oculto no hay costo total ni margen. */
-export function armarCuenta(filas: FilaCuenta[]): Cuenta {
+const margenDe = (venta: number, costo: number) => ({ importe: r2(venta - costo), porcentaje: venta > 0 ? (venta - costo) / venta : null });
+
+/** Suma las filas. Con algún costo oculto no hay costo total ni margen (tampoco previstos). */
+export function armarCuenta(filas: FilaCuenta[], conPrevisto = false): Cuenta {
     const venta = r2(filas.reduce((a, f) => a + (f.venta ?? 0), 0));
     const costoVisible = r2(filas.reduce((a, f) => a + (f.costo ?? 0), 0));
     const costo = filas.some((f) => f.costo === null) ? null : costoVisible;
-    return { filas, venta, costo, costoVisible, margen: costo === null ? null : { importe: r2(venta - costo), porcentaje: venta > 0 ? (venta - costo) / venta : null } };
+    const previsto = !conPrevisto || filas.some((f) => f.previsto === null || f.previsto === undefined) ? null : r2(filas.reduce((a, f) => a + f.previsto!, 0));
+    return {
+        filas, venta, costo, costoVisible,
+        margen: costo === null ? null : margenDe(venta, costo),
+        previsto: previsto === null ? null : { costo: previsto, margen: margenDe(venta, previsto) },
+    };
 }

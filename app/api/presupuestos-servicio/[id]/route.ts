@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { sesion, leerBody, responderError } from '@/lib/presupuestosServicio/sesion';
 import { contenidoPresupuestoSchema } from '@/lib/presupuestosServicio/schemas';
 import { obtenerPresupuesto, actualizarPresupuesto, descartarPresupuesto } from '@/lib/presupuestosServicio/servicio';
+import { presentarPresupuesto, veCostosPrevistos } from '@/lib/presupuestosServicio/costosPermiso';
 
 export const dynamic = 'force-dynamic';
 
@@ -12,7 +13,7 @@ export async function GET(req: NextRequest, { params }: Ctx) {
     if (s instanceof NextResponse) return s;
     try {
         const { id } = await params;
-        return NextResponse.json(await obtenerPresupuesto(id), { headers: { 'Cache-Control': 'private, no-store' } });
+        return NextResponse.json(presentarPresupuesto(await obtenerPresupuesto(id), s.acceso), { headers: { 'Cache-Control': 'private, no-store' } });
     } catch (e) {
         return responderError(e, 'presupuestos-servicio/[id] GET');
     }
@@ -26,8 +27,8 @@ export async function PUT(req: NextRequest, { params }: Ctx) {
     if (body instanceof NextResponse) return body;
     try {
         const { id } = await params;
-        const p = await actualizarPresupuesto(id, body.data, s.usuario);
-        return NextResponse.json({ presupuesto: p, message: 'Cambios guardados' });
+        const p = await actualizarPresupuesto(id, body.data, s.usuario, { veCostos: veCostosPrevistos(s.acceso) });
+        return NextResponse.json({ presupuesto: presentarPresupuesto(p, s.acceso), message: 'Cambios guardados' });
     } catch (e) {
         return responderError(e, 'presupuestos-servicio/[id] PUT');
     }

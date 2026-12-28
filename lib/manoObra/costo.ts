@@ -81,6 +81,11 @@ export function costoBase(t: TablaCostos, operatorId: string, fecha: string): Co
     return { costoHora: pos.fila.costoHora, origen: 'posicion', categoriaId, aproximado: pos.aproximado || Boolean(cond?.aproximado) };
 }
 
+/** Costo hora de una posición en una fecha, sin recargo ni extras: para cotizar, cuando todavía no se sabe quién va. */
+export function costoDePosicion(t: Pick<TablaCostos, 'posiciones'>, categoriaId: string, fecha: string): number | null {
+    return vigenteOPrimera(t.posiciones.get(categoriaId), fecha)?.fila.costoHora ?? null;
+}
+
 /** Recargo que rige en una fecha. El del proyecto reemplaza al del cliente (no se suman), aunque sea 0. */
 export function recargoEn(t: Pick<TablaCostos, 'recargosCliente' | 'recargosProyecto'>, fecha: string): { porcentaje: number; origen: OrigenRecargo } | null {
     const p = vigenteEn(t.recargosProyecto, fecha);

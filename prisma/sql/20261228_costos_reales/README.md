@@ -28,7 +28,7 @@ diferencias contra el esquema que correspondía en ninguno de los pasos.
 > `production`, en una transacción. Estructura idéntica a la probada en local (65 columnas, índices y restricciones, misma
 > huella `fcd60b2e…`). Antes y después: 141 proyectos, 28 proveedores, 1008 materiales, 2296 registros de horas y 1 viaje.
 > Punto para la restauración puntual de Neon: 14:44 UTC (se conserva 6 horas).
-> **No volver a ejecutar `up.sql`**: falta solo desplegar el código (paso 4).
+> **No volver a ejecutar `up.sql`.** El código se publicó el mismo día (PR #137).
 
 El orden recomendado es primero la base y después el código. Si el código llega antes, no se rompe nada: los costos de
 vehículos y equipos aparecen como no instalados y el resto se calcula igual.

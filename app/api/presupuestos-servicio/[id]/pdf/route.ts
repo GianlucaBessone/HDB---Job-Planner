@@ -1,9 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { sesion, responderError, errorJson } from '@/lib/presupuestosServicio/sesion';
-import { includeVersion } from '@/lib/presupuestosServicio/servicio';
 import { normalizarOpcionesDocumento } from '@/lib/presupuestosServicio/calculos';
-import { renderPdfPresupuesto } from '@/lib/presupuestosServicio/pdf';
+import { cargarVersion, renderPdfPresupuesto } from '@/lib/presupuestosServicio/pdf';
 
 export const dynamic = 'force-dynamic';
 
@@ -28,10 +27,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
         });
         if (!p) return errorJson(404, 'Presupuesto no encontrado');
         const numVersion = parseInt(sp.get('version') || '', 10) || p.versionActual;
-        const v = await prisma.presupuestoServicioVersion.findUnique({
-            where: { presupuestoId_version: { presupuestoId: id, version: numVersion } },
-            include: includeVersion,
-        });
+        const v = await cargarVersion(id, numVersion);
         if (!v) return errorJson(404, 'Revisión no encontrada');
 
         const guardadas = normalizarOpcionesDocumento(v.opcionesDocumento);

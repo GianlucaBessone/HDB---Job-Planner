@@ -67,9 +67,20 @@ export interface MaterialInput {
     ivaPorcentaje: number;
 }
 
+/** Vehículo, equipo, subcontrato, viático u otro rubro cotizado (lib/presupuestosServicio/adicionales.ts). */
+export interface AdicionalInput {
+    rubro: string;
+    descripcion: string;
+    unidad: string;
+    cantidad: number;
+    precioUnitario: number;
+    ivaPorcentaje: number;
+}
+
 export interface PresupuestoCalculoInput {
     tareas: TareaInput[];
     materiales: MaterialInput[];
+    adicionales?: AdicionalInput[];
     descuentoPorcentaje?: number;
     ivaDiscriminado: boolean;
 }
@@ -198,15 +209,20 @@ export function calcularTotalesComerciales(
 export interface ResultadoCalculo {
     tareas: (TareaInput & { horas: number; importe: number; manoObra: LineaManoObraInput[] })[];
     materiales: (MaterialInput & { subtotal: number })[];
+    adicionales: (AdicionalInput & { subtotal: number })[];
     horasTotales: number;
     subtotalManoObra: number;
     subtotalMateriales: number;
+    subtotalAdicionales: number;
     descuentoPorcentaje: number;
     descuentoMonto: number;
     /** Importe sin IVA, ya con descuento. */
     neto: number;
     netoManoObra: number;
     netoMateriales: number;
+    netoAdicionales: number;
+    /** Neto de los adicionales por rubro; solo los que se cobran. */
+    netoRubros: Record<string, number>;
     impuestos: number;
     total: number;
     ivaDiscriminado: boolean;
@@ -237,10 +253,17 @@ export function calcularPresupuesto(input: PresupuestoCalculoInput): ResultadoCa
         return { ...m, cantidad, precioUnitario, ivaPorcentaje: Math.max(0, Number(m.ivaPorcentaje) || 0), subtotal: r2(cantidad * precioUnitario) };
     });
 
+    const adicionales = (input.adicionales || []).map((a) => {
+        const cantidad = noNegativo(a.cantidad);
+        const precioUnitario = noNegativo(a.precioUnitario);
+        return { ...a, cantidad, precioUnitario, ivaPorcentaje: Math.max(0, Number(a.ivaPorcentaje) || 0), subtotal: r2(cantidad * precioUnitario) };
+    });
+
     // Cada línea de mano de obra entra como un ítem de cantidad 1 por su importe.
     const items: ItemTotales[] = [
         ...tareas.flatMap((t) => t.manoObra.map((l) => ({ cantidad: 1, precioUnitario: l.importe, ivaPorcentaje: l.ivaPorcentaje }))),
         ...materiales.map((m) => ({ cantidad: m.cantidad, precioUnitario: m.precioUnitario, ivaPorcentaje: m.ivaPorcentaje })),
+        ...adicionales.map((a) => ({ cantidad: a.cantidad, precioUnitario: a.precioUnitario, ivaPorcentaje: a.ivaPorcentaje })),
     ];
     const totales = calcularTotalesComerciales(items, input.descuentoPorcentaje || 0, 0, { ivaDiscriminado });
 
@@ -248,19 +271,28 @@ export function calcularPresupuesto(input: PresupuestoCalculoInput): ResultadoCa
     const subtotalMateriales = r2(materiales.reduce((a, m) => a + m.subtotal, 0));
     const netoManoObra = r2(tareas.reduce((a, t) => a + t.manoObra.reduce((b, l) => b + netear(l.importe, l.ivaPorcentaje, ivaDiscriminado, totales.descuentoPorcentaje), 0), 0));
     const netoMateriales = r2(materiales.reduce((a, m) => a + netear(m.subtotal, m.ivaPorcentaje, ivaDiscriminado, totales.descuentoPorcentaje), 0));
+    const netoRubros: Record<string, number> = {};
+    for (const a of adicionales) {
+        if (a.subtotal > 0) netoRubros[a.rubro] = (netoRubros[a.rubro] || 0) + netear(a.subtotal, a.ivaPorcentaje, ivaDiscriminado, totales.descuentoPorcentaje);
+    }
+    for (const k of Object.keys(netoRubros)) netoRubros[k] = r2(netoRubros[k]);
     const neto = ivaDiscriminado ? r2(totales.subtotal - totales.descuentoMonto) : r2(totales.total - totales.impuestosMonto);
 
     return {
         tareas,
         materiales,
+        adicionales,
         horasTotales: r2(tareas.reduce((a, t) => a + t.horas, 0)),
         subtotalManoObra,
         subtotalMateriales,
+        subtotalAdicionales: r2(adicionales.reduce((s, a) => s + a.subtotal, 0)),
         descuentoPorcentaje: totales.descuentoPorcentaje,
         descuentoMonto: totales.descuentoMonto,
         neto,
         netoManoObra,
         netoMateriales,
+        netoAdicionales: r2(Object.values(netoRubros).reduce((s, n) => s + n, 0)),
+        netoRubros,
         impuestos: totales.impuestosMonto,
         total: totales.total,
         ivaDiscriminado,
@@ -392,7 +424,7 @@ export const OPCIONES_DOCUMENTO_DEFECTO: OpcionesDocumento = {
 export const NIVELES_DOCUMENTO: { nivel: NivelDocumento; nombre: string; descripcion: string }[] = [
     { nivel: 1, nombre: 'Detallado', descripcion: 'Cada material con cantidad, precio unitario y subtotal. Mano de obra por tarea y por categoría con horas, valor hora e importe.' },
     { nivel: 2, nombre: 'Por tarea', descripcion: 'Una línea por tarea con su importe. Materiales con cantidad e importe, sin precio unitario.' },
-    { nivel: 3, nombre: 'Subtotales', descripcion: 'Subtotal de materiales y subtotal de mano de obra. Tareas y materiales se pueden listar sin precios.' },
+    { nivel: 3, nombre: 'Subtotales', descripcion: 'Un subtotal por grupo: materiales, mano de obra y, si se cotizaron, equipos y traslados. Tareas y materiales se pueden listar sin precios.' },
     { nivel: 4, nombre: 'Total', descripcion: 'Alcance y total. Es el nivel más agrupado.' },
 ];
 

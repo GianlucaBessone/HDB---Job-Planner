@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { sesion, leerBody, responderError } from '@/lib/presupuestosServicio/sesion';
 import { contenidoPresupuestoSchema } from '@/lib/presupuestosServicio/schemas';
 import { listarPresupuestos, crearPresupuesto, esEstadoPresupuesto } from '@/lib/presupuestosServicio/servicio';
+import { veCostosPrevistos } from '@/lib/presupuestosServicio/costosPermiso';
 
 export const dynamic = 'force-dynamic';
 
@@ -32,7 +33,7 @@ export async function POST(req: NextRequest) {
     const body = await leerBody(req, contenidoPresupuestoSchema);
     if (body instanceof NextResponse) return body;
     try {
-        const creado = await crearPresupuesto(body.data, s.usuario);
+        const creado = await crearPresupuesto(body.data, s.usuario, { veCostos: veCostosPrevistos(s.acceso) });
         return NextResponse.json({ presupuesto: creado, message: `Presupuesto ${creado.numero} creado` }, { status: 201 });
     } catch (e) {
         return responderError(e, 'presupuestos-servicio POST');

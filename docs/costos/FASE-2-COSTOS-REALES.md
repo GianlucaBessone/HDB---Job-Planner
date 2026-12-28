@@ -58,14 +58,13 @@ La fase 1 mostraba el margen solo de la mano de obra. Ahora **Proyecto → Costo
 - El costo por km de un vehículo propio lo tiene que calcular la empresa (combustible, mantenimiento, seguro, desgaste).
 - El margen no incluye gastos generales (administración, alquiler del local) ni impuestos.
 - Las horas de órdenes de trabajo siguen aparte y no se suman.
-- Vehículos y alquileres todavía no se cotizan: eso es la fase 3.
+- Vehículos y alquileres se cotizan desde la [fase 3](FASE-3-PRESUPUESTOS-COMPLETOS.md).
 
 ## Para empezar a usarla
 
-1. Mergear el PR (la migración ya está aplicada en producción).
-2. Cargar los vehículos y equipos, con fecha desde la que se quiera analizar.
-3. En los proyectos activos, cargar los km y los alquileres.
-4. Revisar los avisos de cada proyecto antes de confiar en el margen.
+1. Cargar los vehículos y equipos, con fecha desde la que se quiera analizar.
+2. En los proyectos activos, cargar los km y los alquileres.
+3. Revisar los avisos de cada proyecto antes de confiar en el margen.
 
 ## Pruebas
 

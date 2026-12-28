@@ -49,8 +49,8 @@ export interface MaterialCosto {
 export interface CostData {
     hoy: string;
     project: { id: string; nombre: string; codigoProyecto: string | null };
-    /** Presupuesto aceptado del que nació: su mano de obra y sus materiales son la venta. */
-    presupuesto: { numero: string; manoObra: number; materiales: number; horas: number } | null;
+    /** Presupuesto aceptado del que nació: lo cotizado es la venta. */
+    presupuesto: { numero: string; manoObra: number; materiales: number; rubros: Record<string, number>; horas: number } | null;
     cuenta: Cuenta;
     personas: {
         id: string;
@@ -75,7 +75,9 @@ export interface CostData {
     resumen: { horas: number; horasExtra: number; horasDevolucion: number; horasOT: number; ventaManoObra: number; ventaMateriales: number };
     /** null sin permiso para ver el costo de mano de obra. */
     costoManoObra: CostoManoObra | null;
-    faltantes: { horasSinCosto: number; materialesSinCosto: number; materialesAproximados: number; viajesSinRendir: number; alquileresAbiertos: number; combustibleRepetido: number };
+    faltantes: { horasSinCosto: number; materialesSinCosto: number; materialesAproximados: number; viajesSinRendir: number; alquileresAbiertos: number; combustibleRepetido: number; rubrosSinCargar: string[] };
+    /** Lo que le falta al costo previsto del presupuesto. null si el proyecto no viene de uno. */
+    faltantesPrevisto: { horasSinCosto: number; materialesSinCosto: number; adicionalesSinCosto: number } | null;
     finalizado: boolean;
     hasPendingReturns?: boolean;
 }

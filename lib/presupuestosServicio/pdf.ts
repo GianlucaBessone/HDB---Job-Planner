@@ -3,7 +3,7 @@ import { createElement } from 'react';
 import path from 'path';
 import fs from 'fs';
 import { prisma } from '@/lib/prisma';
-import { includeVersion } from '@/lib/presupuestosServicio/servicio';
+import { conAdicionales, includeVersion } from '@/lib/presupuestosServicio/servicio';
 import { hoyArgentina, type OpcionesDocumento } from '@/lib/presupuestosServicio/calculos';
 import { PresupuestoPdfDocument } from '@/components/presupuestosServicio/PresupuestoPdfDocument';
 
@@ -24,11 +24,12 @@ async function streamToBuffer(stream: NodeJS.ReadableStream): Promise<Buffer> {
 type Presupuesto = { numero: string; titulo: string; clienteNombre: string; versionActual: number; fechaVencimiento: string | null; cliente: { direccion: string | null; telefono: string | null; email: string | null } | null };
 type Version = NonNullable<Awaited<ReturnType<typeof cargarVersion>>>;
 
-export function cargarVersion(presupuestoId: string, version: number) {
-    return prisma.presupuestoServicioVersion.findUnique({
+export async function cargarVersion(presupuestoId: string, version: number) {
+    const v = await prisma.presupuestoServicioVersion.findUnique({
         where: { presupuestoId_version: { presupuestoId, version } },
         include: includeVersion,
     });
+    return v && (await conAdicionales([v]))[0];
 }
 
 export async function renderPdfPresupuesto(p: Presupuesto, v: Version, opciones: OpcionesDocumento): Promise<Buffer> {
