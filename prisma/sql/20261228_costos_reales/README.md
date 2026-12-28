@@ -24,7 +24,11 @@ diferencias contra el esquema que correspondía en ninguno de los pasos.
 
 ## Despliegue
 
-> **Estado: pendiente de aplicar en producción.** Requiere autorización.
+> **Estado: aplicada en producción el 28/12/2026 (entre 14:44 y 14:48 UTC)**, proyecto Neon `HDB-JobPlanner`, rama
+> `production`, en una transacción. Estructura idéntica a la probada en local (65 columnas, índices y restricciones, misma
+> huella `fcd60b2e…`). Antes y después: 141 proyectos, 28 proveedores, 1008 materiales, 2296 registros de horas y 1 viaje.
+> Punto para la restauración puntual de Neon: 14:44 UTC (se conserva 6 horas).
+> **No volver a ejecutar `up.sql`**: falta solo desplegar el código (paso 4).
 
 El orden recomendado es primero la base y después el código. Si el código llega antes, no se rompe nada: los costos de
 vehículos y equipos aparecen como no instalados y el resto se calcula igual.

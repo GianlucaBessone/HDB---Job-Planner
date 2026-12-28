@@ -62,7 +62,7 @@ La fase 1 mostraba el margen solo de la mano de obra. Ahora **Proyecto → Costo
 
 ## Para empezar a usarla
 
-1. Aplicar la migración `prisma/sql/20261228_costos_reales` y mergear el PR.
+1. Mergear el PR (la migración ya está aplicada en producción).
 2. Cargar los vehículos y equipos, con fecha desde la que se quiera analizar.
 3. En los proyectos activos, cargar los km y los alquileres.
 4. Revisar los avisos de cada proyecto antes de confiar en el margen.
