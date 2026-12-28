@@ -47,7 +47,7 @@ export default function TarifasManoObraCliente({ clienteId, puedeEditar }: { cli
             });
             const data = await res.json().catch(() => null);
             if (!res.ok) return showToast(data?.error || 'No se pudo guardar', 'error');
-            showToast(valorHora === null ? `${f.nombre}: vuelve al valor de la categoría` : `${f.nombre}: valor del cliente guardado`, 'success');
+            showToast(valorHora === null ? `${f.nombre}: vuelve al valor general` : `${f.nombre}: valor del cliente guardado`, 'success');
             cargar();
         } catch {
             showToast('Error de conexión', 'error');
@@ -60,16 +60,16 @@ export default function TarifasManoObraCliente({ clienteId, puedeEditar }: { cli
 
     return (
         <Panel
-            title="Valor hora por categoría"
-            description="Lo que se le cobra a este cliente por hora según la categoría de cada persona. Vacío: el valor de la categoría."
+            title="Valor hora por posición"
+            description="Lo que se le cobra a este cliente por hora según la posición de cada persona. Vacío: el valor general de la posición."
         >
             {filas.length === 0 ? (
-                <EmptyState title="Sin categorías" description="Se cargan en Presupuestos de servicio → Mano de obra." />
+                <EmptyState title="Sin posiciones" description="Se cargan en Presupuestos de servicio → Mano de obra." />
             ) : (
                 <div className="overflow-x-auto">
                     <table className="w-full text-left text-sm">
                         <thead>
-                            <tr><th scope="col">Categoría</th><th scope="col" className="text-right">Valor de la categoría</th><th scope="col">Valor para este cliente</th></tr>
+                            <tr><th scope="col">Posición</th><th scope="col" className="text-right">Valor general</th><th scope="col">Valor para este cliente</th></tr>
                         </thead>
                         <tbody>
                             {filas.map(f => {
@@ -86,7 +86,7 @@ export default function TarifasManoObraCliente({ clienteId, puedeEditar }: { cli
                                                     className="input w-40"
                                                     inputMode="decimal"
                                                     aria-label={`Valor hora de ${f.nombre} para este cliente`}
-                                                    placeholder="Valor de la categoría"
+                                                    placeholder="Valor general"
                                                     value={valores[f.id] ?? ''}
                                                     onChange={e => setValores(v => ({ ...v, [f.id]: e.target.value }))}
                                                     disabled={!puedeEditar}
@@ -106,7 +106,7 @@ export default function TarifasManoObraCliente({ clienteId, puedeEditar }: { cli
                 </div>
             )}
             <p className="mt-3 text-xs text-muted-foreground">
-                Orden de la regla: excepción del cliente para una persona (Portal y OT → Tarifas) → valor del cliente para la categoría → valor de la categoría → valor por defecto (Proyectos → Ajustes → Mano de obra).
+                Orden de la regla: valor del proyecto (en sus Costos, si no viene de un presupuesto) → excepción del cliente para una persona (Portal y OT → Tarifas) → valor del cliente para la posición → valor general de la posición → valor por defecto (Proyectos → Ajustes → Mano de obra).
             </p>
         </Panel>
     );

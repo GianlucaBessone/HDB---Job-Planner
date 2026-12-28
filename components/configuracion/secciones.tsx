@@ -78,15 +78,15 @@ export function OSSection() {
     return (
         <div className="space-y-6 max-w-lg">
             <div>
-                <h3 className="text-xl font-bold text-slate-800 dark:text-slate-100">Mano de obra</h3>
-                <p className="text-sm text-slate-500 dark:text-slate-400 font-medium">Valor de la hora para el costo de los proyectos y el cobro de las órdenes de servicio.</p>
+                <h3 className="text-xl font-bold text-slate-800 dark:text-slate-100">Valor de la hora que se cobra</h3>
+                <p className="text-sm text-slate-500 dark:text-slate-400 font-medium">Lo que se le cobra al cliente en proyectos sin presupuesto y órdenes de servicio.</p>
             </div>
 
             <div className="space-y-4 bg-background text-foreground p-6 rounded-2xl border border-slate-100 dark:border-slate-800">
                 <div>
                     <h4 className="font-bold text-slate-800 dark:text-slate-100">Valor hora por defecto</h4>
                     <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                        Se usa cuando la persona no tiene categoría de mano de obra (o su categoría no tiene valor) y el cliente no tiene un valor propio. También es el valor inicial al cobrar una orden de servicio.
+                        Se usa cuando la persona no tiene posición (o su posición no tiene valor) y ni el proyecto ni el cliente tienen un valor propio. También es el valor inicial al cobrar una orden de servicio.
                     </p>
                 </div>
                 <div className="relative">

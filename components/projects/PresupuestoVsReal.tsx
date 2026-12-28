@@ -2,6 +2,7 @@
 
 import { AlertTriangle, ShieldAlert } from 'lucide-react';
 import Link from 'next/link';
+import type { CostoManoObra } from '@/components/projects/ProjectCostModal';
 import { Badge, Panel, Stat } from '@/components/ui';
 import { pesos, horasTxt, fechaCorta } from '@/components/presupuestosServicio/cliente';
 
@@ -17,7 +18,12 @@ function Barra({ valor }: { valor: number }) {
 }
 
 /** Reporte presupuestado vs. real (datos de /api/projects/[id]/presupuesto-vs-real). */
-export default function PresupuestoVsReal({ data }: { data: any }) {
+export default function PresupuestoVsReal({ data, costoManoObra = null }: {
+    data: any;
+    /** Costo de la mano de obra; null sin permiso para verlo. */
+    costoManoObra?: CostoManoObra | null;
+}) {
+    const veCosto = Boolean(costoManoObra?.disponible);
     const { horas, materiales, monto, presupuesto } = data;
     const alertaHoras = horas.avance > 0 && horas.porcentajeConsumido - horas.avance > 0.1;
 
@@ -93,17 +99,20 @@ export default function PresupuestoVsReal({ data }: { data: any }) {
             </Panel>
 
             <Panel title="Monto (neto, sin IVA)" bodyClassName="p-0">
+                <div className="overflow-x-auto">
                 <table className="w-full">
-                    <thead><tr><th className="text-left !pl-4">Concepto</th><th className="text-right">Presupuestado</th><th className="text-right">Real valorizado</th></tr></thead>
+                    <thead><tr><th className="text-left !pl-4">Concepto</th><th className="text-right">Presupuestado</th><th className="text-right">Real valorizado</th>{veCosto && <th className="text-right">Costo real</th>}{veCosto && <th className="text-right">Margen</th>}</tr></thead>
                     <tbody>
-                        <tr><td className="!pl-4">Mano de obra <span className="text-xs text-slate-500">· {horas.presupuestadas} h → {horas.consumidas} h</span></td><td className="text-right tabular-nums">{pesos(monto.presupuestado.manoObra, 0)}</td><td className="text-right tabular-nums">{pesos(monto.real.manoObra, 0)}</td></tr>
-                        <tr><td className="!pl-4">Materiales</td><td className="text-right tabular-nums">{pesos(monto.presupuestado.materiales, 0)}</td><td className="text-right tabular-nums">{pesos(monto.real.materiales, 0)}</td></tr>
-                        <tr className="font-semibold"><td className="!pl-4">Total</td><td className="text-right tabular-nums">{pesos(monto.presupuestado.total, 0)}</td><td className="text-right tabular-nums">{pesos(monto.real.total, 0)}</td></tr>
+                        <tr><td className="!pl-4">Mano de obra <span className="text-xs text-slate-500">· {horas.presupuestadas} h → {horas.consumidas} h</span></td><td className="text-right tabular-nums">{pesos(monto.presupuestado.manoObra, 0)}</td><td className="text-right tabular-nums">{pesos(monto.real.manoObra, 0)}</td>{veCosto && <td className="text-right tabular-nums">{pesos(costoManoObra!.total, 0)}</td>}{veCosto && <td className="text-right tabular-nums">{pesos(costoManoObra!.margen.importe, 0)}</td>}</tr>
+                        <tr><td className="!pl-4">Materiales</td><td className="text-right tabular-nums">{pesos(monto.presupuestado.materiales, 0)}</td><td className="text-right tabular-nums">{pesos(monto.real.materiales, 0)}</td>{veCosto && <td className="text-right">—</td>}{veCosto && <td className="text-right">—</td>}</tr>
+                        <tr className="font-semibold"><td className="!pl-4">Total</td><td className="text-right tabular-nums">{pesos(monto.presupuestado.total, 0)}</td><td className="text-right tabular-nums">{pesos(monto.real.total, 0)}</td>{veCosto && <td className="text-right">—</td>}{veCosto && <td className="text-right">—</td>}</tr>
                     </tbody>
                 </table>
+                </div>
                 <p className="px-4 py-3 text-xs text-slate-500 dark:text-slate-400">
-                    Valorizado con los precios del presupuesto. Las horas reales no tienen categoría, así que se valorizan al promedio del presupuesto ({pesos(monto.valorHoraPromedio, 0)}/h).
-                    El costo interno con el valor de mano de obra de Proyectos → Ajustes sigue en la pestaña Costo real, sin cambios.
+                    Real valorizado: las horas consumidas al valor hora promedio del presupuesto ({pesos(monto.valorHoraPromedio, 0)}/h, extras ×2).
+                    {veCosto && ' Costo real: lo que le costó a la empresa cada persona. El margen es lo cotizado menos ese costo; los materiales todavía no tienen costo.'}
+                    {veCosto && costoManoObra!.horasSinCosto > 0 && ` Faltan sumar ${costoManoObra!.horasSinCosto} h sin costo cargado.`}
                 </p>
             </Panel>
         </div>

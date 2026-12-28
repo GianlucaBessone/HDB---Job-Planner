@@ -87,7 +87,7 @@ function Ficha() {
         <div className="w-full space-y-5">
             <ModuleHeader
                 title={ficha.propia ? `Mi ficha · ${p.nombreCompleto}` : p.nombreCompleto}
-                description={[p.posicion || 'Sin puesto', ROL[p.role] || p.role, ant ? `${ant} en la empresa` : null, p.activo ? null : 'Inactivo', p.enVacaciones ? 'De vacaciones' : null]
+                description={[p.posicion || 'Sin cargo', ROL[p.role] || p.role, ant ? `${ant} en la empresa` : null, p.activo ? null : 'Inactivo', p.enVacaciones ? 'De vacaciones' : null]
                     .filter(Boolean)
                     .join(' · ')}
                 icon={<UserRound className="w-5 h-5" />}
@@ -130,7 +130,7 @@ function Ficha() {
                             <Dato titulo="Número de legajo" valor={p.legajo || '—'} />
                             <Dato titulo="Ingreso" valor={p.fechaIngreso ? `${fechaCorta(p.fechaIngreso)}${ant ? ` (${ant})` : ''}` : '—'} />
                             <Dato titulo="Rol" valor={ROL[p.role] || p.role} />
-                            <Dato titulo="Categoría de mano de obra" valor={p.categoriaManoObra || '—'} />
+                            <Dato titulo="Posición" valor={p.categoriaManoObra || '—'} />
                         </dl>
                     </Panel>
                     {ficha.viajes && r.viajesActivos > 0 && (

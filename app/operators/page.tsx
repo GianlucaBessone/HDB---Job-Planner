@@ -31,6 +31,7 @@ import { useViewState } from '@/lib/hooks/useViewState';
 import { useCommandStore } from '@/lib/store/useCommandStore';
 import { useRef } from 'react';
 import AccesosDialog from '@/components/operators/AccesosDialog';
+import CostoPersona from '@/components/manoObra/CostoPersona';
 import { useAcceso, useAccessStore } from '@/lib/store/useAccessStore';
 import { puedeFuncion } from '@/lib/permisos';
 
@@ -406,7 +407,7 @@ export default function OperatorsPage() {
                                         />
                                     </div>
                                     <div className="space-y-2">
-                                        <label className="px-1 text-[13px] font-medium text-slate-700 dark:text-slate-200">Cargo / Posición (Firma)</label>
+                                        <label className="px-1 text-[13px] font-medium text-slate-700 dark:text-slate-200">Cargo (para firmas)</label>
                                         <input
                                             type="text"
                                             className="w-full bg-card text-foreground border border-slate-200 dark:border-slate-700 rounded-2xl py-4 px-5 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all font-medium disabled:opacity-50"
@@ -420,20 +421,23 @@ export default function OperatorsPage() {
 
                                 {categoriasMO.length > 0 && (
                                     <div className="space-y-2">
-                                        <label htmlFor="op-categoria-mo" className="px-1 text-[13px] font-medium text-slate-700 dark:text-slate-200">Categoría de mano de obra</label>
+                                        <label htmlFor="op-posicion" className="px-1 text-[13px] font-medium text-slate-700 dark:text-slate-200">Posición</label>
                                         <select
-                                            id="op-categoria-mo"
+                                            id="op-posicion"
                                             className="input"
                                             value={formData.manoObraCategoriaId || ''}
                                             onChange={e => setFormData({ ...formData, manoObraCategoriaId: e.target.value })}
                                             disabled={!gestionaUsuarios}
                                         >
-                                            <option value="">Sin categoría (valor por defecto)</option>
+                                            <option value="">Sin posición</option>
                                             {categoriasMO.map(c => <option key={c.id} value={c.id}>{c.nombre}</option>)}
                                         </select>
-                                        <p className="px-1 text-xs text-muted-foreground">Define el valor hora en órdenes y costos. Cada cliente puede tener su propio valor por categoría.</p>
+                                        <p className="px-1 text-xs text-muted-foreground">
+                                            Define cuánto se cobra y cuánto cuesta su hora. Si la cambiás, rige desde hoy: lo ya trabajado no se modifica.
+                                        </p>
                                     </div>
                                 )}
+                                {editingOperator && categoriasMO.length > 0 && <CostoPersona operatorId={editingOperator.id} nombre={editingOperator.nombreCompleto} onCambio={posicionId => { setFormData((f: any) => ({ ...f, manoObraCategoriaId: posicionId || '' })); loadData(true); }} />}
 
                                 <div className="space-y-2">
                                     <label className="px-1 text-[13px] font-medium text-slate-700 dark:text-slate-200">PIN / Contraseña</label>

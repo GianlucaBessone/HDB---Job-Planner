@@ -6,6 +6,7 @@ import { ArrowRight, Landmark, Save, Settings } from 'lucide-react';
 import ModuleHeader from '@/components/ModuleHeader';
 import ClientConfigModal from '@/components/ot/ClientConfigModal';
 import OrdenesPorCargar from '@/components/ventas/cuentas-corrientes/OrdenesPorCargar';
+import RecargoCosto from '@/components/manoObra/RecargoCosto';
 import TarifasManoObraCliente from '@/components/clientes/TarifasManoObraCliente';
 import { Badge, EmptyState, ErrorState, Input, LoadingState, Panel, Select, Stat } from '@/components/ui';
 import { showToast } from '@/components/Toast';
@@ -103,6 +104,7 @@ export default function FichaClientePage({ params }: { params: Promise<{ id: str
                 <div className="space-y-6">
                     <PestanaComercial ficha={ficha} puedeEditar={puedeEditar} onGuardado={cargar} />
                     {puedeEditar && <TarifasManoObraCliente clienteId={ficha.id} puedeEditar={puedeEditar} />}
+                    <RecargoCosto tipo="cliente" id={ficha.id} nombre={ficha.nombre} />
                 </div>
             )}
             {pestana === 'portal' && (

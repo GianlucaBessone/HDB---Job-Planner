@@ -70,6 +70,10 @@ model Project {
   proyectoTareas         ProyectoTarea[]
   asignacionesOperadores ProyectoAsignacion[]
 
+  // Mano de obra (relaciones inversas: no agregan columnas a Project)
+  tarifasManoObra   ProyectoTarifa[]
+  recargosCostoHora RecargoCostoHora[]
+
   @@index([qrToken])
 }
 
@@ -235,6 +239,10 @@ model Operator {
 
   // Proyectos: operadores asignados desde el wizard de creación
   proyectoAsignaciones ProyectoAsignacion[]
+
+  // Costos de mano de obra (relaciones inversas: no agregan columnas a Operator)
+  condicionesLaborales OperadorCondicion[]
+  tarifasProyecto      ProyectoTarifa[]
 }
 
 model FavoriteBlock {
@@ -295,6 +303,9 @@ model HdbClient {
 
   // Presupuestos de servicio
   presupuestosServicio PresupuestoServicio[]
+
+  // Recargo sobre el costo hora al trabajar para el cliente
+  recargosCostoHora RecargoCostoHora[]
 
   @@index([listaPrecioId])
   @@index([cuit])
@@ -4162,6 +4173,11 @@ model ManoObraCategoria {
   lineas         PresupuestoServicioManoObra[]
   operadores     Operator[]
   tarifasCliente ClienteTarifaCategoria[]
+
+  // Costo, posición por persona y valor por proyecto
+  costos             CostoHoraCategoria[]
+  condiciones        OperadorCondicion[]
+  tarifasPorProyecto ProyectoTarifa[]
 }
 
 /// Valor hora de una categoría de mano de obra para un cliente (P20). Si no hay, vale el de la categoría.
@@ -4177,6 +4193,91 @@ model ClienteTarifaCategoria {
 
   @@unique([clientId, categoriaId])
   @@index([categoriaId])
+}
+
+// ════════════════════════════════════════════════════════════════════
+// COSTOS DE MANO DE OBRA (costos de proyectos, fase 1)
+// Tablas nuevas y aditivas. Migración: prisma/sql/20261228_costos_mano_obra
+// `ManoObraCategoria.valorHora` es lo que se cobra; el costo (lo que paga la empresa) vive acá, con
+// fecha de vigencia: cada hora se costea con lo que regía ese día. Regla en lib/manoObra/costo.ts.
+// Son datos sensibles: solo se leen con la función mano_obra.costos_ver.
+// ════════════════════════════════════════════════════════════════════
+
+/// Costo hora de una posición (ManoObraCategoria) desde una fecha.
+model CostoHoraCategoria {
+  id              String            @id @default(cuid())
+  categoriaId     String
+  categoria       ManoObraCategoria @relation(fields: [categoriaId], references: [id], onDelete: Cascade)
+  vigenteDesde    String // YYYY-MM-DD
+  costoHora       Float
+  creadoPorNombre String?
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+
+  @@unique([categoriaId, vigenteDesde])
+}
+
+/// Posición de una persona desde una fecha y, si cobra distinto, su costo hora propio (null = el de la posición).
+model OperadorCondicion {
+  id              String             @id @default(cuid())
+  operatorId      String
+  operator        Operator           @relation(fields: [operatorId], references: [id], onDelete: Cascade)
+  vigenteDesde    String // YYYY-MM-DD
+  categoriaId     String?
+  categoria       ManoObraCategoria? @relation(fields: [categoriaId], references: [id], onDelete: SetNull)
+  costoHora       Float?
+  creadoPorNombre String?
+  createdAt       DateTime           @default(now())
+  updatedAt       DateTime           @updatedAt
+
+  @@unique([operatorId, vigenteDesde])
+  @@index([categoriaId])
+}
+
+/// Recargo (%) sobre el costo hora al trabajar para un cliente o en un proyecto. Va uno de los dos; gana el del proyecto.
+model RecargoCostoHora {
+  id              String     @id @default(cuid())
+  clientId        String?
+  client          HdbClient? @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  projectId       String?
+  project         Project?   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  vigenteDesde    String // YYYY-MM-DD
+  porcentaje      Float
+  creadoPorNombre String?
+  createdAt       DateTime   @default(now())
+  updatedAt       DateTime   @updatedAt
+
+  @@unique([clientId, vigenteDesde])
+  @@unique([projectId, vigenteDesde])
+}
+
+/// Cuánto cuesta una hora extra respecto de una normal, desde una fecha. Sin filas: 2.
+model FactorCostoExtra {
+  id              String   @id @default(cuid())
+  vigenteDesde    String   @unique // YYYY-MM-DD
+  factor          Float
+  creadoPorNombre String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+}
+
+/// Valor hora que se le cobra al cliente en un proyecto sin presupuesto, por posición o por persona (va uno de los dos).
+model ProyectoTarifa {
+  id          String             @id @default(cuid())
+  projectId   String
+  project     Project            @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  categoriaId String?
+  categoria   ManoObraCategoria? @relation(fields: [categoriaId], references: [id], onDelete: Cascade)
+  operatorId  String?
+  operator    Operator?          @relation(fields: [operatorId], references: [id], onDelete: Cascade)
+  valorHora   Float
+  createdAt   DateTime           @default(now())
+  updatedAt   DateTime           @updatedAt
+
+  @@unique([projectId, categoriaId])
+  @@unique([projectId, operatorId])
+  @@index([categoriaId])
+  @@index([operatorId])
 }
 
 // Cabecera estable del presupuesto. El contenido vive en sus versiones.

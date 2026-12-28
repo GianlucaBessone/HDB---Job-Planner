@@ -18,6 +18,8 @@ export const TABLAS_PROTEGIDAS: Record<string, string> = {
     IdempotencyKey: 'tabla interna',
     QrTokenHistory: 'historial de tokens QR',
     TicketAgenteToken: 'tokens de agentes',
+    CostoHoraCategoria: 'costo de mano de obra (información de sueldos)',
+    OperadorCondicion: 'costo de mano de obra (información de sueldos)',
     AiConversation: 'conversaciones privadas con el asistente',
     AiConversationMessage: 'conversaciones privadas con el asistente',
 };
