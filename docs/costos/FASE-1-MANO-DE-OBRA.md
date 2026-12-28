@@ -59,7 +59,7 @@ Los dos vienen solo para administradores. Sin ellos no se muestra tampoco el tot
 
 ## Para empezar a usarla
 
-1. Aplicar la migración (`prisma/sql/20261228_costos_mano_obra/README.md`).
+1. Mergear el PR (la migración ya está aplicada en producción).
 2. Cargar el costo de cada posición, con fecha desde la que se quiera analizar.
 3. Revisar la posición de cada persona y cargar los costos propios que hagan falta.
 4. Cargar los recargos de clientes.

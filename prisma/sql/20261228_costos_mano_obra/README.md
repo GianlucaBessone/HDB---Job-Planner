@@ -25,7 +25,11 @@ Base local PostgreSQL 16 con el esquema de `main`: ida, vuelta e ida otra vez. E
 
 ## Despliegue
 
-> **Estado: sin aplicar en producción.**
+> **Estado: aplicada en producción el 28/12/2026 (entre 13:42 y 13:48 UTC)**, proyecto Neon `HDB-JobPlanner`, rama
+> `production`, en una transacción. Estructura idéntica a la probada en local (66 columnas, índices y restricciones, misma
+> huella). Antes y después: 28 personas con la misma huella de `Operator` (`ab27f987…`), 141 proyectos, 45 clientes y
+> 2296 registros de horas. Punto para la restauración puntual de Neon: 13:42 UTC (se conserva 6 horas).
+> **No volver a ejecutar `up.sql`**: falta solo desplegar el código (paso 4).
 
 El orden recomendado es primero la base y después el código. Si el código llega antes, no se rompe nada: los costos
 aparecen como no instalados y la venta se calcula como siempre.
