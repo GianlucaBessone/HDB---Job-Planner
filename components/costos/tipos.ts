@@ -1,0 +1,81 @@
+import type { Cuenta } from '@/lib/costos/calculo';
+import type { OrigenTarifa } from '@/lib/manoObra/etiquetas';
+
+/** Respuesta de GET /api/projects/[id]/cost. */
+export interface CostoManoObra {
+    disponible: boolean;
+    total: number;
+    margen: { importe: number; porcentaje: number | null };
+    horasSinCosto: number;
+    aproximado: boolean;
+    recargo: { porcentaje: number; origen: 'proyecto' | 'cliente' } | null;
+    factorExtra: number;
+}
+
+export interface CargaProyecto {
+    id: string;
+    rubro: string;
+    recursoId: string | null;
+    recurso: { nombre: string; identificacion: string | null; propiedad: string } | null;
+    descripcion: string;
+    fecha: string;
+    fechaHasta: string | null;
+    enCurso: boolean;
+    cantidad: number;
+    unidad: string;
+    costoUnitario: number;
+    total: number;
+    comprobante: string | null;
+    observaciones: string | null;
+    creadoPorNombre: string | null;
+}
+
+export interface ViajeProyecto { id: string; codigo: string; motivo: string; estado: string; fechaInicio: string; fechaFin: string; km: number | null; total: number; combustible: number }
+
+export interface MaterialCosto {
+    id: string;
+    name: string;
+    codigo: string | null;
+    unidad: string;
+    cantidad: number;
+    precioUnitario: number;
+    subtotal: number;
+    costoUnitario: number | null;
+    costoTotal: number | null;
+    origenCosto: 'manual' | 'catalogo' | null;
+    aproximado: boolean;
+}
+
+export interface CostData {
+    hoy: string;
+    project: { id: string; nombre: string; codigoProyecto: string | null };
+    /** Presupuesto aceptado del que nació: su mano de obra y sus materiales son la venta. */
+    presupuesto: { numero: string; manoObra: number; materiales: number; horas: number } | null;
+    cuenta: Cuenta;
+    personas: {
+        id: string;
+        nombre: string;
+        posicion: string | null;
+        horas: number;
+        horasExtra: number;
+        valorHora: number | null;
+        origenTarifa: OrigenTarifa | null;
+        venta: number | null;
+        // Solo con permiso para ver costos de mano de obra
+        costoHora?: number | null;
+        costo?: number;
+        horasSinCosto?: number;
+        aproximado?: boolean;
+    }[];
+    materials: MaterialCosto[];
+    preciosConIva: boolean;
+    viajes: ViajeProyecto[];
+    /** null: falta aplicar la migración. */
+    cargas: CargaProyecto[] | null;
+    resumen: { horas: number; horasExtra: number; horasDevolucion: number; horasOT: number; ventaManoObra: number; ventaMateriales: number };
+    /** null sin permiso para ver el costo de mano de obra. */
+    costoManoObra: CostoManoObra | null;
+    faltantes: { horasSinCosto: number; materialesSinCosto: number; materialesAproximados: number; viajesSinRendir: number; alquileresAbiertos: number; combustibleRepetido: number };
+    finalizado: boolean;
+    hasPendingReturns?: boolean;
+}

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { exigirAcceso } from '@/lib/permisosServer';
-import { manoObraDeProyecto } from '@/lib/manoObra/proyecto';
+import { cuentaDeProyecto } from '@/lib/costos/proyecto';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -23,78 +23,20 @@ export async function GET(req: NextRequest, { params: paramsPromise }: { params:
             return NextResponse.json({ error: 'Proyecto no encontrado' }, { status: 404 });
         }
 
-        // Mano de obra: lo que se cobra y, solo con `mano_obra.costos_ver`, lo que costó
-        const mo = await manoObraDeProyecto(project);
-        const veCostos = acceso.puede('mano_obra.costos_ver') || acceso.puede('mano_obra.costos_gestionar');
-
-        // Fetch materials
-        const materialesProyecto = await prisma.materialProyecto.findMany({
-            where: { proyectoId: id },
-            include: {
-                usos: true,
-                devoluciones: true
-            }
-        });
-
-        const hasPendingReturns = materialesProyecto.some(m => 
-            m.devoluciones && m.devoluciones.some(d => 
-                d.estado === 'pendiente' || d.estado === 'delegacion_pendiente'
-            )
-        );
-
-        const materialMap = new Map<string, { id: string, name: string, codigo: string | null, unidad: string, cantidad: number, precioUnitario: number }>();
-
-        for (const m of materialesProyecto) {
-            const cantidadUsada = m.usos && m.usos.length > 0 
-                ? m.usos.reduce((acc, uso) => acc + uso.cantidadUtilizada, 0)
-                : m.cantidadEntregada;
-
-            const key = m.codigo || m.nombre;
-            if (!materialMap.has(key)) {
-                materialMap.set(key, {
-                    id: m.codigo || m.id,
-                    name: m.nombre,
-                    codigo: m.codigo,
-                    unidad: m.unidad,
-                    cantidad: 0,
-                    precioUnitario: m.precioVenta || 0
-                });
-            }
-            materialMap.get(key)!.cantidad += cantidadUsada;
-        }
-
-        let totalMaterialsCost = 0;
-        const materials = Array.from(materialMap.values())
-            .filter(m => m.cantidad > 0)
-            .map(m => {
-                const costo = m.cantidad * m.precioUnitario;
-                totalMaterialsCost += costo;
-                return {
-                    ...m,
-                    costo
-                };
-            })
-            .sort((a, b) => {
-                if (a.codigo && b.codigo) {
-                    const numA = parseInt(a.codigo, 10);
-                    const numB = parseInt(b.codigo, 10);
-                    if (!isNaN(numA) && !isNaN(numB)) {
-                        return numA - numB;
-                    }
-                    return a.codigo.localeCompare(b.codigo, undefined, { numeric: true });
-                }
-                if (a.codigo) return -1;
-                if (b.codigo) return 1;
-                return a.name.localeCompare(b.name);
-            });
+        const c = await cuentaDeProyecto(project);
+        const { mo, mat } = c;
+        // El costo de mano de obra es información de sueldos: sin permiso no va ni sumado al total
+        const veManoObra = acceso.puede('mano_obra.costos_ver') || acceso.puede('mano_obra.costos_gestionar');
 
         return NextResponse.json({
+            hoy: c.hoy,
             project: {
                 id: project.id,
                 nombre: project.nombre,
                 codigoProyecto: project.codigoProyecto
             },
             presupuesto: mo.presupuesto,
+            cuenta: c.cuenta(veManoObra),
             personas: mo.personas.map(p => ({
                 id: p.operatorId,
                 nombre: p.nombre,
@@ -105,20 +47,25 @@ export async function GET(req: NextRequest, { params: paramsPromise }: { params:
                 valorHora: mo.presupuesto ? null : p.tarifa.valorHora,
                 origenTarifa: mo.presupuesto ? null : p.tarifa.origen,
                 venta: mo.presupuesto ? null : p.venta,
-                ...(veCostos ? { costoHora: p.costoHora, costo: p.costo, origenCosto: p.origenCosto, horasSinCosto: p.horasSinCosto, aproximado: p.aproximado } : {}),
+                ...(veManoObra ? { costoHora: p.costoHora, costo: p.costo, origenCosto: p.origenCosto, horasSinCosto: p.horasSinCosto, aproximado: p.aproximado } : {}),
             })),
-            materials,
+            materials: mat.materiales,
+            preciosConIva: mat.preciosConIva,
+            viajes: c.viajes,
+            /** null: faltan las tablas de costos cargados. */
+            cargas: c.cargas,
             resumen: {
                 horas: mo.horas,
                 horasExtra: mo.horasExtra,
                 horasDevolucion: mo.horasDevolucion,
                 horasOT: mo.horasOT,
                 ventaManoObra: mo.venta,
-                ventaMateriales: totalMaterialsCost,
+                ventaMateriales: mat.venta,
             },
-            costoManoObra: veCostos ? mo.costo : null,
-            finalizado: project.estado === 'finalizado',
-            hasPendingReturns
+            costoManoObra: veManoObra ? mo.costo : null,
+            faltantes: { ...c.faltantes, horasSinCosto: veManoObra ? c.faltantes.horasSinCosto : 0 },
+            finalizado: c.finalizado,
+            hasPendingReturns: mat.devolucionesPendientes
         }, { headers: { 'Cache-Control': 'private, no-store' } });
     } catch (e) {
         console.error('Error fetching project cost:', e);

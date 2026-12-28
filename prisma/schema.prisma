@@ -73,6 +73,8 @@ model Project {
   // Mano de obra (relaciones inversas: no agregan columnas a Project)
   tarifasManoObra   ProyectoTarifa[]
   recargosCostoHora RecargoCostoHora[]
+  costosReales ProyectoCosto[]
+  materialesCosto ProyectoMaterialCosto[]
 
   @@index([qrToken])
 }
@@ -2943,6 +2945,7 @@ model ProveedorVentas {
   productos      ProductoProveedorVentas[]
   facturas       FacturaConsumo[]
   ordenesCompra  OrdenCompra[]
+  recursosCosto RecursoCosto[]
 
   @@index([codigo])
   @@index([razonSocial])
@@ -4729,4 +4732,85 @@ model InformeOperativo {
   @@unique([tipo, periodoDesde])
   @@index([tipo, periodoHasta])
   @@index([estado])
+}
+
+// ─── Costos reales de proyectos, fase 2 (docs/costos) ───────────────────────
+// Lo que le cuesta a la empresa, sin IVA. Fechas en texto YYYY-MM-DD, como TimeEntry.fecha.
+
+// Vehículo o equipo (elevador, hidrogrúa…), propio o alquilado, con su costo por km, hora, día, semana o mes.
+model RecursoCosto {
+  id              String   @id @default(cuid())
+  nombre          String
+  clase           String // vehiculo | equipo
+  propiedad       String   @default("propio") // propio | alquilado
+  identificacion  String? // patente o número interno
+  unidad          String // km | hora | dia | semana | mes
+  proveedorId     String?
+  activo          Boolean  @default(true)
+  observaciones   String?
+  creadoPorNombre String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  proveedor ProveedorVentas?       @relation(fields: [proveedorId], references: [id], onDelete: SetNull)
+  costos    RecursoCostoVigencia[]
+  cargas    ProyectoCosto[]
+
+  @@index([proveedorId])
+}
+
+model RecursoCostoVigencia {
+  id              String   @id @default(cuid())
+  recursoId       String
+  vigenteDesde    String
+  costo           Float
+  creadoPorNombre String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  recurso RecursoCosto @relation(fields: [recursoId], references: [id], onDelete: Cascade)
+
+  @@unique([recursoId, vigenteDesde])
+}
+
+// Costo cargado a un proyecto. El costo unitario queda fijo al cargarlo: cambiar el del recurso no lo modifica.
+model ProyectoCosto {
+  id              String   @id @default(cuid())
+  projectId       String
+  rubro           String // vehiculo | equipo | subcontrato | viatico | otro
+  recursoId       String?
+  descripcion     String
+  fecha           String
+  fechaHasta      String?
+  enCurso         Boolean  @default(false) // alquiler abierto: la cantidad se calcula hasta hoy
+  cantidad        Float
+  unidad          String // km | hora | dia | semana | mes | total
+  costoUnitario   Float
+  comprobante     String?
+  observaciones   String?
+  creadoPorId     String?
+  creadoPorNombre String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  project Project       @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  recurso RecursoCosto? @relation(fields: [recursoId], references: [id], onDelete: SetNull)
+
+  @@index([projectId])
+  @@index([recursoId])
+}
+
+// Costo unitario corregido a mano para un material del proyecto. Sin fila: el del catálogo.
+model ProyectoMaterialCosto {
+  id              String   @id @default(cuid())
+  projectId       String
+  clave           String // código del material, o su nombre si no tiene
+  costoUnitario   Float
+  creadoPorNombre String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, clave])
 }

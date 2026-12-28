@@ -138,8 +138,16 @@ async function main() {
         ok('con presupuesto la venta es la cotizada, no se editan valores y el margen sale del costo real');
 
         // ── Fugas ──
-        const s = JSON.stringify([await costo(obra.id, supervisor.id), await costo(cotizada.id, supervisor.id)]);
-        assert.ok(!/costoHora|horasSinCosto|margen|aproximado/.test(s));
+        for (const id of [obra.id, cotizada.id]) {
+            const s = await costo(id, supervisor.id);
+            assert.equal(s.costoManoObra, null);
+            assert.equal(s.cuenta.costo, null);
+            assert.equal(s.cuenta.margen, null);
+            assert.equal(s.cuenta.costoVisible, 0);
+            assert.equal(s.cuenta.filas.find((f: any) => f.id === 'mano_obra').costo, null);
+            assert.equal(s.faltantes.horasSinCosto, 0);
+            assert.ok(s.personas.length > 0 && !/costo|aproximado|horasSinCosto/i.test(JSON.stringify(s.personas)));
+        }
         assert.ok(!/costoHora|condicionesLaborales/.test(JSON.stringify(await (await operadoresGET(req('/api/operators', ana.id))).json())));
         const logs = await prisma.auditLog.findMany({ where: { entity: 'COSTO_MANO_OBRA', userId: admin.id } });
         assert.ok(logs.length > 5 && !/costoHora/.test(JSON.stringify(logs)));
