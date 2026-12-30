@@ -9,6 +9,8 @@ import { showToast } from '@/components/Toast';
 import { safeApiRequest } from '@/lib/offline';
 import { usePlanningStore } from '@/lib/store/usePlanningStore';
 import { cn } from '@/lib/cn';
+import { esFeriado, feriadoEn, seTrabaja } from '@/lib/feriados';
+import { useFeriados } from '@/lib/store/useFeriadosStore';
 
 /**
  * Pestaña Semana de la Agenda del equipo: se eligen los proyectos a planificar en la semana y se asigna gente por día,
@@ -77,10 +79,23 @@ function nombreCorto(nombre: string) {
 
 type Estado = { tipo: 'libre' } | { tipo: 'vacaciones'; hasta: string } | { tipo: 'ocupado'; proyectos: string[] };
 
+/** Nombre del feriado o día no laborable, debajo del encabezado del día. */
+function NombreFeriado({ fecha }: { fecha: string }) {
+    const f = feriadoEn(fecha);
+    if (!f) return null;
+    const texto = seTrabaja(f) ? `No laborable: ${f.nombre}` : f.nombre;
+    return (
+        <span className="block max-w-[140px] truncate font-normal normal-case text-info-700 dark:text-info-300" title={texto}>
+            {texto}
+        </span>
+    );
+}
+
 export default function SemanaPanel({ personas, proyectos }: { personas: Persona[]; proyectos: Proyecto[] }) {
     const blocksByDate = usePlanningStore((s) => s.blocksByDate) as Record<string, Bloque[]>;
     const setBlocksForDate = usePlanningStore((s) => s.setBlocksForDate);
 
+    useFeriados(); // vuelve a dibujar cuando llegan los feriados
     const [lunes, setLunes] = useState(lunesInicial);
     const [conFinDeSemana, setConFinDeSemana] = useState<'habiles' | 'todos'>('habiles');
     const [seleccion, setSeleccion] = useState<string[]>([]);
@@ -248,13 +263,18 @@ export default function SemanaPanel({ personas, proyectos }: { personas: Persona
         setBlocksForDate(fecha, siguientes);
     };
 
-    /** Copia la gente de ese día al resto de los días visibles (sin quien esté de vacaciones). */
+    /** Copia la gente de ese día al resto de los días visibles (sin los feriados ni quien esté de vacaciones). */
     const repetirEnLaSemana = (fecha: string, projectId: string) => {
         const ids = asignadosEn(fecha, projectId);
         let omitidos = 0;
         let dobles = 0;
+        const feriados: string[] = [];
         for (const f of dias) {
             if (f === fecha) continue;
+            if (esFeriado(f)) {
+                feriados.push(cabeceraDia(f).fecha);
+                continue;
+            }
             const disponibles = ids.filter((id) => estadoDe(f, id).tipo !== 'vacaciones');
             omitidos += ids.length - disponibles.length;
             dobles += disponibles.filter((id) => {
@@ -264,6 +284,7 @@ export default function SemanaPanel({ personas, proyectos }: { personas: Persona
             fijarAsignados(f, projectId, disponibles);
         }
         const avisos = [
+            feriados.length ? `Sin copiar al feriado del ${feriados.join(' y ')}` : '',
             omitidos ? `${omitidos} ${omitidos === 1 ? 'asignación quedó afuera' : 'asignaciones quedaron afuera'} por vacaciones` : '',
             dobles ? `${dobles} ${dobles === 1 ? 'quedó' : 'quedaron'} en dos proyectos el mismo día (en amarillo)` : '',
         ].filter(Boolean);
@@ -315,7 +336,9 @@ export default function SemanaPanel({ personas, proyectos }: { personas: Persona
     };
     const libresEn = (f: string) => personas.filter((p) => estadoDe(f, p.id).tipo === 'libre').length;
 
-    const personasDisp = filtroDisp === 'libres' ? personas.filter((p) => dias.some((f) => estadoDe(f, p.id).tipo === 'libre')) : personas;
+    // Los feriados no cuentan como días disponibles, pero se puede asignar gente igual (guardias, urgencias)
+    const laborables = dias.filter((f) => !esFeriado(f));
+    const personasDisp = filtroDisp === 'libres' ? personas.filter((p) => laborables.some((f) => estadoDe(f, p.id).tipo === 'libre')) : personas;
 
     const opcionesProyecto = useMemo(() => {
         const elegidos = new Set(seleccion);
@@ -408,8 +431,9 @@ export default function SemanaPanel({ personas, proyectos }: { personas: Persona
                                                             {c.dia} {c.fecha}
                                                         </span>
                                                         <span className="block font-normal normal-case text-muted-foreground">
-                                                            {libresEn(f)} {libresEn(f) === 1 ? 'libre' : 'libres'}
+                                                            {esFeriado(f) ? 'Feriado' : `${libresEn(f)} ${libresEn(f) === 1 ? 'libre' : 'libres'}`}
                                                         </span>
+                                                        <NombreFeriado fecha={f} />
                                                     </th>
                                                 );
                                             })}
@@ -504,6 +528,7 @@ export default function SemanaPanel({ personas, proyectos }: { personas: Persona
                                                 return (
                                                     <th key={f} scope="col" className={cn('text-left px-2 py-2', f === hoy && 'text-primary')}>
                                                         {c.dia} {c.fecha}
+                                                        <NombreFeriado fecha={f} />
                                                     </th>
                                                 );
                                             })}
@@ -514,7 +539,7 @@ export default function SemanaPanel({ personas, proyectos }: { personas: Persona
                                     </thead>
                                     <tbody>
                                         {personasDisp.map((p) => {
-                                            const libres = dias.filter((f) => estadoDe(f, p.id).tipo === 'libre').length;
+                                            const libres = laborables.filter((f) => estadoDe(f, p.id).tipo === 'libre').length;
                                             return (
                                                 <tr key={p.id} className="border-t border-border align-top">
                                                     <td className="sticky left-0 z-10 bg-card text-left px-4 py-2 text-[13px] text-foreground">
@@ -524,7 +549,9 @@ export default function SemanaPanel({ personas, proyectos }: { personas: Persona
                                                         const e = estadoDe(f, p.id);
                                                         return (
                                                             <td key={f} className="px-2 py-1.5">
-                                                                {e.tipo === 'libre' ? (
+                                                                {e.tipo === 'libre' && esFeriado(f) ? (
+                                                                    <Badge tone="neutral">Feriado</Badge>
+                                                                ) : e.tipo === 'libre' ? (
                                                                     <Badge tone="success" dot>
                                                                         Libre
                                                                     </Badge>
@@ -549,7 +576,7 @@ export default function SemanaPanel({ personas, proyectos }: { personas: Persona
                                                     })}
                                                     <td className="px-4 py-1.5 text-right tabular-nums">
                                                         <span className={cn(libres === 0 ? 'text-muted-foreground' : 'text-success-700 dark:text-success-300 font-medium')}>{libres}</span>
-                                                        <span className="text-muted-foreground"> / {dias.length}</span>
+                                                        <span className="text-muted-foreground"> / {laborables.length}</span>
                                                     </td>
                                                 </tr>
                                             );

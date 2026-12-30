@@ -14,11 +14,13 @@
  * - `mensual`: un día del mes (el 29, 30 o 31 caen el último día en los meses más cortos), el último día, o una
  *   regla de calendario ("primer lunes", "último día hábil"), a una o varias horas.
  *
- * "Día hábil" es de lunes a viernes; los feriados no se consideran.
+ * "Día hábil" (primer, último…) es de lunes a viernes sin los feriados nacionales (lib/feriados.ts). La opción "De lunes
+ * a viernes" de la diaria corre también los feriados, como dice su nombre.
  * Sin dependencias nuevas: el calendario se calcula con `zonaHoraria.ts` (date-fns-tz). Corre igual en el servidor
  * y en el navegador, así lo que muestra el editor es lo que va a hacer el cron.
  */
 import { z } from 'zod';
+import { esDiaHabil } from '@/lib/feriados';
 import {
     type FechaCalendario,
     instanteLocal,
@@ -159,7 +161,8 @@ export function diaSemana(f: FechaCalendario): number {
     return new Date(Date.UTC(f.anio, f.mes - 1, f.dia)).getUTCDay();
 }
 
-const esHabil = (f: FechaCalendario) => { const d = diaSemana(f); return d >= 1 && d <= 5; };
+const esLunesAViernes = (f: FechaCalendario) => { const d = diaSemana(f); return d >= 1 && d <= 5; };
+const esHabil = (f: FechaCalendario) => esDiaHabil(new Date(Date.UTC(f.anio, f.mes - 1, f.dia)).toISOString().slice(0, 10));
 
 function coincideMensual(regla: ReglaMensual, f: FechaCalendario): boolean {
     const ultimo = ultimoDiaDelMes(f.anio, f.mes);
@@ -205,7 +208,7 @@ export function horasDelDia(p: Programacion, f: FechaCalendario): string[] {
             return resultado;
         }
         case 'diaria':
-            return p.soloHabiles && !esHabil(f) ? [] : [...p.horas].sort();
+            return p.soloHabiles && !esLunesAViernes(f) ? [] : [...p.horas].sort();
         case 'semanal':
             return p.dias.includes(dia) ? [...p.horas].sort() : [];
         case 'mensual':

@@ -6,7 +6,9 @@
  * Las vacaciones no tienen fechas en el sistema: se informan como "de vacaciones hoy".
  */
 import { prisma } from '@/lib/prisma';
-import { esFecha, sumarDias, esDiaHabil } from '@/lib/presupuestosServicio/calculos';
+import { esFecha, sumarDias } from '@/lib/presupuestosServicio/calculos';
+import { esDiaHabil } from '@/lib/feriados';
+import { cargarFeriados } from '@/lib/feriadosServidor';
 import { ErrorNegocio } from '@/lib/presupuestosServicio/sesion';
 
 export type TipoCelda = 'libre' | 'ocupado' | 'viaje';
@@ -39,6 +41,7 @@ function horasEntre(inicio?: string | null, fin?: string | null): number {
 export async function calcularDisponibilidad(params: { desde: string; hasta: string; excluirProyectoId?: string | null; soloHabiles?: boolean }) {
     const { desde, hasta } = params;
     if (!esFecha(desde) || !esFecha(hasta) || hasta < desde) throw new ErrorNegocio('Rango de fechas inválido');
+    await cargarFeriados();
     const dias: string[] = [];
     for (let f = desde; f <= hasta; f = sumarDias(f, 1)) {
         if (params.soloHabiles === false || esDiaHabil(f)) dias.push(f);

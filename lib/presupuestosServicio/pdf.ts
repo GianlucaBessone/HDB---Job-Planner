@@ -5,6 +5,7 @@ import fs from 'fs';
 import { prisma } from '@/lib/prisma';
 import { conAdicionales, includeVersion } from '@/lib/presupuestosServicio/servicio';
 import { hoyArgentina, type OpcionesDocumento } from '@/lib/presupuestosServicio/calculos';
+import { cargarFeriados } from '@/lib/feriadosServidor';
 import { PresupuestoPdfDocument } from '@/components/presupuestosServicio/PresupuestoPdfDocument';
 
 /**
@@ -33,6 +34,7 @@ export async function cargarVersion(presupuestoId: string, version: number) {
 }
 
 export async function renderPdfPresupuesto(p: Presupuesto, v: Version, opciones: OpcionesDocumento): Promise<Buffer> {
+    await cargarFeriados(); // el plazo va en días hábiles
     let logoBase64: string | null = null;
     try {
         const logo = path.join(process.cwd(), 'public', 'logo-hdb.jpg');

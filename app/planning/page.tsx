@@ -32,6 +32,9 @@ import {
 import ConfirmDialog from '@/components/ConfirmDialog';
 import VacacionesPanel from '@/components/planning/VacacionesPanel';
 import SemanaPanel from '@/components/planning/SemanaPanel';
+import { Badge } from '@/components/ui';
+import { feriadoEn, seTrabaja } from '@/lib/feriados';
+import { useFeriados } from '@/lib/store/useFeriadosStore';
 
 import SearchableSelect from '@/components/SearchableSelect';
 import { Layout } from 'lucide-react';
@@ -48,6 +51,7 @@ export default function PlanningPage() {
         setBlocksForDate
     } = usePlanningStore();
 
+    useFeriados();
     const [isHydrated, setIsHydrated] = useState(false);
     const [projects, setProjects] = useState<any[]>([]);
     const [operators, setOperators] = useState<any[]>([]);
@@ -394,6 +398,7 @@ export default function PlanningPage() {
         <div className="w-12 h-12 border-4 border-primary/20 border-t-primary rounded-full animate-spin"></div>
     </div>;
 
+    const feriado = feriadoEn(fecha);
     const dateObj = new Date(fecha + 'T12:00:00');
     const dayName = format(dateObj, "EEEE", { locale: es });
     const formattedDate = format(dateObj, "dd/MM/yyyy");
@@ -424,8 +429,9 @@ export default function PlanningPage() {
 
             {/* Header / Date Selector — compact on mobile */}
             <div className="bg-card text-card-foreground p-4 md:p-6 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm dark:shadow-none">
-                <div className="mb-4">
+                <div className="mb-4 flex flex-wrap items-center gap-2">
                     <h2 className="text-title text-slate-900 dark:text-slate-50 capitalize">{displayDate}</h2>
+                    {feriado && <Badge tone={seTrabaja(feriado) ? 'neutral' : 'info'}>{seTrabaja(feriado) ? 'No laborable' : 'Feriado'}: {feriado.nombre}</Badge>}
                 </div>
 
                 <div className="flex items-center gap-2">

@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback } from "react";
 import { ViewConfig, DEFAULT_VIEWS, getViewConfig, findViewForPath, canOpenView } from '@/lib/viewAccess';
 import { useAccessStore, useAcceso } from '@/lib/store/useAccessStore';
+import { useFeriadosStore } from '@/lib/store/useFeriadosStore';
 import { Lock } from 'lucide-react';
 import Link from 'next/link';
 import { EmptyState } from '@/components/ui';
@@ -137,6 +138,12 @@ export default function RootLayout({
         document.addEventListener('visibilitychange', onVisible);
         return () => document.removeEventListener('visibilitychange', onVisible);
     }, [currentUserId, currentUserRole, cargarAccesos]);
+
+    // Feriados para los cálculos de días hábiles (lib/feriados.ts)
+    const cargarFeriados = useFeriadosStore(s => s.cargar);
+    useEffect(() => {
+        if (currentUserId) cargarFeriados();
+    }, [currentUserId, cargarFeriados]);
 
     useEffect(() => {
         if (viewConfig && viewConfig.length > 0) setAccessViews(viewConfig);

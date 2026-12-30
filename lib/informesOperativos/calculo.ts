@@ -16,13 +16,13 @@
 import { prisma } from '@/lib/prisma';
 import { ULTIMO_BLOQUEANTE, saludProyecto, estadoManual } from '@/lib/proyectos/salud';
 import { calcularDisponibilidad } from '@/lib/proyectos/disponibilidad';
+import { diasHabilesEntre, esDiaHabil } from '@/lib/feriados';
+import { cargarFeriados } from '@/lib/feriadosServidor';
 import { presupuestadoVsReal } from '@/lib/presupuestosServicio/reporte';
 import {
     ESQUEMA_VERSION,
     criteriosPorDefecto,
     diasEntreISO,
-    diasHabilesEntre,
-    esHabil,
     hoyAR,
     periodoAnterior,
     r1,
@@ -104,6 +104,7 @@ function activaEn(p: ProyectoBase, desde: string, hasta: string): boolean {
 // ── Cálculo ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
 export async function calcularInforme(periodo: Periodo, criterios?: Partial<CriteriosInforme>): Promise<DatosInforme> {
+    await cargarFeriados();
     const c: CriteriosInforme = { ...criteriosPorDefecto(periodo.tipo), ...criterios };
     const { desde, hasta } = periodo;
     const ant = periodoAnterior(periodo);
@@ -799,7 +800,7 @@ export async function calcularInforme(periodo: Periodo, criterios?: Partial<Crit
     const vacPorPersona = new Map<string, Set<string>>();
     for (const v of vacaciones) {
         const s = vacPorPersona.get(v.operatorId) ?? new Set<string>();
-        for (let f = v.desde < desde ? desde : v.desde; f <= v.hasta && f <= horizonte.hasta; f = sumarDiasISO(f, 1)) if (esHabil(f)) s.add(f);
+        for (let f = v.desde < desde ? desde : v.desde; f <= v.hasta && f <= horizonte.hasta; f = sumarDiasISO(f, 1)) if (esDiaHabil(f)) s.add(f);
         vacPorPersona.set(v.operatorId, s);
     }
     const tardes = new Map<string, number>();
@@ -832,7 +833,7 @@ export async function calcularInforme(periodo: Periodo, criterios?: Partial<Crit
         if (!o) return;
         const a = porPersona.get(id);
         const vac = Array.from(vacPorPersona.get(id) ?? []).filter((f) => f >= desde && f <= hasta).length;
-        const lic = a ? Array.from(a.licencias).filter((f) => esHabil(f)).length : 0;
+        const lic = a ? Array.from(a.licencias).filter((f) => esDiaHabil(f)).length : 0;
         const horasDisponibles = Math.max(0, diasHabiles - vac - lic) * c.jornadaHoras;
         const rend = rendPersona.get(id);
         const cu = cumplimiento.get(id) ?? { asignadas: 0, aTiempo: 0, tarde: 0, vencidas: 0 };
@@ -1234,7 +1235,7 @@ function armarProyeccion(ctx: {
     ctx.idsPersonal.forEach((id) => {
         const vac = ctx.vacPorPersona.get(id) ?? new Set<string>();
         let dias = 0;
-        for (let f = horizonte.desde; f <= horizonte.hasta; f = sumarDiasISO(f, 1)) if (esHabil(f) && !vac.has(f)) dias++;
+        for (let f = horizonte.desde; f <= horizonte.hasta; f = sumarDiasISO(f, 1)) if (esDiaHabil(f) && !vac.has(f)) dias++;
         if (dias > 0) personasDisp++;
         capacidad += dias * c.jornadaHoras;
     });

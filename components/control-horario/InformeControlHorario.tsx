@@ -7,6 +7,7 @@ import { Button, Dialog, SegmentedControl } from '@/components/ui';
 import { showToast } from '@/components/Toast';
 import { exportarControlHorarioExcel } from '@/lib/controlHorarioExcel';
 import { formatDate } from '@/lib/formatDate';
+import { useFeriados } from '@/lib/store/useFeriadosStore';
 import {
     agruparPorCliente,
     agruparPorOperador,
@@ -276,6 +277,7 @@ function DocumentoControlHorario({ rows, filtros, emitidoPor, emitido, paraImpri
 // ── 1. Horas a pagar ─────────────────────────────────────────────────
 
 function TablaLiquidacion({ grupos, from, to }: { grupos: { operatorId: string; nombre: string; rows: ControlHorarioRow[] }[]; from: string; to: string }) {
+    useFeriados();
     const hoy = hoyAR();
     const filas = grupos.map(g => ({ nombre: g.nombre, t: calcularLiquidacion(g.rows), sinDatos: diasHabilesSinDatos(g.rows, from, to, hoy).length }));
     const total = calcularLiquidacion(grupos.flatMap(g => g.rows));

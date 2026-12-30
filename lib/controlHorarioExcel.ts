@@ -4,6 +4,7 @@
 //   "Novedades"              faltas, permisos, carpetas médicas, vacaciones, licencias y llegadas tarde
 //   "Proyectos y clientes"   horas registradas y a pagar por cliente y proyecto
 
+import { esDiaHabil } from '@/lib/feriados';
 import { formatDate } from '@/lib/formatDate';
 import { generarLibro, type Celda, type Estilo, type Hoja, type ValorCelda } from '@/lib/excelEstilos';
 import {
@@ -13,7 +14,6 @@ import {
     controlDia,
     diasHabilesSinDatos,
     diaSemana,
-    esFinDeSemana,
     ESTADO_LABEL,
     evaluarFila,
     formatTramos,
@@ -258,7 +258,7 @@ function hojaDetalle(rows: ControlHorarioRow[], filtros: FiltrosExcelControl, em
                 reg || r.gps ? ESTADO_LABEL[ev.estado] : null,
                 c.observacion,
             ], {
-                ...(esFinDeSemana(r.fecha) ? { 2: { fondo: 'E2E8F0', negrita: true } } : {}),
+                ...(!esDiaHabil(r.fecha) ? { 2: { fondo: 'E2E8F0', negrita: true } } : {}),
                 ...(ev.estado === 'diferencia' ? { 9: ALERTA } : {}),
                 17: { fondo: COLOR.pagar.medio },
                 // Las extra se destacan en cada grupo para poder compararlas de un vistazo

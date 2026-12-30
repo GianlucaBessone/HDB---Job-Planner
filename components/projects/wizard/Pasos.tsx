@@ -1,6 +1,7 @@
 'use client';
 
 import { Fragment, useEffect, useMemo, useState } from 'react';
+import { useFeriados } from '@/lib/store/useFeriadosStore';
 import Link from 'next/link';
 import { Plus, Trash2, Search, Loader2, PackagePlus, ChevronDown, ChevronUp, AlertTriangle, ShieldAlert } from 'lucide-react';
 import { Badge, Button, EmptyState, Panel, SegmentedControl } from '@/components/ui';
@@ -415,6 +416,7 @@ export function PasoFechasEquipo({ s, set, errores }: { s: WizardState; set: Set
     const [errorDisp, setErrorDisp] = useState<string | null>(null);
     const [filtro, setFiltro] = useState<'disponibles' | 'todos'>('disponibles');
     const [q, setQ] = useState('');
+    useFeriados(); // el fin sugerido salta los feriados
     const sugerido = finSugerido(s);
 
     // Recalcula el fin mientras el usuario no lo fije a mano.

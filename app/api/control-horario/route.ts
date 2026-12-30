@@ -1,3 +1,4 @@
+import { esFinDeSemana } from '@/lib/feriados';
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
@@ -6,7 +7,6 @@ import { puede } from '@/lib/permisosServer';
 import { Prisma } from '@prisma/client';
 import {
     causaANovedad,
-    esFinDeSemana,
     fechasDelPeriodo,
     horasEntre,
     horasTramos,

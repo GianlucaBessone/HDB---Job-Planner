@@ -18,6 +18,7 @@ import { ejecutarDataset, marcarEjecucionesInterrumpidas } from '@/lib/datasetEn
 import { enviarAvisosDatasets } from './avisosDataset';
 import type { EventoAlerta } from './alertas';
 import { programacionDeDataset, proximaEjecucion } from './programacion';
+import { cargarFeriados } from '@/lib/feriadosServidor';
 import { actualizarKpisDelDataset, enviarAvisosKpi, type AvisoKpi } from '@/lib/okr/kpiAutomatico';
 
 export const PARALELO = 2;
@@ -81,6 +82,7 @@ export async function correrCronDatasets(opciones: { presupuestoMs?: number; par
     const paralelo = opciones.paralelo ?? PARALELO;
     const ahora = new Date();
 
+    await cargarFeriados();
     const interrumpidas = await marcarEjecucionesInterrumpidas();
 
     // Programados que nunca tuvieron próxima ejecución (por ejemplo, reactivados por otra vía): se calcula sin ejecutar.

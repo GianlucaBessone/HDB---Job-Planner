@@ -1,4 +1,5 @@
 import { estadoComun, type EstadoVista } from '@/lib/estados';
+import { diasHabilesEntre, esDiaHabil } from '@/lib/feriados';
 /**
  * Presupuestos de servicio: cálculos puros (sin base de datos ni React).
  *
@@ -328,12 +329,7 @@ export function sumarDias(fecha: string, dias: number): string {
     return aTexto(d);
 }
 
-export function esDiaHabil(fecha: string): boolean {
-    const dow = aDate(fecha).getUTCDay();
-    return dow !== 0 && dow !== 6;
-}
-
-/** La misma fecha si es hábil; si no, el próximo lunes. */
+/** La misma fecha si es hábil; si no, el próximo día hábil (sin fines de semana ni feriados, lib/feriados.ts). */
 export function siguienteDiaHabil(fecha: string): string {
     let f = fecha;
     while (!esDiaHabil(f)) f = sumarDias(f, 1);
@@ -354,9 +350,7 @@ export function finSegunDiasHabiles(inicio: string, diasHabiles: number): string
 /** Días hábiles entre dos fechas, ambas incluidas. */
 export function contarDiasHabiles(inicio: string, fin: string): number {
     if (!esFecha(inicio) || !esFecha(fin) || fin < inicio) return 0;
-    let n = 0;
-    for (let f = inicio; f <= fin; f = sumarDias(f, 1)) if (esDiaHabil(f)) n++;
-    return n;
+    return diasHabilesEntre(inicio, fin);
 }
 
 /** Duración estimada: horas ÷ (operarios × horas por día), redondeado hacia arriba. */

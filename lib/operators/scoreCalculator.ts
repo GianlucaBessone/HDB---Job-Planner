@@ -1,4 +1,6 @@
 import { prisma } from '../prisma';
+import { diasHabilesEntre } from '../feriados';
+import { cargarFeriados } from '../feriadosServidor';
 
 export interface ScoreMetrics {
     csat: number;
@@ -93,82 +95,11 @@ const PREDEFINED_SKILLS = [
     { name: 'Team Leader', weight: 5 }
 ];
 
-/**
- * Helper to fetch Argentine holidays from nolaborables.com.ar
- */
-const holidayCache: Record<number, any[]> = {};
+const isoLocal = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
-async function getHolidays(year: number) {
-    if (holidayCache[year]) return holidayCache[year];
-    try {
-        const res = await fetch(`https://nolaborables.com.ar/api/v2/feriados/${year}?incluir=opcional`);
-        if (!res.ok) return [];
-        const data = await res.json();
-        // Filtrar "nolaborable" ya que esos días se trabajan normal según reglas de la empresa
-        const feriados = data.filter((d: any) => d.tipo !== 'nolaborable');
-        holidayCache[year] = feriados;
-        return feriados;
-    } catch (e) {
-        console.error("Error fetching holidays:", e);
-        return [];
-    }
-}
-
-/**
- * Calculates expected working hours between two dates:
- * 9 hours per weekday (Mon-Fri) excluding holidays.
- */
-async function calculateExpectedHours(startDate: Date, endDate: Date): Promise<number> {
-    let expectedHours = 0;
-    
-    const startYear = startDate.getFullYear();
-    const endYear = endDate.getFullYear();
-    
-    const holidaysByYear: Record<number, any[]> = {};
-    for (let y = startYear; y <= endYear; y++) {
-        holidaysByYear[y] = await getHolidays(y);
-    }
-
-    let current = new Date(startDate);
-    current.setHours(0, 0, 0, 0);
-    const end = new Date(endDate);
-    end.setHours(0, 0, 0, 0);
-
-    while (current <= end) {
-        const dayOfWeek = current.getDay();
-        // Lunes a Viernes (1-5)
-        if (dayOfWeek !== 0 && dayOfWeek !== 6) {
-            const y = current.getFullYear();
-            const m = current.getMonth() + 1;
-            const d = current.getDate();
-            
-            const holidays = holidaysByYear[y] || [];
-            const isHoliday = holidays.some(h => h.mes === m && h.dia === d);
-            
-            if (!isHoliday) {
-                expectedHours += 9; // 9 hs por día hábil
-            }
-        }
-        current.setDate(current.getDate() + 1);
-    }
-    
-    return expectedHours;
-}
-
-/**
- * Calculates the number of weekdays (excluding weekends) in a given month.
- */
-function getWeekdayCount(year: number, monthIdx: number): number {
-    let count = 0;
-    const date = new Date(year, monthIdx, 1);
-    while (date.getMonth() === monthIdx) {
-        const day = date.getDay();
-        if (day !== 0 && day !== 6) { // Exclude Sunday (0) and Saturday (6)
-            count++;
-        }
-        date.setDate(date.getDate() + 1);
-    }
-    return count;
+/** Horas esperadas entre dos fechas: 9 por día hábil (lunes a viernes sin feriados, lib/feriados.ts). */
+function calculateExpectedHours(startDate: Date, endDate: Date): number {
+    return diasHabilesEntre(isoLocal(startDate), isoLocal(endDate)) * 9;
 }
 
 /**
@@ -180,6 +111,7 @@ export async function calculateOperatorScore(
     month: Date,
     flags?: ScoreFeatureFlags
 ): Promise<OperatorScoreResult> {
+    await cargarFeriados();
     // Default all flags to true if not provided
     const f = {
         enableCompetency: flags?.enableCompetency ?? true,
@@ -394,7 +326,7 @@ export async function calculateOperatorScore(
         }
     });
 
-    const totalDays = getWeekdayCount(year, monthIdx);
+    const totalDays = diasHabilesEntre(isoLocal(startOfMonth), isoLocal(endOfMonth));
     const netDays = Math.max(1, totalDays - justifiedAbsences);
     
     // Mathematical fix: Calculate proportional rate without double penalty
@@ -423,10 +355,10 @@ export async function calculateOperatorScore(
     let expectedHours = 0;
     if (allTimeEntries.length > 0) {
         const firstEntryDate = new Date(allTimeEntries[0].fecha + "T00:00:00");
-        expectedHours = await calculateExpectedHours(firstEntryDate, yesterday);
+        expectedHours = calculateExpectedHours(firstEntryDate, yesterday);
     } else if (operator.createdAt) {
         // Fallback to operator creation date if no entries exist
-        expectedHours = await calculateExpectedHours(operator.createdAt, yesterday);
+        expectedHours = calculateExpectedHours(operator.createdAt, yesterday);
     }
 
     let complianceComponent = 100;

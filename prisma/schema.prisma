@@ -4733,6 +4733,15 @@ model VacacionPeriodo {
   @@index([desde, hasta])
 }
 
+// Feriados nacionales y días no laborables, de ArgentinaDatos (prisma/sql/20261230_feriados). Se actualizan una vez
+// por semana desde /api/cron/reminders (lib/feriadosServidor.ts). Los usan los cálculos de días hábiles (lib/feriados.ts).
+model Feriado {
+  fecha         String   @id // YYYY-MM-DD
+  nombre        String
+  tipo          String // inamovible | trasladable | puente | nolaborable (los dos últimos se trabajan)
+  actualizadoAt DateTime @default(now())
+}
+
 // Informes operativos (Indicadores → Informes operativos, prisma/sql/20261215_informes_operativos). Un informe por
 // tipo y período. `datos` es la foto consolidada que se calcula desde los registros originales (horas, OT, OS,
 // tareas, materiales, bitácora); se recalcula mientras está en borrador y queda congelada al pasar a "generado".
