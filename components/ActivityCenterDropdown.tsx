@@ -11,6 +11,7 @@ import { showToast } from './Toast';
 import { safeApiRequest } from '@/lib/offline';
 import ProjectFinalizeAuthModal from './ProjectFinalizeAuthModal';
 import { useModalScroll } from '@/lib/useModalScroll';
+import { useConsultaPeriodica } from '@/lib/hooks/useConsultaPeriodica';
 import { useAcceso } from '@/lib/store/useAccessStore';
 
 export default function ActivityCenterDropdown({ user }: { user: any }) {
@@ -27,53 +28,38 @@ export default function ActivityCenterDropdown({ user }: { user: any }) {
 
     const knownIdsRef = useRef<Set<string>>(new Set());
 
+    const fetchNotifications = async (isPoll = false) => {
+        try {
+            const res = await safeApiRequest(`/api/activities`);
+            const data = await res.json();
+            if (Array.isArray(data)) {
+                if (isPoll && knownIdsRef.current.size > 0) {
+                    const newNotifs = data.filter(d => !knownIdsRef.current.has(d.id));
+                    if (newNotifs.length > 0) {
+                        console.log("📬 [INTERNAL_NOTIFICATION_RECEIVED]:", newNotifs[0]);
+                        showToast(`Nueva notificación: ${newNotifs[0].title}`, 'success');
+                    }
+                }
+
+                data.forEach(d => knownIdsRef.current.add(d.id));
+                setNotifications(data);
+            }
+        } catch (err) {
+            console.error('Error fetching notifications:', err);
+        }
+    };
+
     useEffect(() => {
         setMounted(true);
         if (!user) return;
-        const fetchNotifications = async (isPoll = false) => {
-            try {
-                const res = await safeApiRequest(`/api/activities`);
-                const data = await res.json();
-                if (Array.isArray(data)) {
-                    if (isPoll && knownIdsRef.current.size > 0) {
-                        const newNotifs = data.filter(d => !knownIdsRef.current.has(d.id));
-                        if (newNotifs.length > 0) {
-                            console.log("📬 [INTERNAL_NOTIFICATION_RECEIVED]:", newNotifs[0]);
-                            showToast(`Nueva notificación: ${newNotifs[0].title}`, 'success');
-                        }
-                    }
-                    
-                    data.forEach(d => knownIdsRef.current.add(d.id));
-                    setNotifications(data);
-                }
-            } catch (err) {
-                console.error('Error fetching notifications:', err);
-            }
-        };
-
         fetchNotifications();
-        // Cada 10 segundos, solo con la app a la vista: en segundo plano mantendría la base encendida sin que nadie la use.
-        const interval = setInterval(() => {
-            if (document.visibilityState === 'visible') fetchNotifications(true);
-        }, 10000);
-
-        const handleFocus = () => fetchNotifications(true);
-        const handleVisibility = () => {
-            if (document.visibilityState === 'visible') fetchNotifications(true);
-        };
         const handleForceUpdate = () => fetchNotifications(false);
-        
-        window.addEventListener('focus', handleFocus);
-        document.addEventListener('visibilitychange', handleVisibility);
         window.addEventListener('notifications-updated', handleForceUpdate);
-
-        return () => {
-            clearInterval(interval);
-            window.removeEventListener('focus', handleFocus);
-            document.removeEventListener('visibilitychange', handleVisibility);
-            window.removeEventListener('notifications-updated', handleForceUpdate);
-        };
+        return () => window.removeEventListener('notifications-updated', handleForceUpdate);
     }, [user?.id, user?.role]);
+
+    // Se pausa sin actividad: mientras tanto, los avisos llegan por push.
+    useConsultaPeriodica(() => fetchNotifications(true), 10_000, { activa: !!user });
 
     if (!user) return null;
 

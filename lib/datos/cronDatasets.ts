@@ -17,6 +17,7 @@ import { prisma } from '@/lib/prisma';
 import { ejecutarDataset, marcarEjecucionesInterrumpidas } from '@/lib/datasetEngine';
 import { enviarAvisosDatasets } from './avisosDataset';
 import type { EventoAlerta } from './alertas';
+import { FILTRO_PROGRAMADOS } from './disparador';
 import { programacionDeDataset, proximaEjecucion } from './programacion';
 import { actualizarKpisDelDataset, enviarAvisosKpi, type AvisoKpi } from '@/lib/okr/kpiAutomatico';
 
@@ -39,14 +40,6 @@ export interface ResultadoCron {
     duracionMs: number;
     detalles: { codigo: string; estado: 'Exitosa' | 'Error' | 'Pospuesto'; error?: string }[];
 }
-
-const FILTRO_PROGRAMADOS = {
-    tipoEjecucion: 'Programada',
-    programacionActiva: true,
-    habilitado: true,
-    eliminadoEn: null,
-    estado: { not: 'Inactivo' },
-} as const;
 
 const CAMPOS = {
     id: true,

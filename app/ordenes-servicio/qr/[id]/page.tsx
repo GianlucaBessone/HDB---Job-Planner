@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import { safeApiRequest } from '@/lib/offline';
 import { useAcceso } from '@/lib/store/useAccessStore';
+import { useConsultaPeriodica } from '@/lib/hooks/useConsultaPeriodica';
 import CodeBadge from '@/components/CodeBadge';
 import QMSSection from './QMSSection';
 
@@ -57,9 +58,6 @@ function QRView() {
 
     useEffect(() => {
         loadOS();
-        // Auto-refresh each 8 seconds to detect when client has signed
-        const interval = setInterval(loadOS, 8000);
-        return () => clearInterval(interval);
     }, [id]);
 
     const loadOS = async () => {
@@ -74,6 +72,9 @@ function QRView() {
             setLoading(false);
         }
     };
+
+    // Detecta la firma del cliente. La pausa es larga: mientras el cliente lee y firma en su celular, nadie toca esta pantalla.
+    useConsultaPeriodica(loadOS, 8_000, { activa: os?.estado !== 'firmada', pausaMs: 15 * 60_000 });
 
     const copyLink = async () => {
         await navigator.clipboard.writeText(publicUrl);

@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { after, NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
 import { exigirAcceso } from '@/lib/permisosServer';
@@ -9,6 +9,7 @@ import { aVersion2, compilarVisual } from '@/lib/datos/compilador';
 import { estadoProgramacion, leerProgramacion, programacionDeDataset } from '@/lib/datos/programacion';
 import { CAMPOS_DATASET, datasetParaAuditoria } from '@/lib/datos/datasetCampos';
 import { datasetEdicionEsquema, mensajeZod } from '@/lib/datos/datasetEsquema';
+import { sincronizarDisparador } from '@/lib/datos/disparador';
 import { categoriaValida, suscribirResponsable } from '@/lib/datos/datasetsServidor';
 import { zonaValida } from '@/lib/datos/zonaHoraria';
 
@@ -133,6 +134,8 @@ export async function PUT(req: NextRequest, { params: paramsPromise }: Params) {
         if (dataset.responsableId !== existing.responsableId) {
             await suscribirResponsable(dataset.id, dataset.responsableId, auth.userId);
         }
+        // Compara con el horario ya enviado: solo llama a cron-job.org si cambiaron las horas.
+        if (programacion || existing.programacion) after(() => sincronizarDisparador());
 
         await logAudit({
             userId: auth.userId,
@@ -206,6 +209,7 @@ export async function DELETE(req: NextRequest, { params: paramsPromise }: Params
         if (baja.count === 0) {
             return NextResponse.json({ error: 'Dataset no encontrado' }, { status: 404 });
         }
+        if (existing.programacion) after(() => sincronizarDisparador());
 
         await logAudit({
             userId: auth.userId,
