@@ -1,12 +1,14 @@
 'use client';
-import { useState, useEffect, useRef } from 'react';
-import { AlertCircle, ChevronDown, Loader2, Lock, LogIn, User as UserIcon } from 'lucide-react';
+import { useState, useEffect, useRef, useCallback } from 'react';
+import { AlertCircle, ChevronDown, Loader2, Lock, LogIn, RefreshCw, User as UserIcon } from 'lucide-react';
 import { BrandMark } from '@/components/shell/BrandMark';
 import { safeApiRequest } from '@/lib/offline';
 
 export default function LoginScreen({ onLoginSuccess }: { onLoginSuccess: (user: any) => void }) {
     const [operators, setOperators] = useState<any[]>([]);
     const [isLoading, setIsLoading] = useState(true);
+    // La lista no se pudo cargar: se avisa y se ofrece reintentar, en vez de mostrarla vacía.
+    const [errorCarga, setErrorCarga] = useState('');
 
     const [selectedOperatorId, setSelectedOperatorId] = useState('');
     const [pin, setPin] = useState('');
@@ -16,29 +18,34 @@ export default function LoginScreen({ onLoginSuccess }: { onLoginSuccess: (user:
     // Ingresó con un PIN débil (p. ej. el 1234 por defecto): antes de entrar elige uno nuevo.
     const [cambioPin, setCambioPin] = useState<any | null>(null);
 
-    useEffect(() => {
-        // Load operators
-        safeApiRequest('/api/operators')
-            .then(res => res.json())
-            .then(data => {
-                if (Array.isArray(data)) {
-                    setOperators(data);
-                    // check cache for last user
-                    const lastUser = localStorage.getItem('lastActiveUserId');
-                    if (lastUser && data.find((o: any) => o.id === lastUser)) {
-                        setSelectedOperatorId(lastUser);
-                    }
-                } else {
-                    console.error('Expected array of operators, got:', data);
-                    setOperators([]);
+    const cargarOperadores = useCallback(async () => {
+        setIsLoading(true);
+        setErrorCarga('');
+        try {
+            const res = await safeApiRequest('/api/operators');
+            const data = await res.json();
+            if (Array.isArray(data)) {
+                setOperators(data);
+                // Último usuario que ingresó en este equipo
+                const lastUser = localStorage.getItem('lastActiveUserId');
+                if (lastUser && data.find((o: any) => o.id === lastUser)) {
+                    setSelectedOperatorId(lastUser);
                 }
-                setIsLoading(false);
-            })
-            .catch(err => {
-                console.error(err);
-                setIsLoading(false);
-            });
+            } else {
+                console.error('Expected array of operators, got:', data);
+                setErrorCarga(data?.error || 'No se pudo cargar la lista de usuarios.');
+            }
+        } catch (err) {
+            console.error(err);
+            setErrorCarga('No se pudo cargar la lista de usuarios. Revisá tu conexión.');
+        } finally {
+            setIsLoading(false);
+        }
     }, []);
+
+    useEffect(() => {
+        cargarOperadores();
+    }, [cargarOperadores]);
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
@@ -162,6 +169,18 @@ export default function LoginScreen({ onLoginSuccess }: { onLoginSuccess: (user:
                     <h1 className="text-title text-slate-900 dark:text-slate-50">Ingresar</h1>
                     <p className="mt-1 text-[13px] text-slate-500 dark:text-slate-400">Elegí tu usuario e ingresá tu PIN.</p>
 
+                    {errorCarga ? (
+                        <div className="mt-8 space-y-4">
+                            <div role="alert" className="flex items-start gap-2 p-3 rounded-lg border border-danger-200 bg-danger-50 text-danger-800 dark:border-danger-900 dark:bg-danger-950 dark:text-danger-200">
+                                <AlertCircle className="w-4 h-4 mt-px shrink-0" aria-hidden="true" />
+                                <p className="text-[13px] font-medium">{errorCarga}</p>
+                            </div>
+                            <button type="button" onClick={cargarOperadores} className="btn btn-primary btn-lg w-full">
+                                <RefreshCw aria-hidden="true" />
+                                Reintentar
+                            </button>
+                        </div>
+                    ) : (
                     <form onSubmit={handleSubmit} className="mt-8 space-y-5" noValidate>
                         {/* Selector de usuario con búsqueda */}
                         <div>
@@ -284,6 +303,7 @@ export default function LoginScreen({ onLoginSuccess }: { onLoginSuccess: (user:
                             {isSubmitting ? 'Ingresando…' : 'Ingresar'}
                         </button>
                     </form>
+                    )}
                     </>
                     )}
                 </div>

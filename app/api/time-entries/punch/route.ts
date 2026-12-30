@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { errorParaUsuario } from '@/lib/erroresServidor';
 import { prisma } from '@/lib/prisma';
 import { getDistanceInMeters } from '@/lib/geo';
 import { filterOperatorProjects } from '@/lib/projectSelectHelper';
@@ -442,8 +443,9 @@ export async function POST(req: Request) {
         });
 
         return NextResponse.json({ ...entry, _flags: validationFlags, _isUnassignedProject: isUnassignedProject || false, _outOfGeofence: outOfGeofence }, { status: 201 });
-    } catch (error: any) {
+    } catch (error) {
         console.error("Punch POST Error: ", error);
-        return NextResponse.json({ error: error?.message || 'Failed to register punch' }, { status: 500 });
+        const { error: mensaje, status } = errorParaUsuario(error, 'No se pudo registrar la fichada. Probá de nuevo.');
+        return NextResponse.json({ error: mensaje }, { status });
     }
 }

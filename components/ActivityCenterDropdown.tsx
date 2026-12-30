@@ -52,17 +52,25 @@ export default function ActivityCenterDropdown({ user }: { user: any }) {
         };
 
         fetchNotifications();
-        const interval = setInterval(() => fetchNotifications(true), 10000); // Poll every 10 seconds
+        // Cada 10 segundos, solo con la app a la vista: en segundo plano mantendría la base encendida sin que nadie la use.
+        const interval = setInterval(() => {
+            if (document.visibilityState === 'visible') fetchNotifications(true);
+        }, 10000);
 
         const handleFocus = () => fetchNotifications(true);
+        const handleVisibility = () => {
+            if (document.visibilityState === 'visible') fetchNotifications(true);
+        };
         const handleForceUpdate = () => fetchNotifications(false);
         
         window.addEventListener('focus', handleFocus);
+        document.addEventListener('visibilitychange', handleVisibility);
         window.addEventListener('notifications-updated', handleForceUpdate);
 
         return () => {
             clearInterval(interval);
             window.removeEventListener('focus', handleFocus);
+            document.removeEventListener('visibilitychange', handleVisibility);
             window.removeEventListener('notifications-updated', handleForceUpdate);
         };
     }, [user?.id, user?.role]);

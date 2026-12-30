@@ -308,7 +308,7 @@ export default function EditorProgramacion({ valor, onChange, soloLectura }: Pro
                                     </p>
                                 )}
                                 <p className="mt-1.5 text-[12px] text-muted-foreground">
-                                    El servidor revisa las programaciones cada 5 minutos: puede empezar hasta 5 minutos después de la hora indicada.
+                                    El servidor revisa las programaciones una vez por hora, apenas pasada la hora en punto: puede empezar hasta una hora después de la indicada.
                                 </p>
                             </>
                         )}

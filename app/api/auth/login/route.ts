@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { encrypt } from '@/lib/auth';
+import { esBaseNoDisponible, MENSAJE_BASE_NO_DISPONIBLE } from '@/lib/erroresServidor';
 import { getPinLockMinutes, hashPin, isPinHashed, lockedMessage, pinDebil, registerPinAttempt, verifyPin } from '@/lib/pinAuth';
 
 export async function POST(req: Request) {
@@ -72,6 +73,9 @@ export async function POST(req: Request) {
         return response;
     } catch (error) {
         console.error('Login error:', error);
+        if (esBaseNoDisponible(error)) {
+            return NextResponse.json({ error: MENSAJE_BASE_NO_DISPONIBLE }, { status: 503 });
+        }
         return NextResponse.json({ error: 'Error en el servidor.' }, { status: 500 });
     }
 }
