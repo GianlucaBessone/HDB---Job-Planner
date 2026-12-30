@@ -9,7 +9,7 @@ Crea la tabla `Feriado` (una fila por fecha) para calcular días hábiles. Ver `
 
 ## Despliegue
 
-> **Estado: pendiente en producción.**
+> **Estado: aplicada en producción el 30/12/2026**, antes del merge. Tabla creada vacía.
 
 1. `psql "$DATABASE_URL" -f prisma/sql/20261230_feriados/up.sql`
 2. Mergear el PR.
