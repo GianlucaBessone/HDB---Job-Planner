@@ -7,8 +7,8 @@ import { prisma } from '@/lib/prisma';
 
 export const CRON_DATASETS = 'datasets';
 
-/** Minutos sin llamados a partir de los cuales el disparador se considera caído (llama cada 5). */
-export const MINUTOS_SIN_LATIDO = 15;
+/** Minutos sin llamados a partir de los cuales el disparador se considera caído (llama cada hora: dos llamados perdidos). */
+export const MINUTOS_SIN_LATIDO = 150;
 
 export async function registrarLlamado(nombre: string, ahora: Date = new Date()): Promise<void> {
     await prisma.cronLatido.upsert({

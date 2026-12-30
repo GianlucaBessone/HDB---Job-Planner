@@ -17,7 +17,7 @@ interface EstadoDisparador {
 }
 
 /**
- * Aviso del listado cuando hay datasets programados y el cron no llama hace más de 15 minutos (o nunca llamó):
+ * Aviso del listado cuando hay datasets programados y el cron no llama hace más de dos horas y media (o nunca llamó):
  * las programaciones no se están ejecutando. Con `datasets.gestionar`, ofrece crear o reparar el disparador.
  */
 export default function AvisoDisparador({ puedeGestionar, version }: { puedeGestionar: boolean; version: number }) {
@@ -39,7 +39,7 @@ export default function AvisoDisparador({ puedeGestionar, version }: { puedeGest
             const res = await fetch('/api/datasets/disparador', { method: 'POST' });
             const datos = await res.json().catch(() => ({}));
             if (!res.ok) throw new Error(datos.error || 'No se pudo configurar el disparador');
-            showToast(datos.creado ? 'Disparador creado: llama cada 5 minutos' : 'Disparador actualizado', 'success');
+            showToast(datos.creado ? 'Disparador creado: llama cada hora' : 'Disparador actualizado', 'success');
             await cargar();
         } catch (e) {
             showToast(e instanceof Error ? e.message : 'No se pudo configurar el disparador', 'error');
@@ -65,7 +65,7 @@ export default function AvisoDisparador({ puedeGestionar, version }: { puedeGest
                         ? estado.puedeConfigurar
                             ? estado.configurado
                                 ? 'El disparador está creado en cron-job.org pero no llega: revisalo allá o volvé a configurarlo.'
-                                : 'Configuralo para que el servidor se llame cada 5 minutos.'
+                                : 'Configuralo para que el servidor se llame cada hora.'
                             : estado.motivo
                         : 'Avisale a quien administra los datasets.'}
                 </p>

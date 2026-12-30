@@ -1,5 +1,5 @@
 /**
- * Disparador de los datasets programados: un trabajo de cron-job.org que llama a `/api/cron/datasets` cada 5 minutos
+ * Disparador de los datasets programados: un trabajo de cron-job.org que llama a `/api/cron/datasets` cada hora
  * con `Authorization: Bearer CRON_SECRET`. Lo crea (o actualiza) el servidor desde la pantalla de datasets, así el
  * secreto no pasa por el navegador ni queda en la URL. Usa la misma cuenta que los recordatorios de tareas
  * (`CRONJOB_ORG_API_KEY`).
@@ -10,6 +10,12 @@ import { CRON_DATASETS } from './latidoCron';
 const API = 'https://api.cron-job.org/jobs';
 const TITULO = 'SGI · Datasets programados';
 const RUTA = '/api/cron/datasets';
+/**
+ * Un llamado por hora, apenas pasada la hora en punto (cuando vencen casi todas las programaciones). No más seguido:
+ * cada llamado enciende la base, que recién se suspende tras 5 minutos sin uso; llamando cada 5 no se apagaba nunca
+ * y agotó el cupo mensual de cómputo.
+ */
+const MINUTO_LLAMADO = 2;
 
 function claveApi(): string | null {
     const k = process.env.CRONJOB_ORG_API_KEY;
@@ -40,14 +46,13 @@ export function destinoDisparador(hostPedido: string | null): { url: string } | 
 }
 
 function trabajo(url: string) {
-    const minutos = Array.from({ length: 12 }, (_, i) => i * 5);
     return {
         url,
         enabled: true,
         saveResponses: true,
         title: TITULO,
         requestMethod: 0, // GET
-        schedule: { timezone: 'UTC', expiresAt: 0, hours: [-1], mdays: [-1], minutes: minutos, months: [-1], wdays: [-1] },
+        schedule: { timezone: 'UTC', expiresAt: 0, hours: [-1], mdays: [-1], minutes: [MINUTO_LLAMADO], months: [-1], wdays: [-1] },
         extendedData: { headers: { Authorization: `Bearer ${process.env.CRON_SECRET}` }, body: '' },
     };
 }

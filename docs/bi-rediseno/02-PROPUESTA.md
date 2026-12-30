@@ -310,10 +310,11 @@ va a pasar.
   perdidas.
 - El paso 6 (actualizar los KPI automáticos) queda para la fase 8.
 - Disparador: en Datasets, quien tiene `datasets.gestionar` usa **Configurar disparador**, que crea o actualiza por
-  API el trabajo de cron-job.org (cada 5 minutos, con el secreto en un encabezado) y queda en la auditoría. Necesita
+  API el trabajo de cron-job.org (cada hora, con el secreto en un encabezado) y queda en la auditoría. Necesita
   `CRON_SECRET` y `CRONJOB_ORG_API_KEY` en el servidor de producción; en las vistas previas y en local no se ofrece.
   La tabla `CronLatido` guarda el último llamado y su resultado; el aviso aparece si hay datasets programados y el
-  último llamado tiene más de 15 minutos.
+  último llamado tiene más de 150 minutos. **Desde el 30/12/2026 llama cada hora**, no cada 5 minutos: cada 5
+  mantenía la base encendida todo el día y agotó el cupo mensual de Neon.
 - Las columnas viejas (`frecuencia`, `horaEjecucion`, `cronExpresion`) ya no se escriben; se retiran en la limpieza.
 
 ---

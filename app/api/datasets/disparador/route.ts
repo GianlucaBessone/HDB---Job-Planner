@@ -43,7 +43,7 @@ export async function GET(req: NextRequest) {
     );
 }
 
-/** Crea o actualiza en cron-job.org el trabajo que llama al cron cada 5 minutos. */
+/** Crea o actualiza en cron-job.org el trabajo que llama al cron cada hora. */
 export async function POST(req: NextRequest) {
     const auth = await exigirAcceso(req, ['datasets.gestionar']);
     if (auth instanceof NextResponse) return auth;
@@ -57,7 +57,7 @@ export async function POST(req: NextRequest) {
         action: r.creado ? 'CREATE' : 'UPDATE',
         entity: 'DATASET_DISPARADOR',
         entityId: String(r.jobId),
-        newValue: { url: r.url, cada: '5 minutos' },
+        newValue: { url: r.url, cada: '1 hora' },
     });
     return NextResponse.json({ success: true, creado: r.creado });
 }

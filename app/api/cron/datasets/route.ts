@@ -22,7 +22,7 @@ function autorizado(req: NextRequest, secreto: string): boolean {
 }
 
 /**
- * Ejecuta los datasets programados que vencieron (lib/datos/cronDatasets.ts). Lo llama cada 5 minutos un trabajo de
+ * Ejecuta los datasets programados que vencieron (lib/datos/cronDatasets.ts). Lo llama cada hora un trabajo de
  * cron-job.org (ver /api/datasets/disparador).
  *
  * Responde enseguida y trabaja después de responder (`after`), así el servicio externo no corta la llamada por tiempo
