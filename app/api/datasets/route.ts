@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { after, NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { exigirAcceso } from '@/lib/permisosServer';
 import { logAudit } from '@/lib/audit';
@@ -8,6 +8,7 @@ import { validarSQL } from '@/lib/datasetEngine';
 import { aVersion2, compilarVisual } from '@/lib/datos/compilador';
 import { CAMPOS_DATASET, CAMPOS_DATASET_LISTADO, datasetParaAuditoria } from '@/lib/datos/datasetCampos';
 import { datasetEsquema, mensajeZod } from '@/lib/datos/datasetEsquema';
+import { sincronizarDisparador } from '@/lib/datos/disparador';
 import { categoriaValida, suscribirResponsable, ultimasEjecuciones } from '@/lib/datos/datasetsServidor';
 import { describirProgramacion, estadoProgramacion, programacionDeDataset } from '@/lib/datos/programacion';
 import { ZONA_HORARIA_PREDETERMINADA, zonaValida } from '@/lib/datos/zonaHoraria';
@@ -149,6 +150,7 @@ export async function POST(req: NextRequest) {
         });
 
         await suscribirResponsable(dataset.id, dataset.responsableId, auth.userId);
+        if (programacion) after(() => sincronizarDisparador());
 
         await logAudit({
             userId: auth.userId,

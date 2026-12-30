@@ -191,19 +191,24 @@ function textoHora(min: number): string {
     return `${String(Math.floor(min / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`;
 }
 
+/** Horas locales (ordenadas) en que corre la programación, los días que corre. */
+export function horasLocales(p: Programacion): string[] {
+    if (p.tipo === 'una_vez') return [p.hora];
+    if (p.tipo !== 'cada_horas') return [...p.horas].sort();
+    const resultado: string[] = [];
+    const tope = p.hasta ? minutos(p.hasta) : 23 * 60 + 59;
+    for (let m = minutos(p.desde); m <= tope; m += p.cadaHoras * 60) resultado.push(textoHora(m));
+    return resultado;
+}
+
 /** Horas locales (ordenadas) en que corre la programación ese día; vacío si ese día no corre. */
 export function horasDelDia(p: Programacion, f: FechaCalendario): string[] {
     const dia = DIAS[diaSemana(f)];
     switch (p.tipo) {
         case 'una_vez':
             return comparar(f, fechaDeTexto(p.fecha)) === 0 ? [p.hora] : [];
-        case 'cada_horas': {
-            if (!p.dias.includes(dia)) return [];
-            const resultado: string[] = [];
-            const tope = p.hasta ? minutos(p.hasta) : 23 * 60 + 59;
-            for (let m = minutos(p.desde); m <= tope; m += p.cadaHoras * 60) resultado.push(textoHora(m));
-            return resultado;
-        }
+        case 'cada_horas':
+            return p.dias.includes(dia) ? horasLocales(p) : [];
         case 'diaria':
             return p.soloHabiles && !esHabil(f) ? [] : [...p.horas].sort();
         case 'semanal':

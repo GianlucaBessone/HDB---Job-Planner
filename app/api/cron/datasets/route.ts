@@ -2,6 +2,7 @@ import { timingSafeEqual } from 'crypto';
 import { after, NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { correrCronDatasets } from '@/lib/datos/cronDatasets';
+import { FILTRO_PROGRAMADOS, sincronizarDisparador } from '@/lib/datos/disparador';
 import { CRON_DATASETS, registrarLlamado, registrarResultado } from '@/lib/datos/latidoCron';
 
 export const dynamic = 'force-dynamic';
@@ -22,8 +23,8 @@ function autorizado(req: NextRequest, secreto: string): boolean {
 }
 
 /**
- * Ejecuta los datasets programados que vencieron (lib/datos/cronDatasets.ts). Lo llama cada hora un trabajo de
- * cron-job.org (ver /api/datasets/disparador).
+ * Ejecuta los datasets programados que vencieron (lib/datos/cronDatasets.ts). Lo llama un trabajo de
+ * cron-job.org a las horas en que hay algo programado (ver lib/datos/disparador.ts).
  *
  * Responde enseguida y trabaja después de responder (`after`), así el servicio externo no corta la llamada por tiempo
  * aunque haya consultas largas. El resultado queda en el latido (`CronLatido`) y en el historial de cada dataset.
@@ -49,6 +50,7 @@ async function manejar(req: NextRequest) {
             if (resultado.pendientes > 0 || resultado.interrumpidas > 0) {
                 console.log(`[CRON-DATASETS] ${resultado.ejecutados} ok, ${resultado.errores} con error, ${resultado.pospuestos} pospuestos`);
             }
+            await sincronizarDisparador({ reintentarPronto: resultado.pospuestos > 0 });
             return resultado;
         } catch (error) {
             console.error('[CRON-DATASETS] Error general:', error);
@@ -67,7 +69,7 @@ async function manejar(req: NextRequest) {
 
     // Lo que ya estaba vencido, para la respuesta (el detalle queda en el latido).
     const vencidos = await prisma.dataset.count({
-        where: { tipoEjecucion: 'Programada', programacionActiva: true, habilitado: true, eliminadoEn: null, proximaEjecucion: { lte: new Date() } },
+        where: { ...FILTRO_PROGRAMADOS, proximaEjecucion: { lte: new Date() } },
     });
     after(correr);
     return NextResponse.json({ success: true, aceptado: true, vencidos });
