@@ -729,7 +729,7 @@ export function SystemSection() {
                     <div>
                         <h4 className="font-bold text-slate-800 dark:text-slate-100">Alerta Diaria de Carga de Horas</h4>
                         <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                            Notificar a operadores y ausentismos mayores a {setting.daysWithoutHoursThreshold || 5} días.
+                            Notificar a operadores y ausentismos mayores a {setting.daysWithoutHoursThreshold || 5} días hábiles. No sale fines de semana ni feriados.
                         </p>
                     </div>
                     <label className="relative inline-flex items-center cursor-pointer">
@@ -747,7 +747,7 @@ export function SystemSection() {
                     <div className="space-y-4 pt-4 border-t border-slate-200 dark:border-slate-700">
                         <div className="space-y-1.5">
                             <label className="px-1 text-[13px] font-medium text-slate-700 dark:text-slate-200">
-                                Días sin registrar horas para notificación
+                                Días hábiles sin registrar horas para notificación
                             </label>
                             <input
                                 type="number"
@@ -772,7 +772,7 @@ export function SystemSection() {
                             />
                             <p className={`text-xs px-1 ${setting.dailyReminderTime ? 'text-muted-foreground' : 'text-warning-700 dark:text-warning-300 font-medium'}`}>
                                 {setting.dailyReminderTime
-                                    ? `El aviso sale todos los días a las ${setting.dailyReminderTime}.`
+                                    ? `El aviso sale los días hábiles, desde las ${setting.dailyReminderTime}.`
                                     : 'Elegí la hora: sin hora no se envía el aviso.'}
                             </p>
                         </div>

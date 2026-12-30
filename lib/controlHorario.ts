@@ -5,6 +5,8 @@
  * Lo usan la API (/api/control-horario), la vista, el informe impreso y el Excel de liquidación.
  */
 
+import { esDiaHabil, esFinDeSemana } from '@/lib/feriados';
+
 // Los roles habilitados se declaran en lib/viewAccess.ts.
 export { CONTROL_HORARIO_ROLES, canUseControlHorario } from '@/lib/viewAccess';
 
@@ -59,11 +61,6 @@ export function causaANovedad(causa: string | null | undefined): NovedadTipo | n
     if (c.includes('vacacion')) return 'vacaciones';
     if (c.includes('licencia')) return 'licencia_paga';
     return null;
-}
-
-export function esFinDeSemana(fecha: string): boolean {
-    const d = new Date(`${fecha}T12:00:00`);
-    return d.getDay() === 0 || d.getDay() === 6;
 }
 
 /** Horas pagables que se proponen para una novedad: la jornada en un día hábil, 0 el fin de semana o si no se paga. */
@@ -773,12 +770,12 @@ export function fechasDelPeriodo(from: string, to: string): string[] {
 }
 
 /**
- * Días de lunes a viernes ya pasados sin registro, fichada ni novedad de una persona: posibles faltas sin marcar.
- * Los feriados también aparecen (no hay calendario de feriados cargado).
+ * Días hábiles (sin fines de semana ni feriados) ya pasados sin registro, fichada ni novedad de una persona: posibles
+ * faltas sin marcar.
  */
 export function diasHabilesSinDatos(rowsOperador: ControlHorarioRow[], from: string, to: string, hoy: string): string[] {
     const conDatos = new Set(rowsOperador.filter(r => controlDia(r).conDatos).map(r => r.fecha));
-    return fechasDelPeriodo(from, to).filter(f => f < hoy && !esFinDeSemana(f) && !conDatos.has(f));
+    return fechasDelPeriodo(from, to).filter(f => f < hoy && esDiaHabil(f) && !conDatos.has(f));
 }
 
 /** Fila vacía de un día sin registro, fichada ni novedad (para marcar una falta). */

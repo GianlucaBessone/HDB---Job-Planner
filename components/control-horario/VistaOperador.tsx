@@ -1,6 +1,8 @@
 'use client';
 
 import React, { useMemo, useState } from 'react';
+import { useFeriados } from '@/lib/store/useFeriadosStore';
+import { esFinDeSemana, feriadoEn, seTrabaja } from '@/lib/feriados';
 import { CheckCheck, PenLine, Search, UserRound } from 'lucide-react';
 import { Badge, Button, EmptyState, Stat } from '@/components/ui';
 import SearchableSelect from '@/components/ui/SearchableSelect';
@@ -12,7 +14,6 @@ import {
     controlDia,
     diasHabilesSinDatos,
     diaSemana,
-    esFinDeSemana,
     evaluarFila,
     fechasDelPeriodo,
     filaVacia,
@@ -175,6 +176,7 @@ function HistorialOperador({
     onAbrir: (row: ControlHorarioRow) => void;
     onControlarBloque: (rows: ControlHorarioRow[]) => void;
 }) {
+    useFeriados();
     const liq = calcularLiquidacion(rows);
     const porFecha = new Map(rows.map(r => [r.fecha, r]));
     const dias = fechasDelPeriodo(from, to).map(f => porFecha.get(f) ?? filaVacia(operatorId, nombre, f));
@@ -276,6 +278,7 @@ function FilaDia({ row, abierto, onAbrir }: { row: ControlHorarioRow; abierto: b
     const ev = evaluarFila(row);
     const reg = registroTrabajo(row);
     const finde = esFinDeSemana(row.fecha);
+    const feriado = feriadoEn(row.fecha);
     const celdaCtrl = 'bg-brand-50/30 dark:bg-brand-950/15';
 
     return (
@@ -286,6 +289,7 @@ function FilaDia({ row, abierto, onAbrir }: { row: ControlHorarioRow; abierto: b
             <td className="px-4 py-2 align-top whitespace-nowrap">
                 <span className={cn('tabular-nums font-medium', c.conDatos && 'text-slate-900 dark:text-slate-100')}>{formatDate(row.fecha).slice(0, 5)}</span>
                 <span className={cn('ml-1.5 text-xs', finde ? 'text-slate-400' : 'text-slate-500 dark:text-slate-400')}>{diaSemana(row.fecha)}</span>
+                {feriado && <span className="block max-w-[140px] truncate text-xs text-info-700 dark:text-info-300" title={feriado.nombre}>{seTrabaja(feriado) ? 'No laborable' : 'Feriado'}</span>}
             </td>
 
             {/* Registro */}

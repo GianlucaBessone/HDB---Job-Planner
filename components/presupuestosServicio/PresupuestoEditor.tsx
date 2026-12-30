@@ -1,6 +1,7 @@
 'use client';
 
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
+import { useFeriados } from '@/lib/store/useFeriadosStore';
 import { Plus, Trash2, PackagePlus, Info } from 'lucide-react';
 import { Button, Panel, Badge, SegmentedControl } from '@/components/ui';
 import SearchableSelect from '@/components/SearchableSelect';
@@ -419,6 +420,7 @@ const PresupuestoEditor = forwardRef<PresupuestoEditorHandle, Props>(function Pr
     const quitarMaterial = (key: string) => setForm((f) => ({ ...f, materiales: f.materiales.filter((m) => m.key !== key) }));
 
     // ── Plazo ──
+    useFeriados(); // los días hábiles descuentan los feriados
     const horasDia = num(form.horasDia) || 8;
     const diasEstimados = diasHabilesEstimados(calculo.horasTotales, num(form.operariosSimultaneos), horasDia);
     const finSugerido = form.fechaInicioTentativa && diasEstimados > 0 ? finSegunDiasHabiles(form.fechaInicioTentativa, diasEstimados) : '';

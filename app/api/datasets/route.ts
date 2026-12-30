@@ -4,6 +4,7 @@ import { exigirAcceso } from '@/lib/permisosServer';
 import { logAudit } from '@/lib/audit';
 import { generateCodigoDataset } from '@/lib/codeGenerator';
 import { Prisma } from '@prisma/client';
+import { cargarFeriados } from '@/lib/feriadosServidor';
 import { validarSQL } from '@/lib/datasetEngine';
 import { aVersion2, compilarVisual } from '@/lib/datos/compilador';
 import { CAMPOS_DATASET, CAMPOS_DATASET_LISTADO, datasetParaAuditoria } from '@/lib/datos/datasetCampos';
@@ -116,6 +117,7 @@ export async function POST(req: NextRequest) {
 
         const programacion = body.programacion ?? null;
         const programacionActiva = body.programacionActiva !== false;
+        await cargarFeriados();
         const { tipoEjecucion, proximaEjecucion } = estadoProgramacion(programacion, programacionActiva, zonaHoraria);
         if (programacion && programacionActiva && !proximaEjecucion) {
             return NextResponse.json({ error: SIN_PROXIMAS }, { status: 400 });

@@ -26,7 +26,8 @@ Al tocar un día se abre el formulario. Se guarda todo junto:
   vacaciones cargados. Si ese día además trabajó, solo se propone lo que falta para completar las 9 h.
 - **Controlar días sin diferencias** guarda juntos los días en que el registro coincide con la fichada y los de
   vacaciones. No incluye días con diferencias, sin fichada o cuyas horas no salen de su propio horario.
-- "Días hábiles sin datos" cuenta de lunes a viernes. Los feriados también aparecen: no hay calendario de feriados.
+- "Días hábiles sin datos" cuenta de lunes a viernes, sin los feriados nacionales (`docs/FERIADOS.md`). Los feriados se
+  marcan en el día, pero no cambian las horas pagables: una novedad en feriado sigue proponiendo la jornada.
 
 ## Horas por proyecto
 

@@ -13,6 +13,7 @@ import { generateCodigoProyecto } from '@/lib/codeGenerator';
 import { crearChecklistsPorEtiqueta } from './checklistsPorEtiqueta';
 import { TIPOS_PROYECTO, TIPO_PROYECTO_INFO } from './tipos';
 import { esFecha, hoyArgentina, sugerirFechas, r2 } from '@/lib/presupuestosServicio/calculos';
+import { cargarFeriados } from '@/lib/feriadosServidor';
 import { verificarSnapshot, type DatosSnapshot } from '@/lib/presupuestosServicio/servicio';
 import { ErrorNegocio, type UsuarioSesion } from '@/lib/presupuestosServicio/sesion';
 
@@ -80,6 +81,7 @@ export type WizardInput = z.infer<typeof wizardSchema>;
 // ── Precarga desde un presupuesto aceptado ─────────────────────────
 
 export async function precargaDesdePresupuesto(presupuestoId: string) {
+    await cargarFeriados();
     const p = await prisma.presupuestoServicio.findUnique({
         where: { id: presupuestoId },
         include: { snapshot: true, cliente: { select: { id: true, nombre: true, listaPrecioId: true } }, proyecto: { select: { id: true, codigoProyecto: true } } },

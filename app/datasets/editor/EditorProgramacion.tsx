@@ -6,6 +6,7 @@
  * calculadas con el mismo motor que usa el cron (`lib/datos/programacion.ts`).
  */
 import { useMemo, useRef } from 'react';
+import { useFeriados } from '@/lib/store/useFeriadosStore';
 import { CalendarClock, Plus, X } from 'lucide-react';
 import { Select, SegmentedControl, Switch } from '@/components/ui';
 import { cn } from '@/lib/cn';
@@ -161,10 +162,11 @@ export default function EditorProgramacion({ valor, onChange, soloLectura }: Pro
     const cambiar = (nueva: Programacion) => onChange({ ...valor, programacion: nueva });
     const error = p ? errorProgramacion(p) : null;
 
+    const feriados = useFeriados();
     const proximas = useMemo(() => {
         if (!p || error) return [];
         try { return proximasEjecuciones(p, zona, new Date(), 5); } catch { return []; }
-    }, [p, zona, error]);
+    }, [p, zona, error, feriados]); // eslint-disable-line react-hooks/exhaustive-deps
 
     const zonas = ZONAS_HORARIAS.includes(zona) ? ZONAS_HORARIAS : [zona, ...ZONAS_HORARIAS];
     // Los días elegidos se recuerdan al pasar por un tipo que no los usa (p. ej. semanal → mensual → semanal).

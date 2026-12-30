@@ -1,12 +1,14 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { sendPushNotification } from '@/lib/onesignal';
-import { format, subDays } from 'date-fns';
+import { format } from 'date-fns';
 import { toZonedTime } from 'date-fns-tz';
 import { getSessionFromRequest } from '@/lib/auth';
 import { getAccesoDeUsuario } from '@/lib/permisosServer';
 import { avisarVacacionesProximas } from '@/lib/vacaciones';
 import { avisarPlanesVencidos } from '@/lib/okr/planesServidor';
+import { esDiaHabil, feriadoEn, restarDiasHabiles } from '@/lib/feriados';
+import { cargarFeriados, sincronizarFeriados } from '@/lib/feriadosServidor';
 
 export const dynamic = 'force-dynamic';
 
@@ -33,6 +35,13 @@ export async function GET(req: Request) {
 
         console.log(isManual ? "MANUAL CRON RUN" : "CRON RUN", new Date().toISOString());
 
+        // Feriados: se actualizan una vez por semana (lib/feriadosServidor.ts). Si falla, siguen valiendo los guardados.
+        const feriados = await sincronizarFeriados().catch((e) => {
+            console.error('[FERIADOS] actualización', e);
+            return null;
+        });
+        await cargarFeriados();
+
         // Aviso de vacaciones a los supervisores: independiente del recordatorio de horas. Sale desde las 08:00
         // (Argentina) o en la ejecución manual; cada período se avisa una sola vez (VacacionPeriodo.avisadoAt).
         let vacaciones: Awaited<ReturnType<typeof avisarVacacionesProximas>> | null = null;
@@ -53,7 +62,7 @@ export async function GET(req: Request) {
         const setting = await prisma.systemSetting.findUnique({ where: { id: 'default' } });
         
         if (!setting || !setting.dailyReminderEnabled) {
-            return NextResponse.json({ message: 'Recordatorios diarios desactivados', vacaciones, planesVencidos });
+            return NextResponse.json({ message: 'Recordatorios diarios desactivados', vacaciones, planesVencidos, feriados });
         }
 
         const timeZone = 'America/Argentina/Buenos_Aires';
@@ -64,11 +73,16 @@ export async function GET(req: Request) {
         // La dispara cron-job.org cada pocos minutos (P38): sale la primera vez que se llega a la hora
         // configurada; la clave del día evita repetirla. La ejecución manual no mira la hora.
         if (!isManual) {
+            // Solo días hábiles. La ejecución manual sale cualquier día.
+            if (!esDiaHabil(todayStr)) {
+                const feriado = feriadoEn(todayStr);
+                return NextResponse.json({ message: `Hoy no es día hábil${feriado ? ` (${feriado.nombre})` : ''}: no se envía el recordatorio`, feriados });
+            }
             if (!setting.dailyReminderTime) {
-                return NextResponse.json({ message: 'Sin hora configurada para el recordatorio diario' });
+                return NextResponse.json({ message: 'Sin hora configurada para el recordatorio diario', feriados });
             }
             if (currentHHmm < setting.dailyReminderTime) {
-                return NextResponse.json({ message: `Todavía no: el recordatorio sale a las ${setting.dailyReminderTime}` });
+                return NextResponse.json({ message: `Todavía no: el recordatorio sale a las ${setting.dailyReminderTime}`, feriados });
             }
         }
 
@@ -100,8 +114,8 @@ export async function GET(req: Request) {
         const fiveDaysAbsentOperators = [];
 
         const absentThreshold = setting.daysWithoutHoursThreshold || 5;
-        // Threshold days ago date string
-        const absentAgoStr = format(subDays(nowZoned, absentThreshold), 'yyyy-MM-dd');
+        // El umbral va en días hábiles: un fin de semana largo no cuenta como ausencia
+        const absentAgoStr = restarDiasHabiles(todayStr, absentThreshold);
 
         for (const op of activeOperators) {
             // Check if there are time entries today
@@ -158,7 +172,7 @@ export async function GET(req: Request) {
                     priority: 'HIGH',
                     category: 'System',
                     title: 'Alerta de Ausentismo Prolongado',
-                    message: `Los siguientes operadores no han registrado carga horaria en los últimos ${absentThreshold} días o más: ${opNames}`,
+                    message: `Los siguientes operadores no han registrado carga horaria en los últimos ${absentThreshold} días hábiles o más: ${opNames}`,
                     entityType: 'general',
                     entityId: 'system',
                     recipients: { create: supers.map(s => ({ operatorId: s.id })) }
@@ -167,7 +181,7 @@ export async function GET(req: Request) {
             await sendPushNotification({
                 forSupervisors: true,
                 title: 'Alerta de Ausentismo',
-                message: `Operadores sin registrar horas (> ${absentThreshold} días): ${opNames}`,
+                message: `Operadores sin registrar horas (> ${absentThreshold} días hábiles): ${opNames}`,
                 data: { type: 'ABSENT_ALERT' }
             });
         }
@@ -179,7 +193,8 @@ export async function GET(req: Request) {
             success: true, 
             reminded: noHoursOperators.length, 
             absentAlerts: fiveDaysAbsentOperators.length,
-            timeFired: currentHHmm
+            timeFired: currentHHmm,
+            feriados
         });
 
     } catch (e: any) {

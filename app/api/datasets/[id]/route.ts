@@ -4,6 +4,7 @@ import { prisma } from '@/lib/prisma';
 import { exigirAcceso } from '@/lib/permisosServer';
 import { logAudit } from '@/lib/audit';
 import { Prisma } from '@prisma/client';
+import { cargarFeriados } from '@/lib/feriadosServidor';
 import { validarSQL } from '@/lib/datasetEngine';
 import { aVersion2, compilarVisual } from '@/lib/datos/compilador';
 import { estadoProgramacion, leerProgramacion, programacionDeDataset } from '@/lib/datos/programacion';
@@ -91,6 +92,7 @@ export async function PUT(req: NextRequest, { params: paramsPromise }: Params) {
         // La próxima ejecución se recalcula con la programación que queda (la vieja se convierte a la nueva).
         const programacion = body.programacion !== undefined ? body.programacion : programacionDeDataset(existing);
         const programacionActiva = body.programacionActiva ?? existing.programacionActiva;
+        await cargarFeriados();
         const { tipoEjecucion, proximaEjecucion } = estadoProgramacion(programacion, programacionActiva, zonaHoraria);
         // Solo se exige una ejecución futura al cambiar la programación o reactivarla: una "una sola vez" que ya
         // corrió no impide editar la consulta.

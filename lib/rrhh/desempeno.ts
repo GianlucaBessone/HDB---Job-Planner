@@ -1,5 +1,7 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
+import { esDiaHabil } from '@/lib/feriados';
+import { cargarFeriados } from '@/lib/feriadosServidor';
 import { borrarObjeto, storageConfigurado } from '@/lib/objectStorage';
 import { ErrorLegajo, subirArchivo } from '@/lib/legajo';
 import {
@@ -228,6 +230,7 @@ const seguro = async <T,>(p: Promise<T>, defecto: T): Promise<T> => {
  * formación, vacaciones, viajes, sugerencias y llamados de atención. Cada fuente que falla queda en cero.
  */
 export async function recopilarMetricas(operatorId: string, p: ParametrosInforme): Promise<MetricasDesempeno> {
+    await cargarFeriados();
     const { desde, hasta } = p;
     const rango = { gte: inicioDia(desde), lte: finDia(hasta) };
 
@@ -277,7 +280,7 @@ export async function recopilarMetricas(operatorId: string, p: ParametrosInforme
     const enVacaciones = new Set<string>();
     for (const v of vacaciones) for (const d of diasEntre(v.desde < desde ? desde : v.desde, v.hasta > hasta ? hasta : v.hasta)) enVacaciones.add(d.iso);
     let diasHabiles = 0;
-    for (const d of diasEntre(desde, hasta)) if (d.semana !== 0 && d.semana !== 6 && !enVacaciones.has(d.iso)) diasHabiles++;
+    for (const d of diasEntre(desde, hasta)) if (esDiaHabil(d.iso) && !enVacaciones.has(d.iso)) diasHabiles++;
 
     // Horas, proyectos y ausencias
     let total = 0;

@@ -435,17 +435,6 @@ export function diasEntreISO(desde: string, hasta: string): number {
     return Math.round((Date.parse(`${hasta}T12:00:00Z`) - Date.parse(`${desde}T12:00:00Z`)) / 86_400_000);
 }
 
-export function esHabil(fecha: string): boolean {
-    const d = new Date(`${fecha}T12:00:00Z`).getUTCDay();
-    return d !== 0 && d !== 6;
-}
-
-export function diasHabilesEntre(desde: string, hasta: string): number {
-    let n = 0;
-    for (let f = desde; f <= hasta; f = sumarDiasISO(f, 1)) if (esHabil(f)) n++;
-    return n;
-}
-
 /** Fecha de hoy en Argentina (UTC-3), como las fechas YYYY-MM-DD del sistema. */
 export function hoyAR(): string {
     return new Date(Date.now() - 3 * 3600 * 1000).toISOString().slice(0, 10);
