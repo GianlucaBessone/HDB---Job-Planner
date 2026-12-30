@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
 import { dataLayer } from '@/lib/dataLayer';
+import { errorParaUsuario } from '@/lib/erroresServidor';
 import { getSessionFromRequest } from '@/lib/auth';
 import { exigirAcceso, type AccesoSesion } from '@/lib/permisosServer';
 import {
@@ -102,7 +103,9 @@ export async function GET(req: Request) {
             headers: { 'Cache-Control': 'private, no-store' },
         });
     } catch (e) {
-        return NextResponse.json({ error: 'Failed to fetch operators' }, { status: 500 });
+        console.error('Error al leer los usuarios:', e);
+        const { error, status } = errorParaUsuario(e, 'No se pudo cargar la lista de usuarios.');
+        return NextResponse.json({ error }, { status });
     }
 }
 
